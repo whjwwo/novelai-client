@@ -1,0 +1,38 @@
+[
+ {
+  "target": "android/app/src/main/res/mipmap-mdpi/ic_launcher.png",
+  "size": 2886,
+  "sha256": "d9bcfe8c09e9a6e600896d4d6937ef77a3d4ebe3dfa1356565821318c80b7348",
+  "offset": 0
+ },
+ {
+  "target": "android/app/src/main/res/mipmap-hdpi/ic_launcher.png",
+  "size": 4520,
+  "sha256": "d3c9546826422d0902f10076810f503d88941aeeb4afc4a420d18427dd079042",
+  "offset": 2886
+ },
+ {
+  "target": "android/app/src/main/res/mipmap-xhdpi/ic_launcher.png",
+  "size": 6406,
+  "sha256": "df83cd516e2baec3448a721e14db11f78c86c81ba76e39219f8a830c4402914f",
+  "offset": 7406
+ },
+ {
+  "target": "android/app/src/main/res/mipmap-xxhdpi/ic_launcher.png",
+  "size": 9995,
+  "sha256": "b318d5a7d7682409dddaaf0b528e17cf7484e23ed6d724fcaaed16e6dd66edba",
+  "offset": 13812
+ },
+ {
+  "target": "android/app/src/main/res/mipmap-xxxhdpi/ic_launcher.png",
+  "size": 13515,
+  "sha256": "1f5fbc86f6d910cd89cd03adcef184cbffeea326b51c20c687456eaa56426af1",
+  "offset": 23807
+ },
+ {
+  "target": "android/app/src/main/res/drawable/splash_icon.png",
+  "size": 22771,
+  "sha256": "07b9017dbfb4f58786eecb22dd04c7c3996b9ea9861fbdbd7a8d94ae4c80a6f9",
+  "offset": 37322
+ }
+]

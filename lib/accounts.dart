@@ -1,0 +1,494 @@
+import 'dart:convert';
+
+import 'package:flutter/material.dart';
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
+
+import 'drag_select.dart';
+
+// 与 main.dart 顶部常量同值，但用私有命名，避免 main.dart 同时
+// import 本文件时 kBlue 等名字冲突（与 drag_select.dart 的做法一致）。
+const Color _kBlue = Color(0xFF0071E3);
+const Color _kBlueDark = Color(0xFF0066CC);
+const Color _kBlueTint = Color(0xFFEAF3FE); // _kBlue 约 10% 浅蓝底
+const Color _kInk = Color(0xFF1D1D1F);
+const Color _kGray = Color(0xFF86868B);
+const Color _kCard = Color(0xFFF5F5F7);
+const Color _kSeparator = Color(0xFFE5E5EA);
+
+/// 一个 NovelAI 账号：显示名 + API token。
+class NovelAiAccount {
+  final String id;
+  final String name;
+  final String token;
+
+  const NovelAiAccount({
+    required this.id,
+    required this.name,
+    required this.token,
+  });
+
+  /// 掩码显示：只露尾 4 位，如 `••••a1b2`；token 过短时不露原文。
+  String get masked {
+    if (token.isEmpty) return '未设置';
+    if (token.length <= 4) return '••••';
+    return '••••${token.substring(token.length - 4)}';
+  }
+
+  NovelAiAccount copyWith({String? id, String? name, String? token}) {
+    return NovelAiAccount(
+      id: id ?? this.id,
+      name: name ?? this.name,
+      token: token ?? this.token,
+    );
+  }
+
+  Map<String, dynamic> toJson() => <String, dynamic>{
+        'id': id,
+        'name': name,
+        'token': token,
+      };
+
+  factory NovelAiAccount.fromJson(Map<String, dynamic> json) {
+    return NovelAiAccount(
+      id: json['id']?.toString() ?? '',
+      name: json['name']?.toString() ?? '',
+      token: json['token']?.toString() ?? '',
+    );
+  }
+
+  @override
+  bool operator ==(Object other) =>
+      other is NovelAiAccount &&
+      other.id == id &&
+      other.name == name &&
+      other.token == token;
+
+  @override
+  int get hashCode => Object.hash(id, name, token);
+
+  @override
+  String toString() => 'NovelAiAccount(id: $id, name: $name, token: $masked)';
+}
+
+/// 多账号管理单例，持久化在 flutter_secure_storage：
+/// - `novelai_accounts`：账号 JSON list；
+/// - `novelai_active_account`：当前账号 id（无账号时删除该 key）。
+///
+/// 首次 [init] 若新 key 不存在而旧版单账号 key `novelai_token` 有值，
+/// 迁移为「主账号」并设为当前；旧 key 保留不删（回退旧版仍可用）。
+/// 只有新 key 从未写过时才迁移：用户删光账号后写下的是 `[]`，
+/// 再次启动不会把旧 token 复活回来。
+class AccountManager {
+  AccountManager._();
+
+  static final AccountManager instance = AccountManager._();
+
+  factory AccountManager() => instance;
+
+  static const String _accountsKey = 'novelai_accounts';
+  static const String _activeKey = 'novelai_active_account';
+  static const String _legacyTokenKey = 'novelai_token';
+
+  // 与 main.dart 相同的默认构造，保证能读到旧版写的 novelai_token。
+  final FlutterSecureStorage _secure = const FlutterSecureStorage();
+
+  List<NovelAiAccount> _accounts = <NovelAiAccount>[];
+  String? _activeId;
+  bool _initialized = false;
+  int _idCounter = 0;
+
+  bool get initialized => _initialized;
+
+  /// 全部账号（只读视图，顺序即添加顺序）。
+  List<NovelAiAccount> get accounts =>
+      List<NovelAiAccount>.unmodifiable(_accounts);
+
+  String? get activeId => _activeId;
+
+  /// 当前账号；无账号时为 null。
+  NovelAiAccount? get active {
+    final id = _activeId;
+    if (id == null) return null;
+    for (final account in _accounts) {
+      if (account.id == id) return account;
+    }
+    return null;
+  }
+
+  /// 当前账号的 token；无账号时为 null。
+  String? get activeToken => active?.token;
+
+  /// 启动时调用一次：读账号列表与当前 id，必要时迁移旧 token。
+  /// 重复调用直接返回，不会覆盖内存中已变更的状态。
+  Future<void> init() async {
+    if (_initialized) return;
+    final raw = await _secure.read(key: _accountsKey);
+    if (raw == null) {
+      // 新 key 从未写过：尝试迁移旧版单账号 token。
+      final legacy = await _secure.read(key: _legacyTokenKey);
+      if (legacy != null && legacy.trim().isNotEmpty) {
+        final account = NovelAiAccount(
+          id: _newId(),
+          name: '主账号',
+          token: legacy.trim(),
+        );
+        _accounts = <NovelAiAccount>[account];
+        _activeId = account.id;
+        await _persist();
+        // 旧 key novelai_token 故意保留，不删除。
+      } else {
+        _accounts = <NovelAiAccount>[];
+        _activeId = null;
+      }
+    } else {
+      _accounts = _decodeAccounts(raw);
+      final savedActive = await _secure.read(key: _activeKey);
+      if (savedActive != null &&
+          _accounts.any((account) => account.id == savedActive)) {
+        _activeId = savedActive;
+      } else {
+        // 当前 id 缺失或已失效：回落到第一个账号（没有则 null）。
+        _activeId = _accounts.isEmpty ? null : _accounts.first.id;
+      }
+    }
+    _initialized = true;
+  }
+
+  /// 新增账号并设为当前，返回新账号。name 为空时自动命名「账号 N」。
+  Future<NovelAiAccount> add(String name, String token) async {
+    final trimmedName = name.trim();
+    final account = NovelAiAccount(
+      id: _newId(),
+      name: trimmedName.isEmpty ? '账号 ${_accounts.length + 1}' : trimmedName,
+      token: token.trim(),
+    );
+    _accounts = <NovelAiAccount>[..._accounts, account];
+    _activeId = account.id;
+    await _persist();
+    return account;
+  }
+
+  /// 切换当前账号；id 不存在时不做任何事。
+  Future<void> switchTo(String id) async {
+    if (!_accounts.any((account) => account.id == id)) return;
+    if (_activeId == id) return;
+    _activeId = id;
+    await _persist();
+  }
+
+  /// 删除账号；删的是当前账号时自动切到第一个，删光后当前为 null。
+  Future<void> remove(String id) async {
+    final wasActive = _activeId == id;
+    final before = _accounts.length;
+    _accounts =
+        _accounts.where((account) => account.id != id).toList(growable: false);
+    if (_accounts.length == before) return; // id 不存在
+    if (wasActive) {
+      _activeId = _accounts.isEmpty ? null : _accounts.first.id;
+    }
+    await _persist();
+  }
+
+  /// 更新某账号的 token；id 不存在时不做任何事。
+  Future<void> updateToken(String id, String token) async {
+    var changed = false;
+    _accounts = _accounts.map((account) {
+      if (account.id != id) return account;
+      changed = true;
+      return account.copyWith(token: token.trim());
+    }).toList(growable: false);
+    if (!changed) return;
+    await _persist();
+  }
+
+  String _newId() {
+    // 时间戳 + 自增计数，并与现有 id 查重，保证唯一。
+    var id = '';
+    do {
+      _idCounter++;
+      id = '${DateTime.now().microsecondsSinceEpoch}-$_idCounter';
+    } while (_accounts.any((account) => account.id == id));
+    return id;
+  }
+
+  List<NovelAiAccount> _decodeAccounts(String raw) {
+    try {
+      final decoded = jsonDecode(raw);
+      if (decoded is! List) return <NovelAiAccount>[];
+      final result = <NovelAiAccount>[];
+      for (final item in decoded) {
+        if (item is Map) {
+          final account =
+              NovelAiAccount.fromJson(Map<String, dynamic>.from(item));
+          // id 为空或重复的条目丢弃，避免切换/删除时对不上。
+          if (account.id.isEmpty) continue;
+          if (result.any((existing) => existing.id == account.id)) continue;
+          result.add(account);
+        }
+      }
+      return result;
+    } catch (_) {
+      // 数据损坏时按无账号处理，不让启动崩掉；下次变更会覆盖写回。
+      return <NovelAiAccount>[];
+    }
+  }
+
+  Future<void> _persist() async {
+    await _secure.write(
+      key: _accountsKey,
+      value: jsonEncode(
+        _accounts.map((account) => account.toJson()).toList(),
+      ),
+    );
+    final id = _activeId;
+    if (id == null) {
+      await _secure.delete(key: _activeKey);
+    } else {
+      await _secure.write(key: _activeKey, value: id);
+    }
+  }
+}
+
+/// 账号切换区：顶部 [DragChips] 横向点按 / 长按拖动切换，
+/// 下方账号列表（名称 + token 掩码 + 当前标记），可添加、可删除。
+///
+/// 删除先弹内部确认对话框，用户确认后才回调 [onDelete]；
+/// 真正的增删切换由调用方接到 [AccountManager] 后重建本组件。
+class AccountSwitcher extends StatelessWidget {
+  final List<NovelAiAccount> accounts;
+  final String? activeId;
+  final ValueChanged<String> onSwitch;
+  final VoidCallback onAdd;
+  final ValueChanged<NovelAiAccount> onDelete;
+
+  const AccountSwitcher({
+    super.key,
+    required this.accounts,
+    required this.activeId,
+    required this.onSwitch,
+    required this.onAdd,
+    required this.onDelete,
+  });
+
+  Future<void> _confirmDelete(
+    BuildContext context,
+    NovelAiAccount account,
+  ) async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) {
+        return AlertDialog(
+          backgroundColor: Colors.white,
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(20),
+          ),
+          title: const Text(
+            '删除账号？',
+            style: TextStyle(
+              fontSize: 17,
+              fontWeight: FontWeight.w600,
+              color: _kInk,
+            ),
+          ),
+          content: Text(
+            '确定删除「${account.name}」（${account.masked}）吗？此操作不可撤销。',
+            style: const TextStyle(fontSize: 14, color: _kGray, height: 1.4),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(dialogContext).pop(false),
+              child: const Text('取消', style: TextStyle(color: _kBlue)),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.of(dialogContext).pop(true),
+              style: FilledButton.styleFrom(
+                backgroundColor: _kBlue,
+                foregroundColor: Colors.white,
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(12),
+                ),
+              ),
+              child: const Text('删除'),
+            ),
+          ],
+        );
+      },
+    );
+    if (confirmed == true) onDelete(account);
+  }
+
+  Widget _addButton() {
+    return Material(
+      color: _kBlueTint,
+      borderRadius: BorderRadius.circular(14),
+      child: InkWell(
+        onTap: onAdd,
+        borderRadius: BorderRadius.circular(14),
+        child: const Padding(
+          padding: EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(Icons.add, size: 15, color: _kBlueDark),
+              SizedBox(width: 2),
+              Text(
+                '添加',
+                style: TextStyle(
+                  fontSize: 12,
+                  fontWeight: FontWeight.w600,
+                  color: _kBlueDark,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _accountRow(BuildContext context, NovelAiAccount account) {
+    final isActive = account.id == activeId;
+    final trimmedName = account.name.trim();
+    final initial = trimmedName.isEmpty
+        ? '?'
+        : String.fromCharCode(trimmedName.runes.first);
+    return Material(
+      color: Colors.transparent,
+      child: InkWell(
+        onTap: () => onSwitch(account.id),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+          child: Row(
+            children: [
+              Container(
+                width: 34,
+                height: 34,
+                alignment: Alignment.center,
+                decoration: BoxDecoration(
+                  color: isActive ? _kBlue : _kBlueTint,
+                  shape: BoxShape.circle,
+                ),
+                child: Text(
+                  initial,
+                  style: TextStyle(
+                    fontSize: 14,
+                    fontWeight: FontWeight.w600,
+                    color: isActive ? Colors.white : _kBlueDark,
+                  ),
+                ),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      account.name,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 15,
+                        fontWeight:
+                            isActive ? FontWeight.w600 : FontWeight.w400,
+                        color: _kInk,
+                      ),
+                    ),
+                    const SizedBox(height: 1),
+                    Text(
+                      account.masked,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(fontSize: 12, color: _kGray),
+                    ),
+                  ],
+                ),
+              ),
+              if (isActive) ...[
+                Container(
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                  decoration: BoxDecoration(
+                    color: _kBlueTint,
+                    borderRadius: BorderRadius.circular(10),
+                  ),
+                  child: const Text(
+                    '当前',
+                    style: TextStyle(
+                      fontSize: 11,
+                      fontWeight: FontWeight.w600,
+                      color: _kBlueDark,
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 4),
+              ],
+              IconButton(
+                onPressed: () => _confirmDelete(context, account),
+                icon: const Icon(Icons.delete_outline, size: 20),
+                color: _kGray,
+                tooltip: '删除账号',
+                visualDensity: VisualDensity.compact,
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Row(
+          children: [
+            Expanded(
+              child: accounts.isEmpty
+                  ? const Text(
+                      '暂无账号',
+                      style: TextStyle(fontSize: 13, color: _kGray),
+                    )
+                  : DragChips<String>(
+                      items: [
+                        for (final account in accounts)
+                          (account.id, account.name, 0, null),
+                      ],
+                      // 无当前账号时传空串：不匹配任何项，即无高亮。
+                      selected: activeId ?? '',
+                      onChanged: onSwitch,
+                    ),
+            ),
+            const SizedBox(width: 8),
+            _addButton(),
+          ],
+        ),
+        if (accounts.isNotEmpty) ...[
+          const SizedBox(height: 10),
+          Container(
+            decoration: BoxDecoration(
+              color: _kCard,
+              borderRadius: BorderRadius.circular(16),
+            ),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                for (var i = 0; i < accounts.length; i++) ...[
+                  if (i > 0)
+                    const Divider(
+                      height: 1,
+                      thickness: 1,
+                      indent: 58,
+                      color: _kSeparator,
+                    ),
+                  _accountRow(context, accounts[i]),
+                ],
+              ],
+            ),
+          ),
+        ],
+      ],
+    );
+  }
+}

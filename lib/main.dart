@@ -7,11 +7,16 @@ import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:file_picker/file_picker.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:path_provider/path_provider.dart';
 
+import 'accounts.dart';
 import 'api.dart';
+import 'app_settings.dart';
+import 'codex.dart';
+import 'presets.dart';
 import 'drag_select.dart';
 import 'inpaint.dart';
 import 'upscale.dart';
@@ -171,12 +176,15 @@ class HomePage extends StatefulWidget {
 }
 
 class _HomePageState extends State<HomePage> {
-  final _secure = const FlutterSecureStorage();
   final _api = NovelAiApi();
   final _random = Random();
 
-  String? _token;
   Subscription? _sub;
+  String? get _token => AccountManager.instance.active?.token;
+  AppSettings get _settings => SettingsStore.instance.settings;
+  bool _batchCancel = false;
+  int _batchTotal = 1;
+  int _batchIndex = 0;
   bool _loadingSub = false;
 
   ModelOption _model = kModels.first;
@@ -236,7 +244,12 @@ class _HomePageState extends State<HomePage> {
   Future<void> _load() async {
     _docsDir = await getApplicationDocumentsDirectory();
     DictManager.instance.init();
-    _token = await _secure.read(key: 'novelai_token');
+    await AccountManager.instance.init();
+    await SettingsStore.instance.init();
+    await CodexManager.instance.init();
+    _width = _settings.defaultWidth;
+    _height = _settings.defaultHeight;
+    _steps = _settings.defaultSteps;
     final indexFile = File('${_docsDir!.path}/index.json');
     if (await indexFile.exists()) {
       try {
@@ -330,108 +343,218 @@ class _HomePageState extends State<HomePage> {
     return '约 −$_costAnlas Anlas';
   }
 
-  Future<void> _generate() async {
-    if (_generating) {
-      // 点按整个生成按钮取消
-      _api.cancel();
-      _genTimer?.cancel();
+  void _cancelGenerate() {
+    _batchCancel = true;
+    _api.cancel();
+    _genTimer?.cancel();
+    if (mounted) {
       setState(() {
         _generating = false;
         _genStep = 0;
       });
-      _toast('已取消生成');
-      _refreshSub();
-      return;
     }
+    _toast(_batchTotal > 1 ? '已取消整批生成' : '已取消生成');
+    _refreshSub();
+  }
+
+  /// 生成：batch>1 时严格顺序单图请求、每张间隔至少 2 秒，绝不并发
+  /// （Xie 明确怕封号风险）。失败自动停并报告已完成数。
+  Future<void> _generate({int batch = 1, BuildContext? sheetContext}) async {
+    if (_generating) return;
     if (_token == null || _token!.isEmpty) {
       _toast('先在设置里录入 NovelAI Token');
       _openSettings();
       return;
     }
-    final seed = _seedLocked ? _seed : _random.nextInt(4294967295);
-    setState(() {
-      _generating = true;
-      _genStep = 0;
-      _seed = seed;
-    });
-    _genTimer?.cancel();
-    _genTimer = Timer.periodic(const Duration(milliseconds: 350), (t) {
-      if (!mounted || !_generating) {
-        t.cancel();
-        return;
+    final token = _token!;
+    _batchCancel = false;
+    _batchTotal = batch;
+    var completed = 0;
+    for (var i = 1; i <= batch; i++) {
+      if (_batchCancel) break;
+      if (i > 1) {
+        // 顺序间隔：上一张完成后再等至少 2 秒才发下一张
+        await Future<void>.delayed(const Duration(seconds: 2));
+        if (_batchCancel) break;
       }
-      if (_genStep < _steps - 1) setState(() => _genStep++);
-    });
-    try {
-      final bytes = await _api.generate(
-        token: _token!,
-        model: _model.id,
-        prompt: _prompt.text,
-        negativePrompt: _uc.text,
-        characterPrompt: _charPrompt.text,
-        width: _width,
-        height: _height,
-        steps: _steps,
-        scale: _cfg,
-        sampler: _sampler,
-        seed: seed,
-        qualityTags: _quality,
-        img2img: _img2img,
-        preciseRefs: _preciseRefs,
-      );
-      _genTimer?.cancel();
-      final dir = Directory('${_docsDir!.path}/images');
-      await dir.create(recursive: true);
-      final file =
-          File('${dir.path}/${DateTime.now().millisecondsSinceEpoch}.png');
-      await file.writeAsBytes(bytes);
-      final img = GenImage(
-        path: file.path,
-        prompt: _prompt.text,
-        uc: _uc.text,
-        charPrompt: _charPrompt.text,
-        seed: seed,
-        model: _model.id,
-        width: _width,
-        height: _height,
-        createdAt: DateTime.now().millisecondsSinceEpoch,
-        kind: _img2img != null ? '图生图' : '文生图',
-        refCount: _activeRefCount,
-      );
-      _records.add(GenRecord(
-        createdAt: img.createdAt,
-        model: _model.id,
-        costAnlas: _costAnlas,
-        inQuota: _inQuota,
-        feature: _img2img != null
-            ? '图生图'
-            : _activeRefCount > 0
-                ? '精确参考'
-                : '文生图',
-      ));
+      final seed = _seedLocked ? _seed : _random.nextInt(4294967295);
       setState(() {
-        _images.add(img);
-        _current = _images.length - 1;
-        _generating = false;
-        _genStep = _steps;
-        _genDoneFlash = true;
+        _generating = true;
+        _genStep = 0;
+        _batchIndex = i;
+        _seed = seed;
       });
-      await _saveIndex();
-      _toast('生成完成');
-      Timer(const Duration(milliseconds: 900), () {
-        if (mounted) setState(() => _genDoneFlash = false);
-      });
-      _refreshSub();
-    } catch (e) {
       _genTimer?.cancel();
-      if (mounted) {
+      _genTimer = Timer.periodic(const Duration(milliseconds: 350), (t) {
+        if (!mounted || !_generating) {
+          t.cancel();
+          return;
+        }
+        if (_genStep < _steps - 1) setState(() => _genStep++);
+      });
+      try {
+        final bytes = await _api.generate(
+          token: token,
+          model: _model.id,
+          prompt: _prompt.text,
+          negativePrompt: _uc.text,
+          characterPrompt: _charPrompt.text,
+          width: _width,
+          height: _height,
+          steps: _steps,
+          scale: _cfg,
+          sampler: _sampler,
+          seed: seed,
+          qualityTags: _quality,
+          img2img: _img2img,
+          preciseRefs: _preciseRefs,
+        );
+        _genTimer?.cancel();
+        if (_batchCancel) break;
+        final dir = Directory('${_docsDir!.path}/images');
+        await dir.create(recursive: true);
+        final file = File(
+            '${dir.path}/${DateTime.now().millisecondsSinceEpoch}_$i.png');
+        await file.writeAsBytes(bytes);
+        final img = GenImage(
+          path: file.path,
+          prompt: _prompt.text,
+          uc: _uc.text,
+          charPrompt: _charPrompt.text,
+          seed: seed,
+          model: _model.id,
+          width: _width,
+          height: _height,
+          createdAt: DateTime.now().millisecondsSinceEpoch,
+          kind: _img2img != null ? '图生图' : '文生图',
+          refCount: _activeRefCount,
+        );
+        _records.add(GenRecord(
+          createdAt: img.createdAt,
+          model: _model.id,
+          costAnlas: _costAnlas,
+          inQuota: _inQuota,
+          feature: _img2img != null
+              ? '图生图'
+              : _activeRefCount > 0
+                  ? '精确参考'
+                  : '文生图',
+        ));
+        completed++;
         setState(() {
-          _generating = false;
-          _genStep = 0;
+          _images.add(img);
+          _current = _images.length - 1;
+          _genStep = _steps;
         });
-        _toast('$e');
+        await _saveIndex();
+      } catch (e) {
+        _genTimer?.cancel();
+        if (!_batchCancel && mounted) {
+          _toast(batch > 1
+              ? '第 $i 张失败，已完成 $completed/$batch 张，已自动停止：$e'
+              : '$e');
+        }
+        break;
       }
-      _refreshSub();
+    }
+    _genTimer?.cancel();
+    if (mounted) {
+      setState(() {
+        _generating = false;
+        _genStep = 0;
+        _batchIndex = 0;
+        _genDoneFlash = completed > 0 && !_batchCancel;
+      });
+      if (completed > 0 && !_batchCancel) {
+        _toast(batch > 1 ? '批量生成完成 $completed/$batch 张' : '生成完成');
+        Timer(const Duration(milliseconds: 900), () {
+          if (mounted) setState(() => _genDoneFlash = false);
+        });
+        if (_settings.autoCollapseSheet &&
+            sheetContext != null &&
+            sheetContext.mounted) {
+          Navigator.pop(sheetContext);
+        }
+      }
+    }
+    _batchTotal = 1;
+    _refreshSub();
+  }
+
+  /// 长按生成按钮：选批量张数，费用总额先确认。
+  Future<void> _openBatchSheet({BuildContext? sheetContext}) async {
+    if (_generating) return;
+    var count = 2;
+    final picked = await showModalBottomSheet<int>(
+      context: context,
+      backgroundColor: Colors.white,
+      shape: const RoundedRectangleBorder(
+          borderRadius: BorderRadius.vertical(top: Radius.circular(22))),
+      builder: (context) => StatefulBuilder(
+        builder: (context, setSheet) => SafeArea(
+          child: Padding(
+            padding: const EdgeInsets.all(20),
+            child: Column(mainAxisSize: MainAxisSize.min, children: [
+              const Text('批量生成（顺序单图）',
+                  style: TextStyle(fontSize: 17, fontWeight: FontWeight.w600)),
+              const SizedBox(height: 6),
+              const Text('一张一张顺序请求，每张间隔至少 2 秒，绝不并发',
+                  style: TextStyle(color: kGray, fontSize: 13)),
+              const SizedBox(height: 16),
+              Wrap(spacing: 8, children: [
+                for (final n in [2, 4, 8])
+                  ChoiceChip(
+                    label: Text('$n 张'),
+                    selected: count == n,
+                    selectedColor: kBlue.withOpacity(0.16),
+                    onSelected: (_) => setSheet(() => count = n),
+                  ),
+              ]),
+              const SizedBox(height: 14),
+              Row(children: [
+                const Text('自定义', style: TextStyle(fontSize: 14)),
+                Expanded(
+                  child: Slider(
+                    value: count.toDouble(),
+                    min: 2,
+                    max: 20,
+                    divisions: 18,
+                    activeColor: kBlue,
+                    label: '$count 张',
+                    onChanged: (v) => setSheet(() => count = v.round()),
+                  ),
+                ),
+                Text('$count 张',
+                    style: const TextStyle(
+                        color: kBlue, fontWeight: FontWeight.w600)),
+              ]),
+              const SizedBox(height: 8),
+              Align(
+                alignment: Alignment.centerLeft,
+                child: Text(
+                  _inQuota && _activeRefCount == 0
+                      ? '费用预览：额度内约 −${(0.06 * count).toStringAsFixed(2)}%（共 $count 张）'
+                      : '费用预览：约 −${_costAnlas * count} Anlas（每张约 −$_costAnlas，共 $count 张）',
+                  style: const TextStyle(fontSize: 13.5, color: kInk),
+                ),
+              ),
+              const SizedBox(height: 16),
+              SizedBox(
+                width: double.infinity,
+                height: 48,
+                child: FilledButton(
+                  style: FilledButton.styleFrom(backgroundColor: kBlue),
+                  onPressed: () => Navigator.pop(context, count),
+                  child: Text('确认生成 $count 张'),
+                ),
+              ),
+            ]),
+          ),
+        ),
+      ),
+    );
+    if (picked != null && picked > 1) {
+      _generate(batch: picked, sheetContext: sheetContext);
     }
   }
 
@@ -545,7 +668,7 @@ class _HomePageState extends State<HomePage> {
             ]),
           ),
           const SizedBox(width: 8),
-          if (_model.isV5)
+          if (_model.isV5 && _settings.showQuota)
             _capsule(
               onTap: _openAccount,
               child: sub == null
@@ -792,16 +915,33 @@ class _HomePageState extends State<HomePage> {
     );
   }
 
-  Widget _generateButton({double height = 52}) {
+  Widget _generateButton({double height = 52, BuildContext? sheetContext}) {
+    final batchLabel = _batchTotal > 1 ? ' $_batchIndex/$_batchTotal' : '';
     final label = _genDoneFlash
         ? '完成'
         : _generating
-            ? '生成中 $_genStep/$_steps'
+            ? '生成中 $_genStep/$_steps$batchLabel'
             : _img2img != null
                 ? '图生图'
                 : '生成';
+    final cancelMode = _settings.cancelMode;
     return GestureDetector(
-      onTap: _generate,
+      onTap: () {
+        if (_generating) {
+          // 取消方式由设置决定：点按整钮 / 显示取消文字时点按取消；
+          // 长按模式下点按不取消，防误触。
+          if (cancelMode != CancelMode.longPress) _cancelGenerate();
+        } else {
+          _generate(sheetContext: sheetContext);
+        }
+      },
+      onLongPress: () {
+        if (_generating) {
+          if (cancelMode == CancelMode.longPress) _cancelGenerate();
+        } else {
+          _openBatchSheet(sheetContext: sheetContext);
+        }
+      },
       child: Container(
         height: height,
         decoration: BoxDecoration(
@@ -827,6 +967,22 @@ class _HomePageState extends State<HomePage> {
                         color: Colors.white,
                         fontSize: 16,
                         fontWeight: FontWeight.w600)),
+                if (_generating && cancelMode == CancelMode.showText) ...[
+                  const SizedBox(width: 10),
+                  GestureDetector(
+                    onTap: _cancelGenerate,
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 9, vertical: 3),
+                      decoration: BoxDecoration(
+                        color: Colors.white.withOpacity(0.22),
+                        borderRadius: BorderRadius.circular(10),
+                      ),
+                      child: const Text('取消',
+                          style: TextStyle(color: Colors.white, fontSize: 13)),
+                    ),
+                  ),
+                ],
               ]),
             ),
             if (_generating)
@@ -929,6 +1085,7 @@ class _HomePageState extends State<HomePage> {
       ),
       (Icons.brush_outlined, '局部重绘', () => _openInpaint(_currentImage)),
       (Icons.explore_outlined, '灵感图库', _openExplore),
+      (Icons.bookmark_outline, '提示词预设', _openPresets),
     ];
     return Positioned.fill(
       child: GestureDetector(
@@ -1664,87 +1821,186 @@ class _HomePageState extends State<HomePage> {
     }
   }
 
+  Future<void> _addAccountDialog() async {
+    final nameC = TextEditingController();
+    final tokenC = TextEditingController();
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('添加 NovelAI 账号'),
+        content: Column(mainAxisSize: MainAxisSize.min, children: [
+          TextField(
+            controller: nameC,
+            decoration: const InputDecoration(labelText: '账号名称（如 主账号/备用）'),
+          ),
+          TextField(
+            controller: tokenC,
+            obscureText: true,
+            decoration: const InputDecoration(
+                labelText: 'Persistent API Token',
+                hintText: '只存本机安全存储，界面掩码显示'),
+          ),
+        ]),
+        actions: [
+          TextButton(
+              onPressed: () => Navigator.pop(context, false),
+              child: const Text('取消')),
+          FilledButton(
+            style: FilledButton.styleFrom(backgroundColor: kBlue),
+            onPressed: () => Navigator.pop(context, true),
+            child: const Text('添加并切换'),
+          ),
+        ],
+      ),
+    );
+    if (ok == true) {
+      if (tokenC.text.trim().isEmpty) {
+        _toast('Token 不能为空');
+        return;
+      }
+      await AccountManager.instance.add(
+          nameC.text.trim().isEmpty ? '账号' : nameC.text.trim(),
+          tokenC.text.trim());
+      setState(() => _sub = null);
+      _refreshSub();
+      _toast('已切换到新账号');
+    }
+  }
+
   void _openAccount() {
-    final sub = _sub;
     showModalBottomSheet(
       context: context,
+      isScrollControlled: true,
       backgroundColor: Colors.white,
       shape: const RoundedRectangleBorder(
           borderRadius: BorderRadius.vertical(top: Radius.circular(24))),
-      builder: (context) => SafeArea(
-        child: Padding(
-          padding: const EdgeInsets.all(20),
-          child: Column(mainAxisSize: MainAxisSize.min, children: [
-            Row(children: [
-              CircleAvatar(
-                backgroundColor: kBlue.withOpacity(0.12),
-                child: const Text('X', style: TextStyle(color: kBlue)),
-              ),
-              const SizedBox(width: 12),
-              Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                Text(sub == null ? '未登录' : 'NovelAI ${sub.tierName}',
-                    style: const TextStyle(
-                        fontSize: 17, fontWeight: FontWeight.w600)),
-                Text(sub != null && sub.active ? '订阅有效' : '在设置里录入 Token',
-                    style: const TextStyle(color: kGray, fontSize: 13)),
-              ]),
-              const Spacer(),
-              IconButton(
-                  onPressed: () {
-                    Navigator.pop(context);
-                    _refreshSub();
-                  },
-                  icon: const Icon(Icons.refresh, color: kBlue)),
-            ]),
-            const SizedBox(height: 16),
-            if (sub != null) ...[
-              Align(
-                alignment: Alignment.centerLeft,
-                child: Text('${sub.anlas} Anlas',
-                    style: const TextStyle(
-                        fontSize: 28, fontWeight: FontWeight.w700)),
-              ),
-              const SizedBox(height: 14),
-              _quotaBar('V5 常规额度（剩余）', sub.usagePercent),
-              const SizedBox(height: 10),
-              _quotaBar('V5 额外额度', sub.purchasedPercent),
-              const SizedBox(height: 10),
-              Align(
-                alignment: Alignment.centerLeft,
-                child: Text(
-                  sub.timeUntilNextPercent > 0
-                      ? '恢复约 ${(86400 / sub.timeUntilNextPercent).toStringAsFixed(1)}%/天 · 下个 1% 约 ${sub.timeUntilNextPercent ~/ 3600} 小时 ${(sub.timeUntilNextPercent % 3600) ~/ 60} 分 · 约可生成 ${((sub.usagePercent + sub.purchasedPercent) * 17.3).round()} 张'
-                      : '额度恢复信息暂不可用',
-                  style: const TextStyle(color: kGray, fontSize: 12.5),
-                ),
-              ),
-            ],
-            const SizedBox(height: 8),
-            Row(children: [
-              Text(
-                  '今日已生成 ${_records.where((e) { final d = DateTime.fromMillisecondsSinceEpoch(e.createdAt); final n = DateTime.now(); return d.year == n.year && d.month == n.month && d.day == n.day; }).length} 张',
-                  style: const TextStyle(color: kGray, fontSize: 13)),
-              const Spacer(),
-              TextButton(
-                onPressed: () {
-                  Navigator.pop(context);
-                  Navigator.push(
-                    this.context,
-                    MaterialPageRoute(
-                      builder: (context) => StatsPage(
-                        records: _records,
-                        favoriteCount:
-                            _images.where((e) => e.favorite).length,
-                        imageCount: _images.length,
-                      ),
+      builder: (sheetContext) => StatefulBuilder(
+        builder: (context, setSheet) {
+          final sub = _sub;
+          final active = AccountManager.instance.active;
+          return SafeArea(
+            child: Padding(
+              padding: const EdgeInsets.all(20),
+              child: Column(mainAxisSize: MainAxisSize.min, children: [
+                Row(children: [
+                  CircleAvatar(
+                    backgroundColor: kBlue.withOpacity(0.12),
+                    child: Text(
+                        (active?.name.isNotEmpty ?? false)
+                            ? active!.name[0]
+                            : 'X',
+                        style: const TextStyle(color: kBlue)),
+                  ),
+                  const SizedBox(width: 12),
+                  Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                    Text(
+                        active == null
+                            ? '未登录'
+                            : '${active.name} · ${sub?.tierName ?? ''}',
+                        style: const TextStyle(
+                            fontSize: 17, fontWeight: FontWeight.w600)),
+                    Text(
+                        active == null
+                            ? '在设置里录入 Token'
+                            : 'Token ${active.masked} · ${sub != null && sub.active ? '订阅有效' : '订阅状态未知'}',
+                        style: const TextStyle(color: kGray, fontSize: 13)),
+                  ]),
+                  const Spacer(),
+                  IconButton(
+                      onPressed: () {
+                        _refreshSub();
+                        setSheet(() {});
+                      },
+                      icon: const Icon(Icons.refresh, color: kBlue)),
+                ]),
+                if (AccountManager.instance.accounts.isNotEmpty) ...[
+                  const SizedBox(height: 14),
+                  AccountSwitcher(
+                    accounts: AccountManager.instance.accounts,
+                    activeId: AccountManager.instance.activeId,
+                    onSwitch: (id) async {
+                      await AccountManager.instance.switchTo(id);
+                      setState(() => _sub = null);
+                      setSheet(() {});
+                      _refreshSub();
+                    },
+                    onAdd: () async {
+                      Navigator.pop(sheetContext);
+                      await _addAccountDialog();
+                    },
+                    onDelete: (account) async {
+                      await AccountManager.instance.remove(account.id);
+                      setState(() => _sub = null);
+                      setSheet(() {});
+                      _refreshSub();
+                      _toast('已删除账号「${account.name}」');
+                    },
+                  ),
+                ] else ...[
+                  const SizedBox(height: 12),
+                  SizedBox(
+                    width: double.infinity,
+                    child: FilledButton(
+                      style: FilledButton.styleFrom(backgroundColor: kBlue),
+                      onPressed: () async {
+                        Navigator.pop(sheetContext);
+                        await _addAccountDialog();
+                      },
+                      child: const Text('添加账号'),
                     ),
-                  );
-                },
-                child: const Text('历史统计 ›'),
-              ),
-            ]),
-          ]),
-        ),
+                  ),
+                ],
+                const SizedBox(height: 16),
+                if (sub != null) ...[
+                  Align(
+                    alignment: Alignment.centerLeft,
+                    child: Text('${sub.anlas} Anlas',
+                        style: const TextStyle(
+                            fontSize: 28, fontWeight: FontWeight.w700)),
+                  ),
+                  const SizedBox(height: 14),
+                  _quotaBar('V5 常规额度（剩余）', sub.usagePercent),
+                  const SizedBox(height: 10),
+                  _quotaBar('V5 额外额度', sub.purchasedPercent),
+                  const SizedBox(height: 10),
+                  Align(
+                    alignment: Alignment.centerLeft,
+                    child: Text(
+                      sub.timeUntilNextPercent > 0
+                          ? '恢复约 ${(86400 / sub.timeUntilNextPercent).toStringAsFixed(1)}%/天 · 下个 1% 约 ${sub.timeUntilNextPercent ~/ 3600} 小时 ${(sub.timeUntilNextPercent % 3600) ~/ 60} 分 · 约可生成 ${((sub.usagePercent + sub.purchasedPercent) * 17.3).round()} 张'
+                          : '额度恢复信息暂不可用',
+                      style: const TextStyle(color: kGray, fontSize: 12.5),
+                    ),
+                  ),
+                ],
+                const SizedBox(height: 8),
+                Row(children: [
+                  Text(
+                      '今日已生成 ${_records.where((e) { final d = DateTime.fromMillisecondsSinceEpoch(e.createdAt); final n = DateTime.now(); return d.year == n.year && d.month == n.month && d.day == n.day; }).length} 张',
+                      style: const TextStyle(color: kGray, fontSize: 13)),
+                  const Spacer(),
+                  TextButton(
+                    onPressed: () {
+                      Navigator.pop(sheetContext);
+                      Navigator.push(
+                        this.context,
+                        MaterialPageRoute(
+                          builder: (context) => StatsPage(
+                            records: _records,
+                            favoriteCount:
+                                _images.where((e) => e.favorite).length,
+                            imageCount: _images.length,
+                          ),
+                        ),
+                      );
+                    },
+                    child: const Text('历史统计 ›'),
+                  ),
+                ]),
+              ]),
+            ),
+          );
+        },
       ),
     );
   }
@@ -1774,23 +2030,63 @@ class _HomePageState extends State<HomePage> {
       context,
       MaterialPageRoute(
         builder: (context) => SettingsPage(
-          hasToken: _token != null && _token!.isNotEmpty,
-          onSaveToken: (token) async {
-            await _secure.write(key: 'novelai_token', value: token);
-            setState(() => _token = token);
+          onAccountsChanged: () {
+            setState(() => _sub = null);
             _refreshSub();
           },
-          onRemoveToken: () async {
-            await _secure.delete(key: 'novelai_token');
+          onSettingsChanged: () {
             setState(() {
-              _token = null;
-              _sub = null;
+              _width = _settings.defaultWidth;
+              _height = _settings.defaultHeight;
+              _steps = _settings.defaultSteps;
             });
           },
         ),
       ),
     );
     if (mounted) setState(() {});
+  }
+
+  void _openPresets() {
+    Navigator.push(
+      context,
+      MaterialPageRoute(
+        builder: (context) => PresetsPage(
+          currentPrompt: _prompt.text,
+          currentUc: _uc.text,
+          currentChar: _charPrompt.text,
+          currentParams: {
+            'model': _model.id,
+            'width': _width,
+            'height': _height,
+            'steps': _steps,
+            'cfg': _cfg,
+            'sampler': _sampler,
+            'quality': _quality,
+          },
+          codexEntries: CodexManager.instance.entries,
+          onApply: (preset) {
+            setState(() {
+              _prompt.text = preset.prompt;
+              _uc.text = preset.uc;
+              _charPrompt.text = preset.charPrompt;
+              if (preset.width != null) _width = preset.width!;
+              if (preset.height != null) _height = preset.height!;
+              if (preset.steps != null) _steps = preset.steps!;
+              if (preset.cfg != null) _cfg = preset.cfg!;
+              if (preset.sampler != null) _sampler = preset.sampler!;
+              if (preset.quality != null) _quality = preset.quality!;
+              if (preset.model != null) {
+                _model = kModels.firstWhere((m) => m.id == preset.model,
+                    orElse: () => _model);
+              }
+            });
+            _saveIndex();
+            _toast('已应用预设「${preset.name}」');
+          },
+        ),
+      ),
+    );
   }
 
   void _openExplore() {
@@ -1920,6 +2216,11 @@ class _HomePageState extends State<HomePage> {
             for (final t in dictSuggestions) {
               mergedAll.putIfAbsent(t.en, () => t);
             }
+            if (showCompletion) {
+              for (final t in CodexManager.instance.searchAsTags(segment)) {
+                mergedAll.putIfAbsent('法典:${t.cn}', () => t);
+              }
+            }
             final counts = <int, int>{};
             for (final t in mergedAll.values) {
               counts[t.category] = (counts[t.category] ?? 0) + 1;
@@ -1976,6 +2277,12 @@ class _HomePageState extends State<HomePage> {
                                 category = null;
                               });
                             })),
+                            IconButton(
+                              tooltip: '提示词预设',
+                              onPressed: _openPresets,
+                              icon: const Icon(Icons.bookmark_outline,
+                                  color: kBlue),
+                            ),
                             if (floatHidden && img != null)
                               IconButton(
                                 onPressed: () =>
@@ -2107,11 +2414,13 @@ class _HomePageState extends State<HomePage> {
                                                                         7),
                                                           ),
                                                           child: Text(
-                                                              DictManager
-                                                                      .instance
-                                                                      .downloaded
-                                                                  ? '对照表'
-                                                                  : '精简',
+                                                              t.source.isNotEmpty
+                                                                  ? t.source
+                                                                  : DictManager
+                                                                          .instance
+                                                                          .downloaded
+                                                                      ? '对照表'
+                                                                      : '精简',
                                                               style: const TextStyle(
                                                                   fontSize: 10.5,
                                                                   color: kGray)),
@@ -2136,7 +2445,7 @@ class _HomePageState extends State<HomePage> {
                                   color: _inQuota ? kBlueDark : kGray),
                             ),
                             const SizedBox(width: 14),
-                            Expanded(child: _generateButton(height: 48)),
+                            Expanded(child: _generateButton(height: 48, sheetContext: context)),
                           ]),
                         ),
                       ],
@@ -2343,33 +2652,32 @@ class _HomePageState extends State<HomePage> {
 }
 
 class SettingsPage extends StatefulWidget {
-  final bool hasToken;
-  final Future<void> Function(String token) onSaveToken;
-  final Future<void> Function() onRemoveToken;
+  final VoidCallback onAccountsChanged;
+  final VoidCallback onSettingsChanged;
   const SettingsPage({
     super.key,
-    required this.hasToken,
-    required this.onSaveToken,
-    required this.onRemoveToken,
+    required this.onAccountsChanged,
+    required this.onSettingsChanged,
   });
   @override
   State<SettingsPage> createState() => _SettingsPageState();
 }
 
 class _SettingsPageState extends State<SettingsPage> {
-  final _tokenController = TextEditingController();
   final _secure = const FlutterSecureStorage();
-  late bool _hasToken = widget.hasToken;
-  bool _showQuota = true;
-  bool _autoUpdateDict = true;
   double? _dictProgress;
   String? _dictStatus;
   final _danLogin = TextEditingController();
   final _danKey = TextEditingController();
   final _gelUserId = TextEditingController();
   final _gelKey = TextEditingController();
+  final _codexUrl = TextEditingController();
   bool _danSaved = false;
   bool _gelSaved = false;
+  bool _codexBusy = false;
+  String? _codexStatus;
+
+  AppSettings get _settings => SettingsStore.instance.settings;
 
   @override
   void initState() {
@@ -2393,16 +2701,22 @@ class _SettingsPageState extends State<SettingsPage> {
 
   @override
   void dispose() {
-    _tokenController.dispose();
     _danLogin.dispose();
     _danKey.dispose();
     _gelUserId.dispose();
     _gelKey.dispose();
+    _codexUrl.dispose();
     super.dispose();
   }
 
   void _snack(String msg) {
     ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(msg)));
+  }
+
+  Future<void> _saveSettings() async {
+    await SettingsStore.instance.save();
+    widget.onSettingsChanged();
+    if (mounted) setState(() {});
   }
 
   Future<void> _downloadDict() async {
@@ -2445,6 +2759,99 @@ class _SettingsPageState extends State<SettingsPage> {
       }
     } catch (e) {
       if (mounted) setState(() => _dictStatus = '检查失败：$e');
+    }
+  }
+
+  Future<void> _addAccount() async {
+    final nameC = TextEditingController();
+    final tokenC = TextEditingController();
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('添加 NovelAI 账号'),
+        content: Column(mainAxisSize: MainAxisSize.min, children: [
+          TextField(
+            controller: nameC,
+            decoration: const InputDecoration(labelText: '账号名称'),
+          ),
+          TextField(
+            controller: tokenC,
+            obscureText: true,
+            decoration: const InputDecoration(
+                labelText: 'Persistent API Token',
+                hintText: '只存本机安全存储，掩码显示'),
+          ),
+        ]),
+        actions: [
+          TextButton(
+              onPressed: () => Navigator.pop(context, false),
+              child: const Text('取消')),
+          FilledButton(
+            style: FilledButton.styleFrom(backgroundColor: kBlue),
+            onPressed: () => Navigator.pop(context, true),
+            child: const Text('添加并切换'),
+          ),
+        ],
+      ),
+    );
+    if (ok == true) {
+      if (tokenC.text.trim().isEmpty) {
+        _snack('Token 不能为空');
+        return;
+      }
+      await AccountManager.instance.add(
+          nameC.text.trim().isEmpty ? '账号' : nameC.text.trim(),
+          tokenC.text.trim());
+      widget.onAccountsChanged();
+      if (mounted) setState(() {});
+      _snack('账号已添加并切换');
+    }
+  }
+
+  Future<void> _importCodexUrl() async {
+    final url = _codexUrl.text.trim();
+    if (url.isEmpty) {
+      _snack('先填数据包 URL');
+      return;
+    }
+    setState(() {
+      _codexBusy = true;
+      _codexStatus = '下载解析中…';
+    });
+    try {
+      final n = await CodexManager.instance.importFromUrl(url);
+      if (mounted) {
+        setState(() => _codexStatus = '法典已导入 $n 条词条，补全与预设可搜');
+        _snack('法典导入完成 $n 条');
+      }
+    } catch (e) {
+      if (mounted) setState(() => _codexStatus = '导入失败：$e');
+    } finally {
+      if (mounted) setState(() => _codexBusy = false);
+    }
+  }
+
+  Future<void> _importCodexFile() async {
+    try {
+      final result = await FilePicker.platform.pickFiles(
+        type: FileType.custom,
+        allowedExtensions: ['json'],
+      );
+      final path = result?.files.single.path;
+      if (path == null) return;
+      setState(() {
+        _codexBusy = true;
+        _codexStatus = '解析中…';
+      });
+      final n = await CodexManager.instance.importFromFile(File(path));
+      if (mounted) {
+        setState(() => _codexStatus = '法典已导入 $n 条词条，补全与预设可搜');
+        _snack('法典导入完成 $n 条');
+      }
+    } catch (e) {
+      if (mounted) setState(() => _codexStatus = '导入失败：$e');
+    } finally {
+      if (mounted) setState(() => _codexBusy = false);
     }
   }
 
@@ -2491,6 +2898,7 @@ class _SettingsPageState extends State<SettingsPage> {
 
   @override
   Widget build(BuildContext context) {
+    final accounts = AccountManager.instance.accounts;
     return Scaffold(
       appBar: AppBar(
         title: const Text('设置'),
@@ -2502,73 +2910,124 @@ class _SettingsPageState extends State<SettingsPage> {
         padding: const EdgeInsets.fromLTRB(16, 4, 16, 32),
         children: [
           _section('NovelAI 账号', [
-            Row(children: [
-              Icon(_hasToken ? Icons.check_circle : Icons.key_outlined,
-                  color: kBlue, size: 20),
-              const SizedBox(width: 8),
-              Text(_hasToken ? 'Token 已保存（本机安全存储）' : '尚未录入 Token',
-                  style: const TextStyle(fontSize: 14)),
-            ]),
-            const SizedBox(height: 12),
-            TextField(
-              controller: _tokenController,
-              obscureText: true,
-              decoration: InputDecoration(
-                labelText: 'Persistent API Token',
-                hintText: '在 NovelAI 官网账号设置里生成后粘贴',
-                filled: true,
-                fillColor: kCard,
-                border: OutlineInputBorder(
-                  borderRadius: BorderRadius.circular(12),
-                  borderSide: BorderSide.none,
-                ),
+            if (accounts.isEmpty)
+              const Align(
+                alignment: Alignment.centerLeft,
+                child: Text('尚未添加账号，在 NovelAI 官网生成 Persistent API Token 后添加。',
+                    style: TextStyle(fontSize: 13.5, color: kGray)),
+              )
+            else
+              AccountSwitcher(
+                accounts: accounts,
+                activeId: AccountManager.instance.activeId,
+                onSwitch: (id) async {
+                  await AccountManager.instance.switchTo(id);
+                  widget.onAccountsChanged();
+                  if (mounted) setState(() {});
+                },
+                onAdd: _addAccount,
+                onDelete: (account) async {
+                  await AccountManager.instance.remove(account.id);
+                  widget.onAccountsChanged();
+                  if (mounted) setState(() {});
+                  _snack('已删除账号「${account.name}」');
+                },
+              ),
+            const SizedBox(height: 10),
+            SizedBox(
+              width: double.infinity,
+              child: FilledButton(
+                style: FilledButton.styleFrom(backgroundColor: kBlue),
+                onPressed: _addAccount,
+                child: const Text('添加账号'),
               ),
             ),
-            const SizedBox(height: 10),
-            Row(children: [
-              Expanded(
-                child: FilledButton(
-                  style: FilledButton.styleFrom(backgroundColor: kBlue),
-                  onPressed: () async {
-                    final token = _tokenController.text.trim();
-                    if (token.isEmpty) {
-                      ScaffoldMessenger.of(context).showSnackBar(
-                          const SnackBar(content: Text('先粘贴 Token')));
-                      return;
-                    }
-                    await widget.onSaveToken(token);
-                    _tokenController.clear();
-                    setState(() => _hasToken = true);
-                    if (mounted) {
-                      ScaffoldMessenger.of(context).showSnackBar(
-                          const SnackBar(content: Text('Token 已保存')));
-                    }
-                  },
-                  child: const Text('保存 Token'),
-                ),
-              ),
-              if (_hasToken) ...[
-                const SizedBox(width: 10),
-                OutlinedButton(
-                  onPressed: () async {
-                    await widget.onRemoveToken();
-                    setState(() => _hasToken = false);
-                  },
-                  child: const Text('移除'),
-                ),
-              ],
-            ]),
             const SizedBox(height: 8),
-            const Text('Token 只保存在本机安全存储，不会上传到第三方，也不会写进源码。',
+            const Text('Token 只保存在本机安全存储，界面掩码显示，不会上传第三方，也不会写进源码。长按账号胶囊拖动可切换。',
                 style: TextStyle(fontSize: 12, color: kGray)),
           ]),
-          _section('显示', [
+          _section('生成与显示', [
+            const Align(
+              alignment: Alignment.centerLeft,
+              child: Text('生成取消方式',
+                  style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600)),
+            ),
+            const SizedBox(height: 8),
+            DragSegmented<CancelMode>(
+              items: [
+                for (final m in CancelMode.values) (m, m.label),
+              ],
+              selected: _settings.cancelMode,
+              onChanged: (m) {
+                _settings.cancelMode = m;
+                _saveSettings();
+              },
+            ),
+            SwitchListTile(
+              contentPadding: EdgeInsets.zero,
+              title: const Text('生成后自动收起提示词抽屉'),
+              value: _settings.autoCollapseSheet,
+              activeColor: kBlue,
+              onChanged: (v) {
+                _settings.autoCollapseSheet = v;
+                _saveSettings();
+              },
+            ),
             SwitchListTile(
               contentPadding: EdgeInsets.zero,
               title: const Text('显示 V5 额度'),
-              value: _showQuota,
+              value: _settings.showQuota,
               activeColor: kBlue,
-              onChanged: (v) => setState(() => _showQuota = v),
+              onChanged: (v) {
+                _settings.showQuota = v;
+                _saveSettings();
+              },
+            ),
+            const SizedBox(height: 6),
+            const Align(
+              alignment: Alignment.centerLeft,
+              child: Text('默认尺寸',
+                  style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600)),
+            ),
+            const SizedBox(height: 8),
+            Wrap(spacing: 8, children: [
+              for (final size in [
+                (832, 1216, '竖 832×1216'),
+                (1216, 832, '横 1216×832'),
+                (1024, 1024, '方 1024×1024'),
+                (832, 1536, '长 832×1536'),
+              ])
+                ChoiceChip(
+                  label: Text(size.$3),
+                  selected: _settings.defaultWidth == size.$1 &&
+                      _settings.defaultHeight == size.$2,
+                  selectedColor: kBlue.withOpacity(0.16),
+                  onSelected: (_) {
+                    _settings.defaultWidth = size.$1;
+                    _settings.defaultHeight = size.$2;
+                    _saveSettings();
+                  },
+                ),
+            ]),
+            const SizedBox(height: 12),
+            Row(children: [
+              const Text('默认步数',
+                  style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600)),
+              const Spacer(),
+              Text('${_settings.defaultSteps}',
+                  style: const TextStyle(color: kBlue)),
+            ]),
+            Slider(
+              value: _settings.defaultSteps.toDouble(),
+              min: 10,
+              max: 40,
+              divisions: 30,
+              activeColor: kBlue,
+              onChanged: (v) {
+                _settings.defaultSteps = v.round();
+                setState(() {});
+              },
+              onChangeEnd: (_) => _saveSettings(),
             ),
           ]),
           _section('智能补全', [
@@ -2613,15 +3072,50 @@ class _SettingsPageState extends State<SettingsPage> {
             SwitchListTile(
               contentPadding: EdgeInsets.zero,
               title: const Text('词库自动更新'),
-              value: _autoUpdateDict,
+              value: _settings.autoUpdateDict,
               activeColor: kBlue,
-              onChanged: (v) => setState(() => _autoUpdateDict = v),
+              onChanged: (v) {
+                _settings.autoUpdateDict = v;
+                _saveSettings();
+              },
             ),
-            const ListTile(
+            const Divider(height: 24),
+            ListTile(
               contentPadding: EdgeInsets.zero,
-              title: Text('NovelAI 法典'),
-              subtitle: Text('词条与数据汇编有版权限制，不打包分发；需自行下载启用（后续版本）'),
+              title: const Text('NovelAI 法典（自行下载导入）'),
+              subtitle: Text(_codexStatus ??
+                  (CodexManager.instance.count > 0
+                      ? '已导入 ${CodexManager.instance.count} 条词条，补全与预设可搜，带「法典」标'
+                      : '词条与数据汇编有版权限制，本应用不内置、不打包分发；请自行下载数据包后在此导入')),
             ),
+            _accountField(_codexUrl, '法典数据包 URL（JSON）',
+                hint: '粘贴你自行下载的数据包直链'),
+            Row(children: [
+              Expanded(
+                child: FilledButton(
+                  style: FilledButton.styleFrom(backgroundColor: kBlue),
+                  onPressed: _codexBusy ? null : _importCodexUrl,
+                  child: const Text('从 URL 导入'),
+                ),
+              ),
+              const SizedBox(width: 10),
+              OutlinedButton(
+                onPressed: _codexBusy ? null : _importCodexFile,
+                child: const Text('选本地 JSON'),
+              ),
+              if (CodexManager.instance.count > 0) ...[
+                const SizedBox(width: 10),
+                OutlinedButton(
+                  onPressed: () async {
+                    await CodexManager.instance.clear();
+                    if (mounted) {
+                      setState(() => _codexStatus = '法典词条已清除');
+                    }
+                  },
+                  child: const Text('清除'),
+                ),
+              ],
+            ]),
           ]),
           _section('灵感图库 · Danbooru 账号', [
             Row(children: [
@@ -2723,8 +3217,9 @@ class _SettingsPageState extends State<SettingsPage> {
           _section('关于', [
             const ListTile(
               contentPadding: EdgeInsets.zero,
-              title: Text('NovelAI 客户端 v0.3.0'),
-              subtitle: Text('图生图/精确参考/灵感图库/完整词库/历史统计/超分/局部重绘'),
+              title: Text('NovelAI 客户端 v0.4.0'),
+              subtitle: Text(
+                  '仓库：github.com/whjwwo/novelai-client\n数据源致谢：ffdkj Danbooru 中英对照表（MIT）、AgIzT NovelAI-Tag 法典（用户自行下载）、Danbooru、Gelbooru'),
             ),
           ]),
         ],

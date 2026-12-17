@@ -1,0 +1,213 @@
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:path_provider/path_provider.dart';
+
+/// 生成中「取消」按钮的触发方式。
+enum CancelMode {
+  /// 点按整个按钮即取消。
+  tap,
+
+  /// 长按才取消，防误触。
+  longPress,
+
+  /// 按钮上直接显示「取消」文字，点按取消。
+  showText,
+}
+
+extension CancelModeLabel on CancelMode {
+  /// 设置页里显示的中文名。
+  String get label {
+    switch (this) {
+      case CancelMode.tap:
+        return '点按整钮';
+      case CancelMode.longPress:
+        return '长按取消';
+      case CancelMode.showText:
+        return '显示取消文字';
+    }
+  }
+}
+
+/// 应用设置。字段可变，配合 [SettingsStore.update] 改完即落盘。
+class AppSettings {
+  /// 取消按钮触发方式。
+  CancelMode cancelMode;
+
+  /// 生成后是否自动收起提示词面板。
+  bool autoCollapseSheet;
+
+  /// 是否显示额度（Anlas / V5 额度）。
+  bool showQuota;
+
+  /// 默认生成宽度。
+  int defaultWidth;
+
+  /// 默认生成高度。
+  int defaultHeight;
+
+  /// 默认生成步数。
+  int defaultSteps;
+
+  /// 是否自动更新标签词典。
+  bool autoUpdateDict;
+
+  AppSettings({
+    this.cancelMode = CancelMode.tap,
+    this.autoCollapseSheet = false,
+    this.showQuota = true,
+    this.defaultWidth = 832,
+    this.defaultHeight = 1216,
+    this.defaultSteps = 23,
+    this.autoUpdateDict = true,
+  });
+
+  AppSettings copyWith({
+    CancelMode? cancelMode,
+    bool? autoCollapseSheet,
+    bool? showQuota,
+    int? defaultWidth,
+    int? defaultHeight,
+    int? defaultSteps,
+    bool? autoUpdateDict,
+  }) {
+    return AppSettings(
+      cancelMode: cancelMode ?? this.cancelMode,
+      autoCollapseSheet: autoCollapseSheet ?? this.autoCollapseSheet,
+      showQuota: showQuota ?? this.showQuota,
+      defaultWidth: defaultWidth ?? this.defaultWidth,
+      defaultHeight: defaultHeight ?? this.defaultHeight,
+      defaultSteps: defaultSteps ?? this.defaultSteps,
+      autoUpdateDict: autoUpdateDict ?? this.autoUpdateDict,
+    );
+  }
+
+  Map<String, dynamic> toJson() => <String, dynamic>{
+        'cancelMode': cancelMode.name,
+        'autoCollapseSheet': autoCollapseSheet,
+        'showQuota': showQuota,
+        'defaultWidth': defaultWidth,
+        'defaultHeight': defaultHeight,
+        'defaultSteps': defaultSteps,
+        'autoUpdateDict': autoUpdateDict,
+      };
+
+  /// 容错解析：缺字段、类型不对、枚举名不认识都回落到该字段的默认值，
+  /// 不抛异常。数值接受 int / double / 数字字符串。
+  factory AppSettings.fromJson(Map<String, dynamic> json) {
+    final defaults = AppSettings();
+    return AppSettings(
+      cancelMode: _parseCancelMode(json['cancelMode']) ?? defaults.cancelMode,
+      autoCollapseSheet:
+          _parseBool(json['autoCollapseSheet']) ?? defaults.autoCollapseSheet,
+      showQuota: _parseBool(json['showQuota']) ?? defaults.showQuota,
+      defaultWidth: _parseInt(json['defaultWidth']) ?? defaults.defaultWidth,
+      defaultHeight:
+          _parseInt(json['defaultHeight']) ?? defaults.defaultHeight,
+      defaultSteps: _parseInt(json['defaultSteps']) ?? defaults.defaultSteps,
+      autoUpdateDict:
+          _parseBool(json['autoUpdateDict']) ?? defaults.autoUpdateDict,
+    );
+  }
+
+  static CancelMode? _parseCancelMode(Object? value) {
+    if (value is String) {
+      for (final mode in CancelMode.values) {
+        if (mode.name == value) return mode;
+      }
+      return null;
+    }
+    if (value is int && value >= 0 && value < CancelMode.values.length) {
+      return CancelMode.values[value];
+    }
+    return null;
+  }
+
+  static bool? _parseBool(Object? value) {
+    if (value is bool) return value;
+    if (value is String) {
+      if (value == 'true') return true;
+      if (value == 'false') return false;
+    }
+    return null;
+  }
+
+  static int? _parseInt(Object? value) {
+    if (value is int) return value;
+    if (value is num) return value.toInt();
+    if (value is String) return int.tryParse(value.trim());
+    return null;
+  }
+}
+
+/// 设置持久化单例：文档目录下的 `app_settings.json`。
+///
+/// 启动时 [init] 读一次；之后读 [settings]，改设置用 [update]
+/// （改完自动落盘）或直接改字段后调 [save]。
+/// 文件不存在 / 内容损坏时用默认值，不崩、不覆盖原文件，
+/// 直到下一次 [save] 才写回。
+class SettingsStore {
+  SettingsStore._();
+
+  static final SettingsStore instance = SettingsStore._();
+
+  factory SettingsStore() => instance;
+
+  static const String _fileName = 'app_settings.json';
+
+  AppSettings _settings = AppSettings();
+  File? _file;
+  bool _initialized = false;
+
+  bool get initialized => _initialized;
+
+  /// 当前设置。[init] 之前是默认值。
+  AppSettings get settings => _settings;
+
+  /// 启动时调用一次：从文档目录读 `app_settings.json`。
+  /// 重复调用直接返回，不会覆盖内存中已修改但未落盘的值。
+  Future<void> init() async {
+    if (_initialized) return;
+    final file = await _resolveFile();
+    try {
+      if (await file.exists()) {
+        final decoded = jsonDecode(await file.readAsString());
+        if (decoded is Map) {
+          _settings =
+              AppSettings.fromJson(Map<String, dynamic>.from(decoded));
+        }
+      }
+    } catch (_) {
+      // 文件损坏 / 读失败：保留默认值，不让启动崩掉。
+      _settings = AppSettings();
+    }
+    _initialized = true;
+  }
+
+  /// 把当前 [settings] 写回 `app_settings.json`。
+  /// 未 [init] 时也能调，会自行定位文档目录。
+  Future<void> save() async {
+    final file = await _resolveFile();
+    await file.parent.create(recursive: true);
+    const encoder = JsonEncoder.withIndent('  ');
+    await file.writeAsString(
+      encoder.convert(_settings.toJson()),
+      flush: true,
+    );
+  }
+
+  /// 便捷改设置：`update((s) => s.showQuota = false)`，改完自动落盘。
+  Future<void> update(void Function(AppSettings settings) mutate) async {
+    mutate(_settings);
+    await save();
+  }
+
+  Future<File> _resolveFile() async {
+    final cached = _file;
+    if (cached != null) return cached;
+    final dir = await getApplicationDocumentsDirectory();
+    final file = File('${dir.path}/$_fileName');
+    _file = file;
+    return file;
+  }
+}

@@ -26,3 +26,23 @@ for entry in manifest:
     dest.write_bytes(data)
     print("restored", entry["target"], entry["size"])
 print("native blobs OK:", len(manifest), "files")
+
+# 第四阶段：应用图标 PNG 同样以 icon-blobs 分块存放（连接器不能直推二进制），
+# 在此一并还原到 build_app 的 res 目录，覆盖脚手架默认图标。
+icon_dir = root / "icon-blobs"
+if icon_dir.exists():
+    imanifest = json.loads((icon_dir / "manifest.json").read_text())
+    ib64 = "".join(
+        p.read_text().replace("\n", "")
+        for p in sorted(icon_dir.glob("blob-*.b64"))
+    )
+    iraw = lzma.decompress(base64.b64decode(ib64))
+    for entry in imanifest:
+        data = iraw[entry["offset"]:entry["offset"] + entry["size"]]
+        if hashlib.sha256(data).hexdigest() != entry["sha256"]:
+            sys.exit(f"icon sha256 mismatch: {entry['target']}")
+        dest = out / entry["target"]
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        dest.write_bytes(data)
+        print("restored icon", entry["target"], entry["size"])
+    print("icon blobs OK:", len(imanifest), "files")
