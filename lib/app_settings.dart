@@ -162,7 +162,7 @@ class AppSettings {
           _parseBool(json['completionEnabled']) ?? defaults.completionEnabled,
       suggestionCount: (_parseInt(json['suggestionCount']) ??
               defaults.suggestionCount)
-          .clamp(4, 8),
+          .clamp(4, 8).toInt(),
       showCnName: _parseBool(json['showCnName']) ?? defaults.showCnName,
       showHeat: _parseBool(json['showHeat']) ?? defaults.showHeat,
       codexEnabled: _parseBool(json['codexEnabled']) ?? defaults.codexEnabled,
