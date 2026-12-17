@@ -10,10 +10,10 @@ import 'package:share_plus/share_plus.dart';
 import 'codex.dart';
 
 // 浅色苹果风配色，与 main.dart 一致；文件内自备，避免循环 import main.dart。
-const Color kBlue = Color(0xFF0071E3);
-const Color kInk = Color(0xFF1D1D1F);
-const Color kGray = Color(0xFF86868B);
-const Color kCard = Color(0xFFF5F5F7);
+const Color _kBlue = Color(0xFF0071E3);
+const Color _kInk = Color(0xFF1D1D1F);
+const Color _kGray = Color(0xFF86868B);
+const Color _kCard = Color(0xFFF5F5F7);
 
 /// 提示词预设：正/负面/角色提示词 + 可选生成参数（null 表示不带该参数，
 /// 应用时不覆盖当前对应设置）。
@@ -362,9 +362,9 @@ class _PresetsPageState extends State<PresetsPage> {
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
         title: Text(title,
             style: const TextStyle(
-                color: kInk, fontSize: 18, fontWeight: FontWeight.w700)),
+                color: _kInk, fontSize: 18, fontWeight: FontWeight.w700)),
         content: Text(content,
-            style: const TextStyle(color: kGray, fontSize: 15, height: 1.45)),
+            style: const TextStyle(color: _kGray, fontSize: 15, height: 1.45)),
         actions: _actions(ctx, confirmLabel),
       ),
     );
@@ -374,11 +374,11 @@ class _PresetsPageState extends State<PresetsPage> {
   List<Widget> _actions(BuildContext ctx, String confirmLabel) => <Widget>[
         TextButton(
           onPressed: () => Navigator.of(ctx).pop(false),
-          child: const Text('取消', style: TextStyle(color: kGray)),
+          child: const Text('取消', style: TextStyle(color: _kGray)),
         ),
         FilledButton(
           style: FilledButton.styleFrom(
-            backgroundColor: kBlue,
+            backgroundColor: _kBlue,
             shape:
                 RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
           ),
@@ -393,20 +393,20 @@ class _PresetsPageState extends State<PresetsPage> {
       controller: ctrl,
       maxLines: maxLines,
       minLines: maxLines > 1 ? 2 : 1,
-      style: const TextStyle(color: kInk, fontSize: 15),
+      style: const TextStyle(color: _kInk, fontSize: 15),
       decoration: InputDecoration(
         labelText: label,
         hintText: hint,
-        labelStyle: const TextStyle(color: kGray),
-        hintStyle: const TextStyle(color: kGray),
+        labelStyle: const TextStyle(color: _kGray),
+        hintStyle: const TextStyle(color: _kGray),
         filled: true,
-        fillColor: kCard,
+        fillColor: _kCard,
         border: OutlineInputBorder(
             borderRadius: BorderRadius.circular(12),
             borderSide: BorderSide.none),
         focusedBorder: OutlineInputBorder(
             borderRadius: BorderRadius.circular(12),
-            borderSide: const BorderSide(color: kBlue, width: 1.5)),
+            borderSide: const BorderSide(color: _kBlue, width: 1.5)),
       ),
     );
   }
@@ -448,7 +448,7 @@ class _PresetsPageState extends State<PresetsPage> {
               RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
           title: const Text('保存当前为预设',
               style: TextStyle(
-                  color: kInk, fontSize: 18, fontWeight: FontWeight.w700)),
+                  color: _kInk, fontSize: 18, fontWeight: FontWeight.w700)),
           content: Column(
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.start,
@@ -458,7 +458,7 @@ class _PresetsPageState extends State<PresetsPage> {
                     maxLines: 2,
                     overflow: TextOverflow.ellipsis,
                     style: const TextStyle(
-                        color: kGray, fontSize: 13, height: 1.4)),
+                        color: _kGray, fontSize: 13, height: 1.4)),
                 const SizedBox(height: 14),
               ],
               _field(nameCtrl, '预设名称', hint: '例如：冷玉暖烛'),
@@ -468,12 +468,12 @@ class _PresetsPageState extends State<PresetsPage> {
               SwitchListTile(
                 contentPadding: EdgeInsets.zero,
                 title: const Text('包含生成参数',
-                    style: TextStyle(color: kInk, fontSize: 15)),
+                    style: TextStyle(color: _kInk, fontSize: 15)),
                 subtitle: Text(
                     widget.currentParams.isEmpty
                         ? '当前无参数可保存'
                         : '模型、尺寸、步数、CFG、采样器、质量标签',
-                    style: const TextStyle(color: kGray, fontSize: 12)),
+                    style: const TextStyle(color: _kGray, fontSize: 12)),
                 value: includeParams,
                 onChanged: widget.currentParams.isEmpty
                     ? null
@@ -515,7 +515,7 @@ class _PresetsPageState extends State<PresetsPage> {
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
         title: const Text('编辑预设',
             style: TextStyle(
-                color: kInk, fontSize: 18, fontWeight: FontWeight.w700)),
+                color: _kInk, fontSize: 18, fontWeight: FontWeight.w700)),
         content: SingleChildScrollView(
           child: Column(
             mainAxisSize: MainAxisSize.min,
@@ -621,19 +621,19 @@ class _PresetsPageState extends State<PresetsPage> {
               width: 36,
               height: 4,
               decoration: BoxDecoration(
-                  color: kCard, borderRadius: BorderRadius.circular(2)),
+                  color: _kCard, borderRadius: BorderRadius.circular(2)),
             ),
             const SizedBox(height: 8),
             ListTile(
-              leading: const Icon(Icons.folder_open_outlined, color: kBlue),
+              leading: const Icon(Icons.folder_open_outlined, color: _kBlue),
               title: const Text('从 JSON 文件导入',
-                  style: TextStyle(color: kInk, fontSize: 16)),
+                  style: TextStyle(color: _kInk, fontSize: 16)),
               onTap: () => Navigator.of(ctx).pop('file'),
             ),
             ListTile(
-              leading: const Icon(Icons.content_paste_outlined, color: kBlue),
+              leading: const Icon(Icons.content_paste_outlined, color: _kBlue),
               title: const Text('粘贴 JSON 导入',
-                  style: TextStyle(color: kInk, fontSize: 16)),
+                  style: TextStyle(color: _kInk, fontSize: 16)),
               onTap: () => Navigator.of(ctx).pop('paste'),
             ),
             const SizedBox(height: 12),
@@ -671,7 +671,7 @@ class _PresetsPageState extends State<PresetsPage> {
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
         title: const Text('粘贴 JSON 导入',
             style: TextStyle(
-                color: kInk, fontSize: 18, fontWeight: FontWeight.w700)),
+                color: _kInk, fontSize: 18, fontWeight: FontWeight.w700)),
         content: _field(ctrl, '预设 JSON', hint: '粘贴导出的预设 JSON', maxLines: 8),
         actions: _actions(ctx, '导入'),
       ),
@@ -727,12 +727,12 @@ class _PresetsPageState extends State<PresetsPage> {
           alignment: Alignment.center,
           padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
           decoration: BoxDecoration(
-            color: selected ? kBlue : Colors.white,
+            color: selected ? _kBlue : Colors.white,
             borderRadius: BorderRadius.circular(999),
           ),
           child: Text(label,
               style: TextStyle(
-                  color: selected ? Colors.white : kInk,
+                  color: selected ? Colors.white : _kInk,
                   fontSize: 14,
                   fontWeight: selected ? FontWeight.w600 : FontWeight.w400)),
         ),
@@ -744,12 +744,12 @@ class _PresetsPageState extends State<PresetsPage> {
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
       decoration: BoxDecoration(
-        color: filled ? kBlue.withValues(alpha: 0.12) : kCard,
+        color: filled ? _kBlue.withValues(alpha: 0.12) : _kCard,
         borderRadius: BorderRadius.circular(999),
       ),
       child: Text(text,
           style: TextStyle(
-              color: filled ? kBlue : kGray,
+              color: filled ? _kBlue : _kGray,
               fontSize: 11,
               fontWeight: FontWeight.w600)),
     );
@@ -777,7 +777,7 @@ class _PresetsPageState extends State<PresetsPage> {
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
                           style: const TextStyle(
-                              color: kInk,
+                              color: _kInk,
                               fontSize: 16,
                               fontWeight: FontWeight.w600)),
                       if (p.category.isNotEmpty || p.hasParams) ...[
@@ -794,20 +794,20 @@ class _PresetsPageState extends State<PresetsPage> {
                         maxLines: 2,
                         overflow: TextOverflow.ellipsis,
                         style: const TextStyle(
-                            color: kGray, fontSize: 13, height: 1.4),
+                            color: _kGray, fontSize: 13, height: 1.4),
                       ),
                     ],
                   ),
                 ),
                 IconButton(
                   tooltip: '编辑',
-                  icon: const Icon(Icons.edit_outlined, color: kGray, size: 20),
+                  icon: const Icon(Icons.edit_outlined, color: _kGray, size: 20),
                   onPressed: () => _edit(p),
                 ),
                 IconButton(
                   tooltip: '删除',
                   icon:
-                      const Icon(Icons.delete_outline, color: kGray, size: 20),
+                      const Icon(Icons.delete_outline, color: _kGray, size: 20),
                   onPressed: () => _delete(p),
                 ),
               ],
@@ -840,7 +840,7 @@ class _PresetsPageState extends State<PresetsPage> {
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
                           style: const TextStyle(
-                              color: kInk,
+                              color: _kInk,
                               fontSize: 16,
                               fontWeight: FontWeight.w600)),
                       const SizedBox(height: 6),
@@ -854,13 +854,13 @@ class _PresetsPageState extends State<PresetsPage> {
                           maxLines: 2,
                           overflow: TextOverflow.ellipsis,
                           style: const TextStyle(
-                              color: kGray, fontSize: 13, height: 1.4)),
+                              color: _kGray, fontSize: 13, height: 1.4)),
                     ],
                   ),
                 ),
                 const Padding(
                   padding: EdgeInsets.only(top: 2),
-                  child: Icon(Icons.chevron_right, color: kGray, size: 20),
+                  child: Icon(Icons.chevron_right, color: _kGray, size: 20),
                 ),
               ],
             ),
@@ -872,7 +872,7 @@ class _PresetsPageState extends State<PresetsPage> {
 
   Widget _buildList(List<PromptPreset> filtered, List<CodexEntry> codexHits) {
     if (_loading) {
-      return const Center(child: CircularProgressIndicator(color: kBlue));
+      return const Center(child: CircularProgressIndicator(color: _kBlue));
     }
     if (filtered.isEmpty && codexHits.isEmpty) {
       final searching = _query.trim().isNotEmpty || _category != null;
@@ -887,12 +887,12 @@ class _PresetsPageState extends State<PresetsPage> {
                       ? Icons.search_off_outlined
                       : Icons.bookmark_border_outlined,
                   size: 44,
-                  color: kGray),
+                  color: _kGray),
               const SizedBox(height: 12),
               Text(
                 searching ? '没有匹配的预设' : '暂无预设\n点右上角 + 保存当前提示词',
                 textAlign: TextAlign.center,
-                style: const TextStyle(color: kGray, fontSize: 15, height: 1.5),
+                style: const TextStyle(color: _kGray, fontSize: 15, height: 1.5),
               ),
             ],
           ),
@@ -910,12 +910,12 @@ class _PresetsPageState extends State<PresetsPage> {
               children: [
                 const Text('法典词条',
                     style: TextStyle(
-                        color: kInk,
+                        color: _kInk,
                         fontSize: 16,
                         fontWeight: FontWeight.w700)),
                 const SizedBox(width: 8),
                 Text('${codexHits.length} 条',
-                    style: const TextStyle(color: kGray, fontSize: 13)),
+                    style: const TextStyle(color: _kGray, fontSize: 13)),
               ],
             ),
           ),
@@ -935,25 +935,25 @@ class _PresetsPageState extends State<PresetsPage> {
     final filtered = _presets.where(_matchesPreset).toList();
     final codexHits = _codexHits;
     return Scaffold(
-      backgroundColor: kCard,
+      backgroundColor: _kCard,
       appBar: AppBar(
-        backgroundColor: kCard,
+        backgroundColor: _kCard,
         surfaceTintColor: Colors.transparent,
         elevation: 0,
         scrolledUnderElevation: 0,
-        iconTheme: const IconThemeData(color: kBlue),
+        iconTheme: const IconThemeData(color: _kBlue),
         title: const Text('提示词预设',
             style: TextStyle(
-                color: kInk, fontSize: 20, fontWeight: FontWeight.w700)),
+                color: _kInk, fontSize: 20, fontWeight: FontWeight.w700)),
         actions: [
           IconButton(
             tooltip: '保存当前为预设',
-            icon: const Icon(Icons.add_circle_outline, color: kBlue),
+            icon: const Icon(Icons.add_circle_outline, color: _kBlue),
             onPressed: _saveCurrent,
           ),
           PopupMenuButton<String>(
             tooltip: '导入 / 导出',
-            icon: const Icon(Icons.more_horiz, color: kBlue),
+            icon: const Icon(Icons.more_horiz, color: _kBlue),
             color: Colors.white,
             shape:
                 RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
@@ -964,11 +964,11 @@ class _PresetsPageState extends State<PresetsPage> {
             itemBuilder: (ctx) => const <PopupMenuEntry<String>>[
               PopupMenuItem<String>(
                 value: 'import',
-                child: Text('导入 JSON', style: TextStyle(color: kInk)),
+                child: Text('导入 JSON', style: TextStyle(color: _kInk)),
               ),
               PopupMenuItem<String>(
                 value: 'export',
-                child: Text('导出 JSON', style: TextStyle(color: kInk)),
+                child: Text('导出 JSON', style: TextStyle(color: _kInk)),
               ),
             ],
           ),
@@ -981,15 +981,15 @@ class _PresetsPageState extends State<PresetsPage> {
             child: TextField(
               controller: _searchCtrl,
               onChanged: (v) => setState(() => _query = v),
-              style: const TextStyle(color: kInk, fontSize: 15),
+              style: const TextStyle(color: _kInk, fontSize: 15),
               decoration: InputDecoration(
                 hintText: '搜索名称、分类或提示词',
-                hintStyle: const TextStyle(color: kGray),
-                prefixIcon: const Icon(Icons.search, color: kGray, size: 20),
+                hintStyle: const TextStyle(color: _kGray),
+                prefixIcon: const Icon(Icons.search, color: _kGray, size: 20),
                 suffixIcon: _query.isEmpty
                     ? null
                     : IconButton(
-                        icon: const Icon(Icons.cancel, color: kGray, size: 18),
+                        icon: const Icon(Icons.cancel, color: _kGray, size: 18),
                         onPressed: () {
                           _searchCtrl.clear();
                           setState(() => _query = '');
@@ -1003,7 +1003,7 @@ class _PresetsPageState extends State<PresetsPage> {
                     borderSide: BorderSide.none),
                 focusedBorder: OutlineInputBorder(
                     borderRadius: BorderRadius.circular(12),
-                    borderSide: const BorderSide(color: kBlue, width: 1.5)),
+                    borderSide: const BorderSide(color: _kBlue, width: 1.5)),
               ),
             ),
           ),
