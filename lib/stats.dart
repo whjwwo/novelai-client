@@ -108,7 +108,7 @@ class _StatsPageState extends State<StatsPage> {
       }
     }
     final maxBucket = buckets.fold<int>(
-        1, (a, b) => (buckets[bi].$2 + buckets[bi].$3) > a ? (buckets[bi].$2 + buckets[bi].$3) : a);
+        1, (a, b) => (b.$2 + b.$3) > a ? (b.$2 + b.$3) : a);
 
     Map<String, int> dist(String Function(GenRecord) key) {
       final m = <String, int>{};
