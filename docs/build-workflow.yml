@@ -1,0 +1,135 @@
+# NovelAI 客户端构建 workflow（docs 副本；实际 .github/workflows 文件由主代理提交）
+# 第三阶段：仓库新增 android-overlay/ 镜像 build_app 结构，脚手架后覆盖注入
+# RealSR 原生层 Kotlin 通道；二进制（jniLibs/*.so + assets 模型）不直接进仓库，
+# 以 native-blobs/ 的 xz+base64 分块存放，CI 里用 tools/decode_native_blobs.py 还原。
+# 详见 docs/realsr-native.md
+name: Build NovelAI Client APK
+on:
+  push:
+    branches: [novelai-client-build, main]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+      - name: Scaffold Android app and inject source + android-overlay
+        run: |
+          flutter create --platforms=android --org com.xie --project-name novelai_client build_app
+          cp pubspec.yaml build_app/pubspec.yaml
+          rm -rf build_app/lib
+          cp -r lib build_app/lib
+          # android-overlay 覆盖：android/ 合并进 build_app/android/（MainActivity/RealsrEngine/jniLibs）
+          # 用 /. 形式保证目标目录已存在时也是合并覆盖而非嵌套一层
+          cp -r android-overlay/android/. build_app/android/
+          # assets/ 合并进 build_app/assets/（本地 overlay 可能含模型，推送时排除，
+          # CI 中由下一步 decode_native_blobs 还原，所以先建空目录占位）
+          mkdir -p build_app/assets build_app/android/app/src/main/jniLibs/arm64-v8a
+          if [ -d android-overlay/assets ]; then cp -r android-overlay/assets/. build_app/assets/; fi
+          echo '--- overlay 注入结果 ---'
+          ls -l build_app/android/app/src/main/kotlin/com/xie/novelai_client/
+      - name: Restore native binaries from native-blobs
+        run: |
+          python3 tools/decode_native_blobs.py build_app
+          echo '--- 还原的二进制与模型 ---'
+          find build_app/android/app/src/main/jniLibs build_app/assets -type f -exec ls -l {} + | sort -k9
+      - name: Patch AndroidManifest / Gradle / pubspec
+        run: |
+          python3 - <<'PY'
+          import pathlib, re, sys
+
+          # ---------- AndroidManifest：INTERNET、label、extractNativeLibs ----------
+          # extractNativeLibs=true 是关键：librealsr.so/libmagick.so 必须在安装时
+          # 解压成 nativeLibraryDir 下的真实文件才能 exec（高 targetSdk 的 W^X 限制）。
+          p = pathlib.Path('build_app/android/app/src/main/AndroidManifest.xml')
+          s = p.read_text()
+          if 'android.permission.INTERNET' not in s:
+              s = s.replace('<application',
+                  '<uses-permission android:name="android.permission.INTERNET"/>\n    <application', 1)
+          s = s.replace('android:label="novelai_client"', 'android:label="NovelAI 客户端"')
+          if 'android:extractNativeLibs' in s:
+              s = re.sub(r'android:extractNativeLibs="(?:true|false)"',
+                         'android:extractNativeLibs="true"', s)
+          else:
+              s = s.replace('<application',
+                            '<application\n        android:extractNativeLibs="true"', 1)
+          p.write_text(s)
+          print(p.read_text())
+
+          # ---------- pubspec：声明 realsr assets ----------
+          # Flutter 的目录型 asset 只包含该目录直属文件、不含子目录，
+          # 所以每个 models-* 子目录都要单独声明一行。
+          asset_entries = [
+              'assets/realsr/',
+              'assets/realsr/models-Real-ESRGAN-anime/',
+              'assets/realsr/models-Real-ESRGANv3-anime/',
+              'assets/realsr/models-RealeSR-general-v3/',
+          ]
+          pub = pathlib.Path('build_app/pubspec.yaml')
+          text = pub.read_text()
+          if 'assets/realsr/' not in text:
+              block = '  assets:\n' + ''.join(f'    - {e}\n' for e in asset_entries)
+              if re.search(r'(?m)^flutter:\s*$', text):
+                  text = re.sub(r'(?m)^(flutter:\s*)$', r'\1\n' + block.rstrip('\n'), text, count=1)
+              else:
+                  text = text.rstrip('\n') + '\n\nflutter:\n' + block
+              pub.write_text(text)
+          print(pub.read_text())
+
+          # ---------- Gradle：useLegacyPackaging + abiFilters arm64-v8a ----------
+          # useLegacyPackaging=true 与 extractNativeLibs=true 配套，确保 .so 解压落地；
+          # abiFilters 只留 arm64-v8a（引擎只有 ARM64 版，也减小 APK）。
+          # 若脚手架模板已自带 packaging/ndk 配置，这里只在缺失时注入、不覆盖已有值；
+          # 若已有 abiFilters 含其它 ABI，会与引擎的 arm64-only 冲突，构建日志会打印警告，
+          # 需人工确认（注释说明，不自动改已有配置）。
+          kts = pathlib.Path('build_app/android/app/build.gradle.kts')
+          groovy = pathlib.Path('build_app/android/app/build.gradle')
+          gradle = kts if kts.exists() else groovy
+          g = gradle.read_text()
+          is_kts = gradle.suffix == '.kts'
+          if 'useLegacyPackaging' not in g:
+              packaging = (
+                  '    packaging {\n'
+                  '        jniLibs {\n'
+                  + ('            useLegacyPackaging = true\n' if is_kts
+                     else '            useLegacyPackaging true\n')
+                  + '        }\n'
+                  '    }\n'
+              )
+              g, n = re.subn(r'(?m)^(android\s*\{\s*)$', r'\1\n' + packaging.rstrip('\n'), g, count=1)
+              if n == 0:
+                  sys.exit('build.gradle 中找不到 android { 块，无法注入 packaging')
+          if 'abiFilters' not in g:
+              ndk = (
+                  '        ndk {\n'
+                  + ('            abiFilters += listOf("arm64-v8a")\n' if is_kts
+                     else "            abiFilters 'arm64-v8a'\n")
+                  + '        }\n'
+              )
+              g, n = re.subn(r'(?m)^(\s*defaultConfig\s*\{\s*)$', r'\1\n' + ndk.rstrip('\n'), g, count=1)
+              if n == 0:
+                  sys.exit('build.gradle 中找不到 defaultConfig { 块，无法注入 abiFilters')
+          elif 'arm64-v8a' not in g:
+              print('警告：已有 abiFilters 但不含 arm64-v8a，与 RealSR 引擎冲突，请人工处理')
+          gradle.write_text(g)
+          print(gradle.read_text())
+          PY
+      - name: Analyze
+        working-directory: build_app
+        run: |
+          flutter pub get
+          flutter analyze --no-fatal-infos --no-fatal-warnings || true
+      - name: Build APK
+        working-directory: build_app
+        run: flutter build apk --release
+      - uses: actions/upload-artifact@v4
+        with:
+          name: NovelAI-Client-apk
+          path: build_app/build/app/outputs/flutter-apk/app-release.apk
+          if-no-files-found: error

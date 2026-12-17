@@ -1,0 +1,11 @@
+.dart_tool/
+.packages
+build/
+*.iml
+.idea/
+local.properties
+*.keystore
+*.jks
+key.properties
+.env
+*.token

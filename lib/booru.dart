@@ -1,0 +1,296 @@
+import 'dart:convert';
+import 'dart:io';
+import 'dart:typed_data';
+
+/// Danbooru / Gelbooru 公开 API 客户端。
+/// Danbooru 匿名可浏览；Gelbooru 现需 api_key + user_id（匿名 401），
+/// 在设置里登录后带凭据请求。收藏云同步走官方 favorites 接口，
+/// 失败由上层排队本地重试。
+class BooruPost {
+  final String source; // danbooru / gelbooru
+  final int id;
+  final String previewUrl;
+  final String sampleUrl;
+  final String fileUrl;
+  final int width;
+  final int height;
+  final String rating; // g/s/q/e 或 general/sensitive/questionable/explicit
+  final int score;
+  final int favCount;
+  final List<String> artistTags;
+  final List<String> copyrightTags;
+  final List<String> characterTags;
+  final List<String> generalTags;
+  final List<String> metaTags;
+
+  const BooruPost({
+    required this.source,
+    required this.id,
+    required this.previewUrl,
+    required this.sampleUrl,
+    required this.fileUrl,
+    required this.width,
+    required this.height,
+    required this.rating,
+    required this.score,
+    required this.favCount,
+    required this.artistTags,
+    required this.copyrightTags,
+    required this.characterTags,
+    required this.generalTags,
+    required this.metaTags,
+  });
+
+  String get pageUrl => source == 'danbooru'
+      ? 'https://danbooru.donmai.us/posts/$id'
+      : 'https://gelbooru.com/index.php?page=post&s=view&id=$id';
+
+  double get aspect => height == 0 ? 0.75 : width / height;
+
+  Map<String, dynamic> toJson() => {
+        'source': source,
+        'id': id,
+        'previewUrl': previewUrl,
+        'sampleUrl': sampleUrl,
+        'fileUrl': fileUrl,
+        'width': width,
+        'height': height,
+        'rating': rating,
+        'score': score,
+        'favCount': favCount,
+        'artistTags': artistTags,
+        'copyrightTags': copyrightTags,
+        'characterTags': characterTags,
+        'generalTags': generalTags,
+        'metaTags': metaTags,
+      };
+
+  factory BooruPost.fromJson(Map<String, dynamic> j) => BooruPost(
+        source: j['source'] as String,
+        id: (j['id'] as num).toInt(),
+        previewUrl: (j['previewUrl'] ?? '') as String,
+        sampleUrl: (j['sampleUrl'] ?? '') as String,
+        fileUrl: (j['fileUrl'] ?? '') as String,
+        width: (j['width'] as num?)?.toInt() ?? 0,
+        height: (j['height'] as num?)?.toInt() ?? 0,
+        rating: (j['rating'] ?? '') as String,
+        score: (j['score'] as num?)?.toInt() ?? 0,
+        favCount: (j['favCount'] as num?)?.toInt() ?? 0,
+        artistTags: _strList(j['artistTags']),
+        copyrightTags: _strList(j['copyrightTags']),
+        characterTags: _strList(j['characterTags']),
+        generalTags: _strList(j['generalTags']),
+        metaTags: _strList(j['metaTags']),
+      );
+
+  static List<String> _strList(dynamic v) =>
+      v is List ? v.map((e) => '$e').toList() : const [];
+}
+
+List<String> _splitTags(dynamic v) {
+  if (v is! String || v.trim().isEmpty) return const [];
+  return v.trim().split(RegExp(r'\s+')).map((t) => t.replaceAll('_', ' ')).toList();
+}
+
+class BooruApi {
+  static const String _ua = 'NovelAI-Client-Flutter/0.2';
+
+  Future<dynamic> _getJson(Uri uri) async {
+    final client = HttpClient();
+    try {
+      final req = await client.getUrl(uri);
+      req.headers.set('User-Agent', _ua);
+      req.headers.set('Accept', 'application/json');
+      final resp = await req.close().timeout(const Duration(seconds: 30));
+      final body = await resp.transform(utf8.decoder).join();
+      if (resp.statusCode == 401 || resp.statusCode == 403) {
+        throw Exception('需要登录：请在设置里填写账号 API Key');
+      }
+      if (resp.statusCode != 200) {
+        throw Exception('请求失败 HTTP ${resp.statusCode}');
+      }
+      return jsonDecode(body);
+    } finally {
+      client.close();
+    }
+  }
+
+  /// rating: g(eneral) / s / q / e 上限；sort: new / score / fav
+  Future<List<BooruPost>> fetchPosts({
+    required String source,
+    required String query,
+    required int page,
+    required String ratingMax, // g s q e
+    required String sort,
+    String? login,
+    String? apiKey,
+    String? userId,
+  }) async {
+    if (source == 'danbooru') {
+      final tags = <String>[];
+      if (query.trim().isNotEmpty) {
+        tags.addAll(query.trim().split(RegExp(r'\s+')));
+      }
+      tags.add('rating:$ratingMax');
+      if (sort == 'score') tags.add('order:score');
+      if (sort == 'fav') tags.add('order:favcount');
+      final params = <String, String>{
+        'limit': '40',
+        'page': '$page',
+        'tags': tags.join(' '),
+        if (login != null && login.isNotEmpty) 'login': login,
+        if (apiKey != null && apiKey.isNotEmpty) 'api_key': apiKey,
+      };
+      final data = await _getJson(
+          Uri.https('danbooru.donmai.us', '/posts.json', params));
+      final list = data as List;
+      return list
+          .whereType<Map<String, dynamic>>()
+          .where((j) => j['preview_file_url'] != null)
+          .map((j) => BooruPost(
+                source: 'danbooru',
+                id: (j['id'] as num).toInt(),
+                previewUrl: (j['preview_file_url'] ?? '') as String,
+                sampleUrl:
+                    (j['large_file_url'] ?? j['file_url'] ?? '') as String,
+                fileUrl: (j['file_url'] ?? '') as String,
+                width: (j['image_width'] as num?)?.toInt() ?? 0,
+                height: (j['image_height'] as num?)?.toInt() ?? 0,
+                rating: (j['rating'] ?? 'g') as String,
+                score: (j['score'] as num?)?.toInt() ?? 0,
+                favCount: (j['fav_count'] as num?)?.toInt() ?? 0,
+                artistTags: _splitTags(j['tag_string_artist']),
+                copyrightTags: _splitTags(j['tag_string_copyright']),
+                characterTags: _splitTags(j['tag_string_character']),
+                generalTags: _splitTags(j['tag_string_general']),
+                metaTags: _splitTags(j['tag_string_meta']),
+              ))
+          .toList();
+    } else {
+      final ratingName = {
+        'g': 'general',
+        's': 'sensitive',
+        'q': 'questionable',
+        'e': 'explicit',
+      }[ratingMax]!;
+      final tags = <String>[];
+      if (query.trim().isNotEmpty) {
+        tags.addAll(query.trim().split(RegExp(r'\s+')));
+      }
+      tags.add('rating:$ratingName');
+      if (sort == 'score') tags.add('sort:score');
+      final params = <String, String>{
+        'page': 'dapi',
+        's': 'post',
+        'q': 'index',
+        'json': '1',
+        'limit': '40',
+        'pid': '${page - 1}',
+        'tags': tags.join(' '),
+        if (apiKey != null && apiKey.isNotEmpty) 'api_key': apiKey,
+        if (userId != null && userId.isNotEmpty) 'user_id': userId,
+      };
+      final data =
+          await _getJson(Uri.https('gelbooru.com', '/index.php', params));
+      final posts = (data is Map ? data['post'] : data) as List? ?? const [];
+      return posts.whereType<Map<String, dynamic>>().map((j) {
+        final all = _splitTags(j['tags']);
+        return BooruPost(
+          source: 'gelbooru',
+          id: (j['id'] as num).toInt(),
+          previewUrl: (j['preview_url'] ?? '') as String,
+          sampleUrl: (j['sample_url'] ?? j['file_url'] ?? '') as String,
+          fileUrl: (j['file_url'] ?? '') as String,
+          width: (j['width'] as num?)?.toInt() ?? 0,
+          height: (j['height'] as num?)?.toInt() ?? 0,
+          rating: (j['rating'] ?? 'general') as String,
+          score: (j['score'] as num?)?.toInt() ?? 0,
+          favCount: 0,
+          // Gelbooru dapi 不分类型，全部归常规（详情可再查标签类型，v0.2 先如此）
+          artistTags: const [],
+          copyrightTags: const [],
+          characterTags: const [],
+          generalTags: all,
+          metaTags: const [],
+        );
+      }).toList();
+    }
+  }
+
+  Future<Uint8List> downloadImage(String url) async {
+    final client = HttpClient();
+    try {
+      final req = await client.getUrl(Uri.parse(url));
+      req.headers.set('User-Agent', _ua);
+      final resp = await req.close().timeout(const Duration(seconds: 60));
+      if (resp.statusCode != 200) {
+        throw Exception('图片下载失败 HTTP ${resp.statusCode}');
+      }
+      final builder = BytesBuilder();
+      await for (final chunk in resp) {
+        builder.add(chunk);
+      }
+      return builder.takeBytes();
+    } finally {
+      client.close();
+    }
+  }
+
+  /// 收藏云同步。成功返回 true；失败抛异常由上层排队。
+  Future<void> setFavorite({
+    required String source,
+    required int postId,
+    required bool favorite,
+    String? login,
+    String? apiKey,
+    String? userId,
+  }) async {
+    final client = HttpClient();
+    try {
+      if (source == 'danbooru') {
+        if (login == null || apiKey == null || login.isEmpty || apiKey.isEmpty) {
+          throw Exception('Danbooru 未登录');
+        }
+        final uri = favorite
+            ? Uri.https('danbooru.donmai.us', '/favorites.json',
+                {'login': login, 'api_key': apiKey})
+            : Uri.https('danbooru.donmai.us', '/favorites/$postId.json',
+                {'login': login, 'api_key': apiKey});
+        final req = favorite
+            ? await client.postUrl(uri)
+            : await client.deleteUrl(uri);
+        req.headers.set('User-Agent', _ua);
+        if (favorite) {
+          req.headers.set('Content-Type', 'application/x-www-form-urlencoded');
+          req.add(utf8.encode('post_id=$postId'));
+        }
+        final resp = await req.close().timeout(const Duration(seconds: 30));
+        await resp.drain<void>();
+        if (resp.statusCode >= 400) {
+          throw Exception('Danbooru 收藏同步失败 HTTP ${resp.statusCode}');
+        }
+      } else {
+        if (apiKey == null || userId == null || apiKey.isEmpty || userId.isEmpty) {
+          throw Exception('Gelbooru 未登录');
+        }
+        // Gelbooru 收藏接口需登录态，api_key 方式尽力而为，失败上层排队提示
+        final uri = Uri.https('gelbooru.com', '/index.php', {
+          'page': 'favorites',
+          's': favorite ? 'add' : 'delete',
+          'id': '$postId',
+          'api_key': apiKey,
+          'user_id': userId,
+        });
+        final req = await client.getUrl(uri);
+        req.headers.set('User-Agent', _ua);
+        final resp = await req.close().timeout(const Duration(seconds: 30));
+        await resp.drain<void>();
+        if (resp.statusCode >= 400) {
+          throw Exception('Gelbooru 收藏同步失败 HTTP ${resp.statusCode}');
+        }
+      }
+    } finally {
+      client.close();
+    }
+  }
+}

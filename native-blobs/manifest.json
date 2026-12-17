@@ -1,0 +1,104 @@
+[
+ {
+  "target": "android/app/src/main/jniLibs/arm64-v8a/librealsr.so",
+  "size": 7835384,
+  "sha256": "d74e2ff5366a3b548118d78d72a4e8e197c764dfda4222a1718c10f50cdece2b",
+  "offset": 0
+ },
+ {
+  "target": "android/app/src/main/jniLibs/arm64-v8a/libmagick.so",
+  "size": 8147032,
+  "sha256": "0bbc96702a040344b6ab89a2d97aede5f977738df75a3ea3046e22f00937fdc8",
+  "offset": 7835384
+ },
+ {
+  "target": "android/app/src/main/jniLibs/arm64-v8a/libncnn.so",
+  "size": 11062000,
+  "sha256": "87d150e735157b09aa20f26f5e57f72468c548e7ce98ce407ec50ee7e14a52dd",
+  "offset": 15982416
+ },
+ {
+  "target": "android/app/src/main/jniLibs/arm64-v8a/libc++_shared.so",
+  "size": 1794776,
+  "sha256": "f9992c4ba6b7c5a716e3a202fceb1ce029d6a2b0605838ac6b3219f489dd7970",
+  "offset": 27044416
+ },
+ {
+  "target": "android/app/src/main/jniLibs/arm64-v8a/libomp.so",
+  "size": 1229304,
+  "sha256": "da75dcbe6026a3e08d01bfe86860159432051b329a84deb5ee042ce9b8e1a302",
+  "offset": 28839192
+ },
+ {
+  "target": "assets/realsr/colors.xml",
+  "size": 1411,
+  "sha256": "37b986dc355641021434859f77b5e1f30b21670c847706ee9b77418e0874dfa6",
+  "offset": 30068496
+ },
+ {
+  "target": "assets/realsr/delegates.xml",
+  "size": 10063,
+  "sha256": "d5ae66081041778a329bf32626a3d1c9340425c96f3f01c3ec207bd99ad0c0b4",
+  "offset": 30069907
+ },
+ {
+  "target": "assets/realsr/models-Real-ESRGAN-anime/x4.bin",
+  "size": 8943500,
+  "sha256": "fe01c269cfd10cdef8e018ab66ebe750cf79c7af4d1f9c16c737e1295229bacc",
+  "offset": 30079970
+ },
+ {
+  "target": "assets/realsr/models-Real-ESRGAN-anime/x4.param",
+  "size": 30290,
+  "sha256": "2b8fb6e0ae4d2d85704ca08c119a2f5ea40add4f2ecd512eb7f4cd44b6127ed4",
+  "offset": 39023470
+ },
+ {
+  "target": "assets/realsr/models-Real-ESRGANv3-anime/x2.bin",
+  "size": 1247368,
+  "sha256": "548a36f9c3f4ab8da56cd3b13badf23968bee207b396dad14d04b830e5f2ab2d",
+  "offset": 39053760
+ },
+ {
+  "target": "assets/realsr/models-Real-ESRGANv3-anime/x2.param",
+  "size": 3173,
+  "sha256": "b88ff4f00ebf019a7fdac17fdd45a7fd3665d37509efc5baf2e4da2e24420a04",
+  "offset": 40301128
+ },
+ {
+  "target": "assets/realsr/models-Real-ESRGANv3-anime/x3.bin",
+  "size": 1247368,
+  "sha256": "548a36f9c3f4ab8da56cd3b13badf23968bee207b396dad14d04b830e5f2ab2d",
+  "offset": 40304301
+ },
+ {
+  "target": "assets/realsr/models-Real-ESRGANv3-anime/x3.param",
+  "size": 3173,
+  "sha256": "d1a5755008791d09b57e3425fc9dd0bd26b00fdf79c606210bc0e693f8230881",
+  "offset": 41551669
+ },
+ {
+  "target": "assets/realsr/models-Real-ESRGANv3-anime/x4.bin",
+  "size": 1247368,
+  "sha256": "548a36f9c3f4ab8da56cd3b13badf23968bee207b396dad14d04b830e5f2ab2d",
+  "offset": 41554842
+ },
+ {
+  "target": "assets/realsr/models-Real-ESRGANv3-anime/x4.param",
+  "size": 3077,
+  "sha256": "850a248e7c14c27e5bd8cf7265113a9441036a7db63963bb8aa5169d788a435e",
+  "offset": 42802210
+ },
+ {
+  "target": "assets/realsr/models-RealeSR-general-v3/x4.bin",
+  "size": 2435272,
+  "sha256": "01450f4a79b81c0f1f3eeefc31121167886125c25e41a6d4773e8ec8062528a1",
+  "offset": 42805287
+ },
+ {
+  "target": "assets/realsr/models-RealeSR-general-v3/x4.param",
+  "size": 8348,
+  "sha256": "59d9422b09a684445a4185addaa6c504368b7cb58607805d5b9bca7a4b5d61e4",
+  "offset": 45240559
+ }
+]
