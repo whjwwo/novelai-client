@@ -4,6 +4,7 @@ on:
   push:
     branches: [main]
     paths:
+      - 'docs/build-workflow.yml'
       - '.github/workflows/build-novelai.yml'
   workflow_dispatch:
 
@@ -29,45 +30,100 @@ jobs:
       - name: Install SDK packages
         run: sdkmanager "platforms;android-35" "build-tools;35.0.0"
 
-      - name: Set up Gradle
-        uses: gradle/actions/setup-gradle@v4
+      - name: Set up Flutter
+        uses: subosito/flutter-action@v2
         with:
-          gradle-version: '8.7'
+          channel: stable
+          cache: true
 
-      - name: Build release APK (unsigned)
-        run: gradle assembleRelease --no-daemon --stacktrace
+      - name: Get Flutter version
+        run: flutter --version
 
-      - name: Sign APK with debug key
+      - name: Create Flutter project scaffolding
         run: |
-          APK=$(find app/build/outputs/apk/release -name '*.apk' | head -1)
-          echo "Unsigned: $APK"
-          keytool -genkeypair -v -keystore /tmp/debug.keystore -storepass android -alias androiddebugkey -keypass android -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Android Debug,O=Android,C=US"
-          BT=$ANDROID_HOME/build-tools/35.0.0
-          $BT/zipalign -f -p 4 "$APK" /tmp/aligned.apk
-          $BT/apksigner sign --ks /tmp/debug.keystore --ks-pass pass:android --key-pass pass:android --out novelai-client-v0.3.0.apk /tmp/aligned.apk
-          $BT/apksigner verify --print-certs novelai-client-v0.3.0.apk
-          ls -lh novelai-client-v0.3.0.apk
+          flutter create --org com.example --project-name novelai_client --platforms=android scaffold
+          cp -r scaffold/android ./android
+          cp scaffold/.gitignore .gitignore 2>/dev/null || true
+
+      - name: Patch AndroidManifest for internet permission and label
+        run: |
+          python3 - <<'PY'
+          import pathlib, re
+          p = pathlib.Path('android/app/src/main/AndroidManifest.xml')
+          s = p.read_text()
+          if 'android.permission.INTERNET' not in s:
+              s = s.replace('<application', '<uses-permission android:name="android.permission.INTERNET"/>\n    <application', 1)
+          s = re.sub(r'android:label="[^"]*"', 'android:label="NovelAI Client"', s, count=1)
+          p.write_text(s)
+          print(p.read_text())
+          PY
+
+      - name: Generate launcher icon from assets/icon.png
+        run: |
+          python3 -m pip install --quiet Pillow
+          python3 - <<'PY'
+          from PIL import Image
+          import pathlib
+          src = pathlib.Path('assets/icon.png')
+          sizes = {'mdpi':48,'hdpi':72,'xhdpi':96,'xxhdpi':144,'xxxhdpi':192}
+          if src.exists():
+              im = Image.open(src).convert('RGBA')
+              for density, size in sizes.items():
+                  out_dir = pathlib.Path(f'android/app/src/main/res/mipmap-{density}')
+                  out_dir.mkdir(parents=True, exist_ok=True)
+                  im.resize((size,size), Image.LANCZOS).save(out_dir/'ic_launcher.png')
+              print('launcher icons generated')
+          else:
+              print('assets/icon.png not found, keep default icon')
+          PY
+
+      - name: Ensure release signing uses debug key
+        run: |
+          python3 - <<'PY'
+          import pathlib, re
+          for name in ['android/app/build.gradle.kts','android/app/build.gradle']:
+              p = pathlib.Path(name)
+              if not p.exists():
+                  continue
+              s = p.read_text()
+              s = s.replace('signingConfig = signingConfigs.getByName("debug")','signingConfig = signingConfigs.getByName("debug")')
+              if 'signingConfig' not in s.split('release')[-1]:
+                  s = re.sub(r'(release\s*\{)', r'\1\n            signingConfig = signingConfigs.getByName("debug")', s, count=1)
+              p.write_text(s)
+              print(name)
+              print(s)
+          PY
+
+      - name: Get dependencies
+        run: flutter pub get
+
+      - name: Analyze
+        run: flutter analyze || true
+
+      - name: Build release APK
+        run: flutter build apk --release --target-platform android-arm64
+
+      - name: Rename APK with timestamp
+        id: rename
+        run: |
+          TS=$(date -u +%Y%m%d-%H%M%S)
+          SRC=build/app/outputs/flutter-apk/app-release.apk
+          DST=novelai-client-$TS.apk
+          cp "$SRC" "$DST"
+          echo "apk=$DST" >> "$GITHUB_OUTPUT"
+          echo "tag=build-$TS" >> "$GITHUB_OUTPUT"
+          ls -lh "$DST"
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
         with:
-          name: novelai-client-v0.3.0
-          path: novelai-client-v0.3.0.apk
+          name: ${{ steps.rename.outputs.apk }}
+          path: ${{ steps.rename.outputs.apk }}
 
-      - name: Create GitHub Release v0.3.0
+      - name: Create GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v0.3.0
-          name: NovelAI Client v0.3.0
-          body: |
-            NovelAI 移动端客户端 v0.3.0
-
-            - 修复 NovelAI API 调用（正确的 endpoint 和参数）
-            - 模型：nai-diffusion-4-5-curated（V4.5 Curated）
-            - 角色系统：创建角色卡、形象特征锁定、参考图生成
-            - 漫画阅读器：竖版条漫风格
-            - 本地持久化存储
-
-            安装：下载下方 APK 直接安装（需允许未知来源）。
-          files: novelai-client-v0.3.0.apk
-          fail_on_unmatched_files: true
+          tag_name: ${{ steps.rename.outputs.tag }}
+          name: NovelAI Client ${{ steps.rename.outputs.tag }}
+          files: ${{ steps.rename.outputs.apk }}
+          generate_release_notes: true
