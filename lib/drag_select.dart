@@ -401,6 +401,7 @@ class _DragSegmentedState<T> extends State<DragSegmented<T>>
                           ),
                         ],
                       ),
+                      ),
                     ),
                   ),
                 Row(
