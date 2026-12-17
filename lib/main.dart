@@ -11,6 +11,7 @@ import 'package:file_picker/file_picker.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:path_provider/path_provider.dart';
+import 'package:share_plus/share_plus.dart';
 
 import 'accounts.dart';
 import 'api.dart';
@@ -29,9 +30,9 @@ import 'tags.dart';
 const Color kBlue = Color(0xFF0071E3);
 const Color kBlueDark = Color(0xFF0066CC);
 const Color kInk = Color(0xFF1D1D1F);
-const Color kGray = Color(0xFF86868B);
-const Color kBg = Color(0xFFFBFBFD);
-const Color kCard = Color(0xFFF5F5F7);
+const Color kGray = Color(0xFF6E6E73);
+const Color kBg = Color(0xFFF5F5F7);
+const Color kCard = Color(0xFFECECF0);
 
 void main() => runApp(const NovelAiApp());
 
@@ -212,6 +213,7 @@ class _HomePageState extends State<HomePage> {
   Timer? _genTimer;
   bool _genDoneFlash = false;
   bool _funcOpen = false;
+  bool _immersive = false;
   Img2ImgConfig? _img2img;
   final List<PreciseRef> _preciseRefs = [];
   List<GenRecord> _records = [];
@@ -585,13 +587,18 @@ class _HomePageState extends State<HomePage> {
           SafeArea(
             child: Column(
               children: [
-                _topBar(),
+                if (!_immersive) _topBar(),
                 Expanded(
                   child: GestureDetector(
                     onHorizontalDragEnd: (d) {
                       final v = d.primaryVelocity ?? 0;
                       if (v < -200) _selectImage(_current + 1);
                       if (v > 200) _selectImage(_current - 1);
+                    },
+                    onTap: () {
+                      if (img != null) {
+                        setState(() => _immersive = !_immersive);
+                      }
                     },
                     onLongPress: () {
                       if (img != null) _imageMenu(img);
@@ -618,9 +625,15 @@ class _HomePageState extends State<HomePage> {
                     ),
                   ),
                 ),
-                _infoRow(),
-                _dots(),
-                _bottomBar(),
+                if (!_immersive && _settings.showHintBar)
+                  const Padding(
+                    padding: EdgeInsets.only(bottom: 2),
+                    child: Text('滑图翻历史 · 长按圆点拖动选图 · 点图沉浸',
+                        style: TextStyle(fontSize: 11, color: kGray)),
+                  ),
+                if (!_immersive) _infoRow(),
+                if (!_immersive && _settings.showDots) _dots(),
+                if (!_immersive) _bottomBar(),
               ],
             ),
           ),
@@ -1012,8 +1025,8 @@ class _HomePageState extends State<HomePage> {
           GestureDetector(
             onTap: () => setState(() => _funcOpen = !_funcOpen),
             child: Container(
-              width: 52,
-              height: 52,
+              width: 56,
+              height: 56,
               decoration: BoxDecoration(
                 color: Colors.white.withOpacity(0.9),
                 shape: BoxShape.circle,
@@ -1053,7 +1066,7 @@ class _HomePageState extends State<HomePage> {
                           style: TextStyle(color: kInk, fontSize: 15)),
                     ),
                   ),
-                  Expanded(flex: 2, child: _generateButton(height: 46)),
+                  Expanded(flex: 2, child: _generateButton(height: 50)),
                   Expanded(
                     child: TextButton(
                       onPressed: _openGallery,
@@ -2190,7 +2203,8 @@ class _HomePageState extends State<HomePage> {
             final before = text.substring(0, cursor.clamp(0, text.length));
             final segStart = before.lastIndexOf(',') + 1;
             final segment = before.substring(segStart).trim();
-            final showCompletion = tab < 3 && segment.isNotEmpty;
+            final showCompletion =
+                _settings.completionEnabled && tab < 3 && segment.isNotEmpty;
             final liteAll =
                 showCompletion ? searchTags(segment, null) : const <TagItem>[];
             // 完整词库异步合并（已下载时）
@@ -2216,7 +2230,7 @@ class _HomePageState extends State<HomePage> {
             for (final t in dictSuggestions) {
               mergedAll.putIfAbsent(t.en, () => t);
             }
-            if (showCompletion) {
+            if (showCompletion && _settings.codexEnabled) {
               for (final t in CodexManager.instance.searchAsTags(segment)) {
                 mergedAll.putIfAbsent('法典:${t.cn}', () => t);
               }
@@ -2228,7 +2242,7 @@ class _HomePageState extends State<HomePage> {
             final suggestions = showCompletion
                 ? mergedAll.values
                     .where((t) => category == null || t.category == category)
-                    .take(6)
+                    .take(_settings.suggestionCount)
                     .toList()
                 : const <TagItem>[];
 
@@ -2318,8 +2332,8 @@ class _HomePageState extends State<HomePage> {
                                           textAlignVertical:
                                               TextAlignVertical.top,
                                           style: const TextStyle(
-                                              fontSize: 13.5,
-                                              height: 1.45,
+                                              fontSize: 12.5,
+                                              height: 1.5,
                                               color: kInk),
                                           decoration: InputDecoration(
                                             border: InputBorder.none,
@@ -2377,8 +2391,9 @@ class _HomePageState extends State<HomePage> {
                                                                 fontSize: 14,
                                                                 color: kInk)),
                                                         const SizedBox(width: 8),
-                                                        Expanded(
-                                                          child: Text(t.cn,
+                                                        if (_settings.showCnName)
+                                                          Expanded(
+                                                            child: Text(t.cn,
                                                               overflow:
                                                                   TextOverflow
                                                                       .ellipsis,
@@ -2389,7 +2404,10 @@ class _HomePageState extends State<HomePage> {
                                                                       color:
                                                                           kGray)),
                                                         ),
-                                                        Text(
+                                                        if (!_settings.showCnName)
+                                                          const Spacer(),
+                                                        if (_settings.showHeat)
+                                                          Text(
                                                             t.count >= 1000
                                                                 ? '${(t.count / 1000).round()}k'
                                                                 : '${t.count}',
@@ -2983,6 +3001,27 @@ class _SettingsPageState extends State<SettingsPage> {
                 _saveSettings();
               },
             ),
+            SwitchListTile(
+              contentPadding: EdgeInsets.zero,
+              title: const Text('操作提示条'),
+              subtitle: const Text('主页图片下方显示手势提示'),
+              value: _settings.showHintBar,
+              activeColor: kBlue,
+              onChanged: (v) {
+                _settings.showHintBar = v;
+                _saveSettings();
+              },
+            ),
+            SwitchListTile(
+              contentPadding: EdgeInsets.zero,
+              title: const Text('历史圆点指示'),
+              value: _settings.showDots,
+              activeColor: kBlue,
+              onChanged: (v) {
+                _settings.showDots = v;
+                _saveSettings();
+              },
+            ),
             const SizedBox(height: 6),
             const Align(
               alignment: Alignment.centerLeft,
@@ -3031,6 +3070,67 @@ class _SettingsPageState extends State<SettingsPage> {
             ),
           ]),
           _section('智能补全', [
+            SwitchListTile(
+              contentPadding: EdgeInsets.zero,
+              title: const Text('智能补全'),
+              subtitle: const Text('编辑提示词时按中文 / 拼音 / 首字母 / 英文实时建议'),
+              value: _settings.completionEnabled,
+              activeColor: kBlue,
+              onChanged: (v) {
+                _settings.completionEnabled = v;
+                _saveSettings();
+              },
+            ),
+            Row(children: [
+              const Text('建议条数', style: TextStyle(fontSize: 14)),
+              const Spacer(),
+              Text('${_settings.suggestionCount} 条',
+                  style: const TextStyle(color: kBlue)),
+            ]),
+            Slider(
+              value: _settings.suggestionCount.toDouble(),
+              min: 4,
+              max: 8,
+              divisions: 4,
+              activeColor: kBlue,
+              onChanged: (v) {
+                _settings.suggestionCount = v.round();
+                setState(() {});
+              },
+              onChangeEnd: (_) => _saveSettings(),
+            ),
+            SwitchListTile(
+              contentPadding: EdgeInsets.zero,
+              title: const Text('显示中文译名'),
+              value: _settings.showCnName,
+              activeColor: kBlue,
+              onChanged: (v) {
+                _settings.showCnName = v;
+                _saveSettings();
+              },
+            ),
+            SwitchListTile(
+              contentPadding: EdgeInsets.zero,
+              title: const Text('显示热度'),
+              value: _settings.showHeat,
+              activeColor: kBlue,
+              onChanged: (v) {
+                _settings.showHeat = v;
+                _saveSettings();
+              },
+            ),
+            SwitchListTile(
+              contentPadding: EdgeInsets.zero,
+              title: const Text('启用法典补全'),
+              subtitle: const Text('已导入法典词条时在补全里带「法典」标出现'),
+              value: _settings.codexEnabled,
+              activeColor: kBlue,
+              onChanged: (v) {
+                _settings.codexEnabled = v;
+                _saveSettings();
+              },
+            ),
+            const Divider(height: 24),
             ListTile(
               contentPadding: EdgeInsets.zero,
               title: const Text('Danbooru 中英对照表'),
@@ -3217,7 +3317,7 @@ class _SettingsPageState extends State<SettingsPage> {
           _section('关于', [
             const ListTile(
               contentPadding: EdgeInsets.zero,
-              title: Text('NovelAI 客户端 v0.4.0'),
+              title: Text('NovelAI 客户端 v0.5.0'),
               subtitle: Text(
                   '仓库：github.com/whjwwo/novelai-client\n数据源致谢：ffdkj Danbooru 中英对照表（MIT）、AgIzT NovelAI-Tag 法典（用户自行下载）、Danbooru、Gelbooru'),
             ),
@@ -3249,6 +3349,11 @@ class GalleryPage extends StatefulWidget {
 class _GalleryPageState extends State<GalleryPage> {
   int _tab = 1; // 0 全部 1 收藏 2 超分
   String _query = '';
+  String _modelFilter = '全部模型';
+  String _ratioFilter = '全部比例';
+  bool _newestFirst = true;
+  bool _selecting = false;
+  final Set<String> _selected = {};
 
   List<GenImage> get _filtered {
     var list = widget.images.reversed.toList();
@@ -3261,6 +3366,23 @@ class _GalleryPageState extends State<GalleryPage> {
               '${e.seed}'.contains(_query))
           .toList();
     }
+    if (_modelFilter != '全部模型') {
+      list = list.where((e) => e.model.contains(_modelFilter)).toList();
+    }
+    if (_ratioFilter != '全部比例') {
+      list = list.where((e) {
+        final r = e.height == 0 ? 1.0 : e.width / e.height;
+        return switch (_ratioFilter) {
+          '竖图' => r < 0.9,
+          '方图' => r >= 0.9 && r <= 1.1,
+          '横图' => r > 1.1,
+          _ => true,
+        };
+      }).toList();
+    }
+    list.sort((a, b) => _newestFirst
+        ? b.createdAt.compareTo(a.createdAt)
+        : a.createdAt.compareTo(b.createdAt));
     return list;
   }
 
@@ -3269,10 +3391,20 @@ class _GalleryPageState extends State<GalleryPage> {
     final list = _filtered;
     return Scaffold(
       appBar: AppBar(
-        title: const Text('画廊'),
+        title: Text(_selecting ? '已选 ${_selected.length} 张' : '画廊'),
         backgroundColor: kBg,
         elevation: 0,
         foregroundColor: kInk,
+        actions: [
+          TextButton(
+            onPressed: () => setState(() {
+              _selecting = !_selecting;
+              if (!_selecting) _selected.clear();
+            }),
+            child: Text(_selecting ? '取消' : '选择',
+                style: const TextStyle(color: kBlue)),
+          ),
+        ],
       ),
       body: Column(children: [
         Padding(
@@ -3304,6 +3436,42 @@ class _GalleryPageState extends State<GalleryPage> {
             onChanged: (v) => setState(() => _query = v.trim()),
           ),
         ),
+        SizedBox(
+          height: 38,
+          child: ListView(
+            scrollDirection: Axis.horizontal,
+            padding: const EdgeInsets.symmetric(horizontal: 16),
+            children: [
+              for (final m in ['全部模型', '5-full', '5-curated', '4-5-full', '4-5-curated'])
+                Padding(
+                  padding: const EdgeInsets.only(right: 8),
+                  child: ChoiceChip(
+                    label: Text(m == '全部模型' ? m : m.replaceAll('-', ' ')),
+                    selected: _modelFilter == m,
+                    selectedColor: kBlue.withOpacity(0.16),
+                    onSelected: (_) => setState(() => _modelFilter = m),
+                  ),
+                ),
+              for (final r in ['全部比例', '竖图', '方图', '横图'])
+                Padding(
+                  padding: const EdgeInsets.only(right: 8),
+                  child: ChoiceChip(
+                    label: Text(r),
+                    selected: _ratioFilter == r,
+                    selectedColor: kBlue.withOpacity(0.16),
+                    onSelected: (_) => setState(() => _ratioFilter = r),
+                  ),
+                ),
+              ChoiceChip(
+                label: Text(_newestFirst ? '最新优先' : '最旧优先'),
+                selected: true,
+                selectedColor: kBlue.withOpacity(0.16),
+                onSelected: (_) =>
+                    setState(() => _newestFirst = !_newestFirst),
+              ),
+            ],
+          ),
+        ),
         Expanded(
           child: list.isEmpty
               ? Center(
@@ -3329,8 +3497,21 @@ class _GalleryPageState extends State<GalleryPage> {
                   itemCount: list.length,
                   itemBuilder: (context, i) {
                     final img = list[i];
+                    final selected = _selected.contains(img.path);
                     return GestureDetector(
-                      onTap: () => _openDetail(img),
+                      onTap: () {
+                        if (_selecting) {
+                          setState(() => selected
+                              ? _selected.remove(img.path)
+                              : _selected.add(img.path));
+                        } else {
+                          _openDetail(img);
+                        }
+                      },
+                      onLongPress: () => setState(() {
+                        _selecting = true;
+                        _selected.add(img.path);
+                      }),
                       child: Stack(children: [
                         Positioned.fill(
                           child: ClipRRect(
@@ -3363,6 +3544,21 @@ class _GalleryPageState extends State<GalleryPage> {
                               ),
                             ),
                           ),
+                        if (_selecting)
+                          Positioned(
+                            top: 4,
+                            left: 4,
+                            child: Container(
+                              padding: const EdgeInsets.all(3),
+                              decoration: BoxDecoration(
+                                color: selected ? kBlue : Colors.white.withOpacity(0.85),
+                                shape: BoxShape.circle,
+                              ),
+                              child: Icon(Icons.check,
+                                  size: 15,
+                                  color: selected ? Colors.white : kGray),
+                            ),
+                          ),
                         Positioned(
                           top: 4,
                           right: 4,
@@ -3393,6 +3589,95 @@ class _GalleryPageState extends State<GalleryPage> {
                 ),
         ),
       ]),
+      bottomNavigationBar: _selecting
+          ? SafeArea(
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(16, 6, 16, 10),
+                child: Row(children: [
+                  TextButton(
+                    onPressed: () => setState(() {
+                      if (_selected.length == list.length) {
+                        _selected.clear();
+                      } else {
+                        _selected
+                          ..clear()
+                          ..addAll(list.map((e) => e.path));
+                      }
+                    }),
+                    child: Text(
+                        _selected.length == list.length && list.isNotEmpty
+                            ? '全不选'
+                            : '全选'),
+                  ),
+                  const Spacer(),
+                  TextButton(
+                    onPressed: _selected.isEmpty
+                        ? null
+                        : () {
+                            for (final e in widget.images) {
+                              if (_selected.contains(e.path)) e.favorite = true;
+                            }
+                            widget.onChanged();
+                            setState(() {});
+                          },
+                    child: const Text('收藏'),
+                  ),
+                  TextButton(
+                    onPressed: _selected.isEmpty
+                        ? null
+                        : () async {
+                            final files = _selected
+                                .where((path) => File(path).existsSync())
+                                .map((path) => XFile(path))
+                                .toList();
+                            if (files.isNotEmpty) {
+                              await SharePlus.instance.share(
+                                  ShareParams(files: files, text: 'NovelAI 客户端图片'));
+                            }
+                          },
+                    child: const Text('分享/保存'),
+                  ),
+                  TextButton(
+                    onPressed: _selected.isEmpty
+                        ? null
+                        : () async {
+                            final ok = await showDialog<bool>(
+                              context: context,
+                              builder: (context) => AlertDialog(
+                                title: Text('删除选中的 ${_selected.length} 张？'),
+                                actions: [
+                                  TextButton(
+                                      onPressed: () =>
+                                          Navigator.pop(context, false),
+                                      child: const Text('取消')),
+                                  FilledButton(
+                                      onPressed: () =>
+                                          Navigator.pop(context, true),
+                                      child: const Text('删除')),
+                                ],
+                              ),
+                            );
+                            if (ok == true) {
+                              widget.images.removeWhere((e) {
+                                if (!_selected.contains(e.path)) return false;
+                                try {
+                                  File(e.path).deleteSync();
+                                } catch (_) {}
+                                return true;
+                              });
+                              _selected.clear();
+                              _selecting = false;
+                              widget.onChanged();
+                              if (mounted) setState(() {});
+                            }
+                          },
+                    child: const Text('删除',
+                        style: TextStyle(color: Color(0xFFD70015))),
+                  ),
+                ]),
+              ),
+            )
+          : null,
     );
   }
 

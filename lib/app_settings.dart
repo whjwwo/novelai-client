@@ -52,6 +52,27 @@ class AppSettings {
   /// 是否自动更新标签词典。
   bool autoUpdateDict;
 
+  /// 主页操作提示条。
+  bool showHintBar;
+
+  /// 主页历史圆点指示。
+  bool showDots;
+
+  /// 智能补全总开关。
+  bool completionEnabled;
+
+  /// 补全建议条数（4-8）。
+  int suggestionCount;
+
+  /// 补全显示中文译名。
+  bool showCnName;
+
+  /// 补全显示热度。
+  bool showHeat;
+
+  /// 启用法典补全（已导入时）。
+  bool codexEnabled;
+
   AppSettings({
     this.cancelMode = CancelMode.tap,
     this.autoCollapseSheet = false,
@@ -60,6 +81,13 @@ class AppSettings {
     this.defaultHeight = 1216,
     this.defaultSteps = 23,
     this.autoUpdateDict = true,
+    this.showHintBar = true,
+    this.showDots = true,
+    this.completionEnabled = true,
+    this.suggestionCount = 6,
+    this.showCnName = true,
+    this.showHeat = true,
+    this.codexEnabled = true,
   });
 
   AppSettings copyWith({
@@ -70,6 +98,13 @@ class AppSettings {
     int? defaultHeight,
     int? defaultSteps,
     bool? autoUpdateDict,
+    bool? showHintBar,
+    bool? showDots,
+    bool? completionEnabled,
+    int? suggestionCount,
+    bool? showCnName,
+    bool? showHeat,
+    bool? codexEnabled,
   }) {
     return AppSettings(
       cancelMode: cancelMode ?? this.cancelMode,
@@ -79,6 +114,13 @@ class AppSettings {
       defaultHeight: defaultHeight ?? this.defaultHeight,
       defaultSteps: defaultSteps ?? this.defaultSteps,
       autoUpdateDict: autoUpdateDict ?? this.autoUpdateDict,
+      showHintBar: showHintBar ?? this.showHintBar,
+      showDots: showDots ?? this.showDots,
+      completionEnabled: completionEnabled ?? this.completionEnabled,
+      suggestionCount: suggestionCount ?? this.suggestionCount,
+      showCnName: showCnName ?? this.showCnName,
+      showHeat: showHeat ?? this.showHeat,
+      codexEnabled: codexEnabled ?? this.codexEnabled,
     );
   }
 
@@ -90,6 +132,13 @@ class AppSettings {
         'defaultHeight': defaultHeight,
         'defaultSteps': defaultSteps,
         'autoUpdateDict': autoUpdateDict,
+        'showHintBar': showHintBar,
+        'showDots': showDots,
+        'completionEnabled': completionEnabled,
+        'suggestionCount': suggestionCount,
+        'showCnName': showCnName,
+        'showHeat': showHeat,
+        'codexEnabled': codexEnabled,
       };
 
   /// 容错解析：缺字段、类型不对、枚举名不认识都回落到该字段的默认值，
@@ -107,6 +156,16 @@ class AppSettings {
       defaultSteps: _parseInt(json['defaultSteps']) ?? defaults.defaultSteps,
       autoUpdateDict:
           _parseBool(json['autoUpdateDict']) ?? defaults.autoUpdateDict,
+      showHintBar: _parseBool(json['showHintBar']) ?? defaults.showHintBar,
+      showDots: _parseBool(json['showDots']) ?? defaults.showDots,
+      completionEnabled:
+          _parseBool(json['completionEnabled']) ?? defaults.completionEnabled,
+      suggestionCount: (_parseInt(json['suggestionCount']) ??
+              defaults.suggestionCount)
+          .clamp(4, 8),
+      showCnName: _parseBool(json['showCnName']) ?? defaults.showCnName,
+      showHeat: _parseBool(json['showHeat']) ?? defaults.showHeat,
+      codexEnabled: _parseBool(json['codexEnabled']) ?? defaults.codexEnabled,
     );
   }
 

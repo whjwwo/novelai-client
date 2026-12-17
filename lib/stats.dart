@@ -55,6 +55,8 @@ class StatsPage extends StatefulWidget {
 
 class _StatsPageState extends State<StatsPage> {
   int _range = 1; // 0=7天 1=30天 2=全部
+  int? _trendSel;
+  String? _heatSel;
 
   List<GenRecord> get _filtered {
     if (_range == 2) return widget.records;
@@ -106,7 +108,7 @@ class _StatsPageState extends State<StatsPage> {
       }
     }
     final maxBucket = buckets.fold<int>(
-        1, (a, b) => (b.$2 + b.$3) > a ? (b.$2 + b.$3) : a);
+        1, (a, b) => (buckets[bi].$2 + buckets[bi].$3) > a ? (buckets[bi].$2 + buckets[bi].$3) : a);
 
     Map<String, int> dist(String Function(GenRecord) key) {
       final m = <String, int>{};
@@ -185,20 +187,31 @@ class _StatsPageState extends State<StatsPage> {
               child: Row(
                 crossAxisAlignment: CrossAxisAlignment.end,
                 children: [
-                  for (final b in buckets)
+                  for (var bi = 0; bi < buckets.length; bi++)
                     Expanded(
-                      child: Padding(
+                      child: GestureDetector(
+                        onTap: () => setState(() => _trendSel = bi),
+                        onHorizontalDragUpdate: (d) {
+                          final box = context.findRenderObject() as RenderBox?;
+                          if (box == null) return;
+                          final idx = ((d.localPosition.dx) /
+                                  (box.size.width / buckets.length))
+                              .floor()
+                              .clamp(0, buckets.length - 1);
+                          if (idx != _trendSel) setState(() => _trendSel = idx);
+                        },
+                        child: Padding(
                         padding: const EdgeInsets.symmetric(horizontal: 1.5),
                         child: Column(
                           mainAxisAlignment: MainAxisAlignment.end,
                           children: [
-                            if (b.$2 + b.$3 > 0)
-                              Text('${b.$2 + b.$3}',
+                            if (buckets[bi].$2 + buckets[bi].$3 > 0)
+                              Text('${buckets[bi].$2 + buckets[bi].$3}',
                                   style: const TextStyle(
                                       fontSize: 9, color: _kGray)),
                             const SizedBox(height: 2),
                             Container(
-                              height: 92.0 * (b.$3 / maxBucket),
+                              height: 92.0 * (buckets[bi].$3 / maxBucket),
                               decoration: BoxDecoration(
                                 color: _kBlueDark,
                                 borderRadius: const BorderRadius.vertical(
@@ -206,22 +219,44 @@ class _StatsPageState extends State<StatsPage> {
                               ),
                             ),
                             Container(
-                              height: 92.0 * (b.$2 / maxBucket),
+                              height: 92.0 * (buckets[bi].$2 / maxBucket),
                               color: _kBlue.withOpacity(0.35),
                             ),
                             const SizedBox(height: 4),
-                            Text(b.$1,
+                            Text(buckets[bi].$1,
                                 style: const TextStyle(
                                     fontSize: 8.5, color: _kGray),
                                 maxLines: 1,
                                 overflow: TextOverflow.clip),
                           ],
                         ),
+                        ),
                       ),
                     ),
                 ],
               ),
             ),
+            if (_trendSel != null && _trendSel! < buckets.length)
+              Padding(
+                padding: const EdgeInsets.only(top: 8),
+                child: Text(
+                    '${buckets[_trendSel!].$1}：共 ${buckets[_trendSel!].$2 + buckets[_trendSel!].$3} 张 · 额度内 ${buckets[_trendSel!].$2} · 付费 ${buckets[_trendSel!].$3}',
+                    style: const TextStyle(fontSize: 12.5, color: _kBlueDark)),
+              ),
+            const SizedBox(height: 22),
+            const Text('近 12 周',
+                style: TextStyle(
+                    fontSize: 15, fontWeight: FontWeight.w600, color: _kInk)),
+            const SizedBox(height: 4),
+            const Text('点格子看当日', style: TextStyle(fontSize: 12, color: _kGray)),
+            const SizedBox(height: 10),
+            _heatmap(dayCounts, today),
+            if (_heatSel != null)
+              Padding(
+                padding: const EdgeInsets.only(top: 8),
+                child: Text(_heatSel!,
+                    style: const TextStyle(fontSize: 12.5, color: _kBlueDark)),
+              ),
             const SizedBox(height: 22),
             _distSection('模型分布', modelDist, total),
             const SizedBox(height: 18),
@@ -245,6 +280,46 @@ class _StatsPageState extends State<StatsPage> {
           ],
         ],
       ),
+    );
+  }
+
+  Widget _heatmap(Map<String, int> dayCounts, DateTime today) {
+    final maxDay = dayCounts.values.fold<int>(1, (a, b) => b > a ? b : a);
+    // 12 列（周）x 7 行（星期），最后一列含今天
+    final start = today.subtract(Duration(days: 12 * 7 - 1));
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        for (var w = 0; w < 12; w++)
+          Expanded(
+            child: Column(children: [
+              for (var d = 0; d < 7; d++)
+                Builder(builder: (context) {
+                  final day = start.add(Duration(days: w * 7 + d));
+                  final key = '${day.year}-${day.month}-${day.day}';
+                  final count = dayCounts[key] ?? 0;
+                  final isToday = day == today;
+                  return GestureDetector(
+                    onTap: () => setState(() =>
+                        _heatSel = '${day.month}月${day.day}日：$count 张'),
+                    child: Container(
+                      height: 18,
+                      margin: const EdgeInsets.all(1.5),
+                      decoration: BoxDecoration(
+                        color: count == 0
+                            ? _kCard
+                            : _kBlue.withOpacity(0.18 + 0.72 * count / maxDay),
+                        borderRadius: BorderRadius.circular(4),
+                        border: isToday
+                            ? Border.all(color: _kBlueDark, width: 1.4)
+                            : null,
+                      ),
+                    ),
+                  );
+                }),
+            ]),
+          ),
+      ],
     );
   }
 
