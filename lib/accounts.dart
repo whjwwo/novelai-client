@@ -5,17 +5,16 @@ import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 
 import 'drag_select.dart';
 
+import 'theme.dart';
+
 // 与 main.dart 顶部常量同值，但用私有命名，避免 main.dart 同时
 // import 本文件时 kBlue 等名字冲突（与 drag_select.dart 的做法一致）。
-const Color _kBlue = Color(0xFF0071E3);
-const Color _kBlueDark = Color(0xFF0066CC);
-const Color _kBlueTint = Color(0xFFEAF3FE); // _kBlue 约 10% 浅蓝底
-const Color _kInk = Color(0xFF1D1D1F);
-const Color _kGray = Color(0xFF86868B);
-const Color _kCard = Color(0xFFF5F5F7);
-const Color _kSeparator = Color(0xFFE5E5EA);
-
-/// 一个 NovelAI 账号：显示名 + API token。
+const Color _kBlue = AppColors.blue;
+const Color _kBlueDark = AppColors.blueDeep;
+const Color _kBlueTint = AppColors.blueTint;
+const Color _kInk = AppColors.ink;
+const Color _kGray = AppColors.ink2;
+const Color _kSeparator = AppColors.separator;
 class NovelAiAccount {
   final String id;
   final String name;
@@ -357,12 +356,12 @@ class AccountSwitcher extends StatelessWidget {
       child: InkWell(
         onTap: () => onSwitch(account.id),
         child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
           child: Row(
             children: [
               Container(
-                width: 34,
-                height: 34,
+                width: 38,
+                height: 38,
                 alignment: Alignment.center,
                 decoration: BoxDecoration(
                   color: isActive ? _kBlue : _kBlueTint,
@@ -371,13 +370,13 @@ class AccountSwitcher extends StatelessWidget {
                 child: Text(
                   initial,
                   style: TextStyle(
-                    fontSize: 14,
-                    fontWeight: FontWeight.w600,
+                    fontSize: 15,
+                    fontWeight: FontWeight.w700,
                     color: isActive ? Colors.white : _kBlueDark,
                   ),
                 ),
               ),
-              const SizedBox(width: 10),
+              const SizedBox(width: 11),
               Expanded(
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
@@ -387,7 +386,8 @@ class AccountSwitcher extends StatelessWidget {
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: TextStyle(
-                        fontSize: 15,
+                        fontSize: 14,
+                        letterSpacing: -0.14,
                         fontWeight:
                             isActive ? FontWeight.w600 : FontWeight.w400,
                         color: _kInk,
@@ -398,7 +398,7 @@ class AccountSwitcher extends StatelessWidget {
                       account.masked,
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(fontSize: 12, color: _kGray),
+                      style: const TextStyle(fontSize: 11, color: _kGray),
                     ),
                   ],
                 ),
@@ -406,10 +406,10 @@ class AccountSwitcher extends StatelessWidget {
               if (isActive) ...[
                 Container(
                   padding:
-                      const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                      const EdgeInsets.symmetric(horizontal: 9, vertical: 3),
                   decoration: BoxDecoration(
                     color: _kBlueTint,
-                    borderRadius: BorderRadius.circular(10),
+                    borderRadius: BorderRadius.circular(99),
                   ),
                   child: const Text(
                     '当前',
@@ -467,9 +467,11 @@ class AccountSwitcher extends StatelessWidget {
         if (accounts.isNotEmpty) ...[
           const SizedBox(height: 10),
           Container(
+            padding: const EdgeInsets.all(5),
             decoration: BoxDecoration(
-              color: _kCard,
-              borderRadius: BorderRadius.circular(16),
+              color: Colors.white.withOpacity(0.55),
+              borderRadius: BorderRadius.circular(18),
+              border: Border.all(color: Colors.white.withOpacity(0.70)),
             ),
             child: Column(
               mainAxisSize: MainAxisSize.min,
@@ -479,7 +481,7 @@ class AccountSwitcher extends StatelessWidget {
                     const Divider(
                       height: 1,
                       thickness: 1,
-                      indent: 58,
+                      indent: 59,
                       color: _kSeparator,
                     ),
                   _accountRow(context, accounts[i]),

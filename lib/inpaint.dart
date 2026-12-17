@@ -5,15 +5,15 @@ import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
 
-// 与 main.dart 顶部常量同值，但用下划线私有命名，避免 import 后冲突。
-const Color _blue = Color(0xFF0071E3);
-const Color _ink = Color(0xFF1D1D1F);
-const Color _gray = Color(0xFF86868B);
-const Color _bg = Color(0xFFFBFBFD);
-const Color _card = Color(0xFFF5F5F7);
-const Color _orange = Color(0xFFFF9500);
+import 'theme.dart';
 
-/// 点「生成」时的回调：[maskPng] 为黑底白蒙版 PNG（白=重绘区），
+// 与 main.dart 顶部常量同值，但用下划线私有命名，避免 import 后冲突。
+const Color _blue = AppColors.blue;
+const Color _ink = AppColors.ink;
+const Color _gray = AppColors.ink2;
+const Color _bg = AppColors.bg;
+const Color _card = AppColors.fillSolid;
+const Color _orange = AppColors.orange;
 /// [prompt] 为输入框当前文本。回调完成或抛错后页面恢复按钮状态；
 /// 是否关闭页面由调用方决定。
 typedef InpaintGenerateCallback = Future<void> Function(
@@ -315,7 +315,7 @@ class _InpaintPageState extends State<InpaintPage> {
     } catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('生成失败：$e')),
+          SnackBar(content: Text('生成失败：$e'), margin: const EdgeInsets.fromLTRB(16, 0, 16, 16), duration: const Duration(milliseconds: 1600)),
         );
       }
     } finally {

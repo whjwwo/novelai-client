@@ -12,12 +12,14 @@ import 'drag_select.dart';
 import 'dict.dart';
 import 'tags.dart';
 
-const Color _kBlue = Color(0xFF0071E3);
-const Color _kBlueDark = Color(0xFF0066CC);
-const Color _kInk = Color(0xFF1D1D1F);
-const Color _kGray = Color(0xFF86868B);
-const Color _kBg = Color(0xFFFBFBFD);
-const Color _kCard = Color(0xFFF5F5F7);
+import 'theme.dart';
+
+const Color _kBlue = AppColors.blue;
+const Color _kBlueDark = AppColors.blueDeep;
+const Color _kInk = AppColors.ink;
+const Color _kGray = AppColors.ink2;
+const Color _kBg = AppColors.bg;
+const Color _kCard = AppColors.fillSolid;
 
 class ExplorePage extends StatefulWidget {
   final void Function(String prompt) onUsePrompt;
@@ -174,11 +176,9 @@ class _ExplorePageState extends State<ExplorePage> {
     if (!mounted) return;
     ScaffoldMessenger.of(context).hideCurrentSnackBar();
     ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-      content: Text(msg, style: const TextStyle(color: _kInk)),
-      backgroundColor: Colors.white,
-      behavior: SnackBarBehavior.floating,
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
-      duration: const Duration(milliseconds: 1800),
+      content: Text(msg),
+      margin: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+      duration: const Duration(milliseconds: 1600),
     ));
   }
 
@@ -266,7 +266,12 @@ class _ExplorePageState extends State<ExplorePage> {
     return Scaffold(
       backgroundColor: _kBg,
       appBar: AppBar(
-        title: const Text('灵感图库'),
+        title: const Text('灵感图库',
+            style: TextStyle(
+                fontSize: 21,
+                fontWeight: FontWeight.w700,
+                letterSpacing: -0.42)),
+        toolbarHeight: 56,
         backgroundColor: _kBg,
         elevation: 0,
         foregroundColor: _kInk,
@@ -293,7 +298,7 @@ class _ExplorePageState extends State<ExplorePage> {
           ),
         ),
         Padding(
-          padding: const EdgeInsets.fromLTRB(16, 10, 16, 4),
+          padding: const EdgeInsets.fromLTRB(16, 10, 16, 0),
           child: TextField(
             controller: _search,
             decoration: InputDecoration(
@@ -308,7 +313,9 @@ class _ExplorePageState extends State<ExplorePage> {
                 },
               ),
               filled: true,
-              fillColor: _kCard,
+              fillColor: AppColors.fill,
+              contentPadding: const EdgeInsets.symmetric(horizontal: 12),
+              constraints: const BoxConstraints.tightFor(height: 40),
               border: OutlineInputBorder(
                 borderRadius: BorderRadius.circular(12),
                 borderSide: BorderSide.none,
@@ -325,11 +332,21 @@ class _ExplorePageState extends State<ExplorePage> {
         ),
         if (_suggestions.isNotEmpty)
           Container(
-            margin: const EdgeInsets.symmetric(horizontal: 16),
+            margin: const EdgeInsets.fromLTRB(16, 8, 16, 0),
             decoration: BoxDecoration(
-              color: Colors.white,
+              color: const Color(0xE0FFFFFF),
               borderRadius: BorderRadius.circular(14),
-              border: Border.all(color: Colors.black.withOpacity(0.05)),
+              border: Border.all(color: const Color(0xA6FFFFFF)),
+              boxShadow: const [
+                BoxShadow(
+                    color: Color(0x0F000000),
+                    blurRadius: 14,
+                    offset: Offset(0, 4)),
+                BoxShadow(
+                    color: Color(0x2E000000),
+                    blurRadius: 48,
+                    offset: Offset(0, 22)),
+              ],
             ),
             child: Column(children: [
               for (final t in _suggestions)
@@ -344,36 +361,36 @@ class _ExplorePageState extends State<ExplorePage> {
                   },
                   child: Padding(
                     padding:
-                        const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
+                        const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
                     child: Row(children: [
                       Expanded(
                           child: Text(t.en,
                               style: const TextStyle(
-                                  fontSize: 14, color: _kInk))),
+                                  fontSize: 12.5, fontWeight: FontWeight.w600, letterSpacing: -0.25, color: _kInk))),
                       Text(t.cn,
                           style:
-                              const TextStyle(fontSize: 12.5, color: _kGray)),
+                              const TextStyle(fontSize: 12, color: _kGray)),
                       const SizedBox(width: 8),
                       Text(categoryName(t.category),
                           style:
-                              const TextStyle(fontSize: 11, color: _kGray)),
+                              const TextStyle(fontSize: 10, fontWeight: FontWeight.w700, color: _kGray)),
                     ]),
                   ),
                 ),
             ]),
           ),
         Padding(
-          padding: const EdgeInsets.fromLTRB(16, 8, 16, 4),
+          padding: const EdgeInsets.fromLTRB(16, 10, 16, 4),
           child: Row(children: [
             _chip('Safe', _ratingMax == 'g',
                 () => setState(() => _ratingMax = 'g')),
-            const SizedBox(width: 6),
+            const SizedBox(width: 7),
             _chip('Sensitive', _ratingMax == 's',
                 () => setState(() => _ratingMax = 's')),
-            const SizedBox(width: 6),
+            const SizedBox(width: 7),
             _chip('Questionable', _ratingMax == 'q',
                 () => setState(() => _ratingMax = 'q')),
-            const SizedBox(width: 6),
+            const SizedBox(width: 7),
             _chip('Explicit', _ratingMax == 'e',
                 () => setState(() => _ratingMax = 'e')),
             const Spacer(),
@@ -418,14 +435,26 @@ class _ExplorePageState extends State<ExplorePage> {
         _refresh();
       },
       child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+        height: 30,
+        alignment: Alignment.center,
+        padding: const EdgeInsets.symmetric(horizontal: 12),
         decoration: BoxDecoration(
-          color: active ? _kBlue.withOpacity(0.14) : _kCard,
-          borderRadius: BorderRadius.circular(15),
+          color: active ? _kBlue.withOpacity(0.10) : Colors.white,
+          borderRadius: BorderRadius.circular(99),
+          border: Border.all(
+              color: active ? _kBlue.withOpacity(0.30) : AppColors.line),
+          boxShadow: const [
+            BoxShadow(
+                color: Color(0x0D000000),
+                blurRadius: 3,
+                offset: Offset(0, 1))
+          ],
         ),
         child: Text(label,
             style: TextStyle(
-                fontSize: 12, color: active ? _kBlueDark : _kInk)),
+                fontSize: 12.5,
+                fontWeight: active ? FontWeight.w600 : FontWeight.w500,
+                color: active ? _kBlue : _kGray)),
       ),
     );
   }
@@ -475,7 +504,7 @@ class _ExplorePageState extends State<ExplorePage> {
       child: SingleChildScrollView(
         controller: _scroll,
         physics: const AlwaysScrollableScrollPhysics(),
-        padding: const EdgeInsets.all(12),
+        padding: const EdgeInsets.fromLTRB(16, 6, 16, 22),
         child: Column(children: [
           Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
             Expanded(child: _column(cols[0])),
@@ -628,7 +657,7 @@ class _BooruDetailPageState extends State<_BooruDetailPage> {
       backgroundColor: Colors.white,
       behavior: SnackBarBehavior.floating,
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
-      duration: const Duration(milliseconds: 1800),
+      duration: const Duration(milliseconds: 1600),
     ));
   }
 
@@ -711,11 +740,11 @@ class _BooruDetailPageState extends State<_BooruDetailPage> {
                 style: const TextStyle(color: _kBlueDark, fontSize: 12.5)),
           ),
           const SizedBox(height: 16),
-          _group('角色', p.characterTags, const Color(0xFFFF2D55)),
-          _group('版权', p.copyrightTags, const Color(0xFFFF9500)),
-          _group('画师', p.artistTags, const Color(0xFFAF52DE)),
+          _group('角色', p.characterTags, AppColors.catCharacter),
+          _group('版权', p.copyrightTags, AppColors.catCopyright),
+          _group('画师', p.artistTags, AppColors.catArtist),
           _group('常规', p.generalTags, _kBlue),
-          _group('元数据', p.metaTags, _kGray),
+          _group('元数据', p.metaTags, AppColors.catMeta),
           const SizedBox(height: 8),
           Wrap(spacing: 8, children: [
             _switchChip('包含画师', _inclArtist,

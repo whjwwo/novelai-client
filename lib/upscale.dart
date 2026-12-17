@@ -5,13 +5,13 @@ import 'dart:ui' as ui;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
-const Color _blue = Color(0xFF0071E3);
-const Color _blueDark = Color(0xFF0066CC);
-const Color _ink = Color(0xFF1D1D1F);
-const Color _gray = Color(0xFF86868B);
-const Color _card = Color(0xFFF5F5F7);
+import 'theme.dart';
 
-/// 超分模型选项（RealSR 引擎，Xie 独立分支 APK 资产）。
+const Color _blue = AppColors.blue;
+const Color _blueDark = AppColors.blueDeep;
+const Color _ink = AppColors.ink;
+const Color _gray = AppColors.ink2;
+const Color _card = AppColors.fillSolid;
 class UpscaleModel {
   final String dirName; // assets/realsr 下的模型目录名
   final String label;
@@ -191,13 +191,13 @@ class _UpscaleSheetState extends State<UpscaleSheet> {
       if (!mounted) return;
       setState(() => _running = false);
       ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('超分失败：${e.message ?? e.code}')));
+          SnackBar(content: Text('超分失败：${e.message ?? e.code}'), margin: const EdgeInsets.fromLTRB(16, 0, 16, 16), duration: const Duration(milliseconds: 1600)));
     } catch (e) {
       await _sub?.cancel();
       if (!mounted) return;
       setState(() => _running = false);
       ScaffoldMessenger.of(context)
-          .showSnackBar(SnackBar(content: Text('超分失败：$e')));
+          .showSnackBar(SnackBar(content: Text('超分失败：$e'), margin: const EdgeInsets.fromLTRB(16, 0, 16, 16), duration: const Duration(milliseconds: 1600)));
     }
   }
 
@@ -370,7 +370,7 @@ void showUpscaleSheet(
     isScrollControlled: true,
     backgroundColor: Colors.white,
     shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(24))),
+        borderRadius: BorderRadius.vertical(top: Radius.circular(22))),
     builder: (context) => UpscaleSheet(
       inputPath: inputPath,
       outputPath: outputPath,

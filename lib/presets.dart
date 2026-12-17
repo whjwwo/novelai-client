@@ -9,13 +9,13 @@ import 'package:share_plus/share_plus.dart';
 
 import 'codex.dart';
 
-// 浅色苹果风配色，与 main.dart 一致；文件内自备，避免循环 import main.dart。
-const Color _kBlue = Color(0xFF0071E3);
-const Color _kInk = Color(0xFF1D1D1F);
-const Color _kGray = Color(0xFF86868B);
-const Color _kCard = Color(0xFFF5F5F7);
+import 'theme.dart';
 
-/// 提示词预设：正/负面/角色提示词 + 可选生成参数（null 表示不带该参数，
+// 浅色苹果风配色，与 main.dart 一致；文件内自备，避免循环 import main.dart。
+const Color _kBlue = AppColors.blue;
+const Color _kInk = AppColors.ink;
+const Color _kGray = AppColors.ink2;
+const Color _kCard = AppColors.fillSolid;
 /// 应用时不覆盖当前对应设置）。
 class PromptPreset {
   final String id;
@@ -610,7 +610,7 @@ class _PresetsPageState extends State<PresetsPage> {
       context: context,
       backgroundColor: Colors.white,
       shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+        borderRadius: BorderRadius.vertical(top: Radius.circular(22)),
       ),
       builder: (ctx) => SafeArea(
         child: Column(

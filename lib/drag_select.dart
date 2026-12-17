@@ -5,14 +5,12 @@ import 'dart:ui' as ui;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
-// 与 main.dart 顶部常量同值，但用下划线私有命名，避免 import 后冲突。
-const Color _blue = Color(0xFF0071E3);
-const Color _blueDark = Color(0xFF0066CC);
-const Color _ink = Color(0xFF1D1D1F);
-const Color _gray = Color(0xFF86868B);
-const Color _card = Color(0xFFF5F5F7);
+import 'theme.dart';
 
-/// 长按抓起的等待时间。快速横滑（移动超过 [_cancelMovePx]）会取消计时，
+// 与 main.dart 顶部常量同值，但用下划线私有命名，避免 import 后冲突。
+const Color _blue = AppColors.blue;
+const Color _ink = AppColors.ink;
+const Color _gray = AppColors.ink2;
 /// 因此横滑滚动/翻页不会误触发 scrub。
 const Duration _grabDelay = Duration(milliseconds: 250);
 const double _cancelMovePx = 10;
@@ -227,7 +225,7 @@ mixin _ScrubMixin<T extends StatefulWidget> on State<T> {
             borderRadius: BorderRadius.circular(14),
             boxShadow: [
               BoxShadow(
-                color: const Color(0xFF0071E3).withOpacity(0.16),
+                color: AppColors.blue.withOpacity(0.16),
                 blurRadius: 16,
                 offset: const Offset(0, 4),
               ),
@@ -236,7 +234,7 @@ mixin _ScrubMixin<T extends StatefulWidget> on State<T> {
           child: TweenAnimationBuilder<double>(
             tween: Tween(begin: 0.88, end: 1),
             duration: const Duration(milliseconds: 200),
-            curve: Curves.easeOutBack,
+            curve: AppMotion.fluidSpring,
             builder: (context, scale, child) =>
                 Transform.scale(scale: scale, child: child),
             child: ClipRRect(
@@ -355,7 +353,7 @@ class _DragSegmentedState<T> extends State<DragSegmented<T>>
         height: widget.height,
         padding: const EdgeInsets.all(_pad),
         decoration: BoxDecoration(
-          color: _card,
+          color: AppColors.fill,
           borderRadius: BorderRadius.circular(12),
         ),
         child: LayoutBuilder(
@@ -378,7 +376,7 @@ class _DragSegmentedState<T> extends State<DragSegmented<T>>
                     duration: isScrubbing
                         ? Duration.zero
                         : const Duration(milliseconds: 300),
-                    curve: Curves.easeOutBack,
+                    curve: AppMotion.fluidSpring,
                     left: indicatorLeft,
                     top: 0,
                     bottom: 0,
@@ -386,7 +384,7 @@ class _DragSegmentedState<T> extends State<DragSegmented<T>>
                     child: AnimatedScale(
                       scale: isScrubbing ? 1.06 : 1,
                       duration: const Duration(milliseconds: 180),
-                      curve: Curves.easeOutBack,
+                      curve: AppMotion.fluidSpring,
                       child: Container(
                       decoration: BoxDecoration(
                         color: Colors.white,
@@ -394,7 +392,7 @@ class _DragSegmentedState<T> extends State<DragSegmented<T>>
                         boxShadow: [
                           BoxShadow(
                             color: isScrubbing
-                                ? const Color(0xFF0071E3).withOpacity(0.22)
+                                ? AppColors.blue.withOpacity(0.22)
                                 : Colors.black.withOpacity(0.07),
                             blurRadius: 6,
                             offset: const Offset(0, 2),
@@ -418,7 +416,7 @@ class _DragSegmentedState<T> extends State<DragSegmented<T>>
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
                               style: TextStyle(
-                                fontSize: 14,
+                                fontSize: 13,
                                 fontWeight: i == display
                                     ? FontWeight.w600
                                     : FontWeight.w400,
@@ -465,7 +463,7 @@ class DragChips<T> extends StatefulWidget {
 class _DragChipsState<T> extends State<DragChips<T>>
     with _ScrubMixin<DragChips<T>> {
   static const double _rowHeight = 27;
-  static const double _gap = 6;
+  static const double _gap = 3;
 
   final GlobalKey _contentKey = GlobalKey();
   List<GlobalKey> _chipKeys = const [];
@@ -600,27 +598,28 @@ class _DragChipsState<T> extends State<DragChips<T>>
         children: [
           if (item.$4 != null) ...[
             Container(
-              width: 6,
-              height: 6,
+              width: 5.5,
+              height: 5.5,
               decoration:
                   BoxDecoration(color: item.$4, shape: BoxShape.circle),
             ),
-            const SizedBox(width: 4),
+            const SizedBox(width: 3),
           ],
           Text(
             item.$2,
             style: TextStyle(
-              fontSize: 12,
+              fontSize: 11,
+              fontWeight: active ? FontWeight.w600 : FontWeight.w500,
               color: item.$3 == 0 && !active
                   ? _gray.withOpacity(0.55)
                   : active
-                      ? _blueDark
-                      : _ink,
+                      ? _blue
+                      : _gray,
             ),
           ),
           const SizedBox(width: 3),
           Text('${item.$3}',
-              style: const TextStyle(fontSize: 10, color: _gray)),
+              style: const TextStyle(fontSize: 9, color: AppColors.ink3)),
         ],
       ),
     );
@@ -666,13 +665,13 @@ class _DragChipsState<T> extends State<DragChips<T>>
                   (i) => Container(
                     key: _chipKeys[i],
                     height: _rowHeight,
-                    padding: const EdgeInsets.symmetric(horizontal: 10),
+                    padding: const EdgeInsets.symmetric(horizontal: 6),
                     decoration: BoxDecoration(
                       // 高亮未测量出来前，选中胶囊直接用浅蓝底兜底。
                       color: highlight == null && i == display
-                          ? _blue.withOpacity(0.14)
-                          : _card,
-                      borderRadius: BorderRadius.circular(14),
+                          ? _blue.withOpacity(0.12)
+                          : Colors.transparent,
+                      borderRadius: BorderRadius.circular(99),
                     ),
                     child: Opacity(
                       opacity: 0,
@@ -686,15 +685,16 @@ class _DragChipsState<T> extends State<DragChips<T>>
                   duration: isScrubbing
                       ? Duration.zero
                       : const Duration(milliseconds: 220),
-                  curve: Curves.easeOutBack,
+                  curve: AppMotion.fluidSpring,
                   left: highlight.left,
                   top: highlight.top,
                   width: highlight.width,
                   height: highlight.height,
                   child: Container(
                     decoration: BoxDecoration(
-                      color: _blue.withOpacity(0.16),
-                      borderRadius: BorderRadius.circular(14),
+                      color: _blue.withOpacity(0.12),
+                      border: Border.all(color: _blue.withOpacity(0.32)),
+                      borderRadius: BorderRadius.circular(99),
                     ),
                   ),
                 ),
@@ -703,7 +703,7 @@ class _DragChipsState<T> extends State<DragChips<T>>
                 children: rowChildren(
                   (i) => Container(
                     height: _rowHeight,
-                    padding: const EdgeInsets.symmetric(horizontal: 10),
+                    padding: const EdgeInsets.symmetric(horizontal: 6),
                     alignment: Alignment.center,
                     child: _chipContent(i,
                         dimmed: isScrubbing && i != display),

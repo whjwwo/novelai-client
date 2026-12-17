@@ -4,14 +4,14 @@ import 'package:flutter/material.dart';
 
 import 'drag_select.dart';
 
-const Color _kBlue = Color(0xFF0071E3);
-const Color _kBlueDark = Color(0xFF0066CC);
-const Color _kInk = Color(0xFF1D1D1F);
-const Color _kGray = Color(0xFF86868B);
-const Color _kBg = Color(0xFFFBFBFD);
-const Color _kCard = Color(0xFFF5F5F7);
+import 'theme.dart';
 
-/// 一次生成记录（本地统计数据源，与账户今日数同源）。
+const Color _kBlue = AppColors.blue;
+const Color _kBlueDark = AppColors.blueDeep;
+const Color _kInk = AppColors.ink;
+const Color _kGray = AppColors.ink2;
+const Color _kBg = AppColors.bg;
+const Color _kCard = AppColors.fillSolid;
 class GenRecord {
   final int createdAt;
   final String model;
@@ -147,7 +147,12 @@ class _StatsPageState extends State<StatsPage> {
     return Scaffold(
       backgroundColor: _kBg,
       appBar: AppBar(
-        title: const Text('历史生图统计'),
+        title: const Text('历史生图统计',
+            style: TextStyle(
+                fontSize: 18,
+                fontWeight: FontWeight.w700,
+                letterSpacing: -0.36)),
+        toolbarHeight: 56,
         backgroundColor: _kBg,
         elevation: 0,
         foregroundColor: _kInk,
@@ -282,8 +287,8 @@ class _StatsPageState extends State<StatsPage> {
                       child: IgnorePointer(
                         child: TweenAnimationBuilder<double>(
                           tween: Tween(begin: 0.9, end: 1),
-                          duration: const Duration(milliseconds: 180),
-                          curve: Curves.easeOutBack,
+                          duration: AppMotion.fast,
+                          curve: AppMotion.fluidSpring,
                           builder: (context, scale, child) =>
                               Transform.scale(scale: scale, child: child),
                           child: ClipRRect(
@@ -375,9 +380,16 @@ class _StatsPageState extends State<StatsPage> {
     final maxDay = dayCounts.values.fold<int>(1, (a, b) => b > a ? b : a);
     // 12 列（周）x 7 行（星期），最后一列含今天
     final start = today.subtract(Duration(days: 12 * 7 - 1));
-    return Row(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
+    return Container(
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: Colors.white.withOpacity(0.55),
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: Colors.white.withOpacity(0.70)),
+      ),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
         for (var w = 0; w < 12; w++)
           Expanded(
             child: Column(children: [
@@ -407,25 +419,37 @@ class _StatsPageState extends State<StatsPage> {
                 }),
             ]),
           ),
-      ],
+        ],
+      ),
     );
   }
 
   Widget _statCard(String label, String value) {
     return Expanded(
       child: Container(
-        padding: const EdgeInsets.all(14),
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
         decoration: BoxDecoration(
-          color: Colors.white,
+          color: Colors.white.withOpacity(0.60),
           borderRadius: BorderRadius.circular(16),
-          border: Border.all(color: Colors.black.withOpacity(0.05)),
+          border: Border.all(color: Colors.white.withOpacity(0.70)),
+          boxShadow: const [
+            BoxShadow(
+                color: Color(0x0A000000),
+                blurRadius: 10,
+                offset: Offset(0, 2))
+          ],
         ),
         child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          Text(label, style: const TextStyle(fontSize: 12, color: _kGray)),
+          Text(label, style: const TextStyle(fontSize: 11.5, color: _kGray)),
           const SizedBox(height: 4),
           Text(value,
               style: const TextStyle(
-                  fontSize: 19, fontWeight: FontWeight.w700, color: _kInk)),
+                  fontSize: 23,
+                  height: 1.3,
+                  fontWeight: FontWeight.w700,
+                  letterSpacing: -0.69,
+                  color: _kInk,
+                  fontFeatures: [FontFeature.tabularFigures()])),
         ]),
       ),
     );
@@ -450,10 +474,10 @@ class _StatsPageState extends State<StatsPage> {
         const SizedBox(height: 4),
         LinearProgressIndicator(
           value: total == 0 ? 0 : e.value / total,
-          minHeight: 7,
-          backgroundColor: _kCard,
+          minHeight: 8,
+          backgroundColor: const Color(0x29787880),
           color: _kBlue,
-          borderRadius: BorderRadius.circular(4),
+          borderRadius: BorderRadius.circular(99),
         ),
         const SizedBox(height: 10),
       ],
