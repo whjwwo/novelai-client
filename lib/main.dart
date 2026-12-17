@@ -2833,11 +2833,11 @@ class _SettingsPageState extends State<SettingsPage> {
 
   Future<void> _importCodexFile() async {
     try {
-      final result = await FilePicker.platform.pickFiles(
+      final result = await FilePicker.pickFile(
         type: FileType.custom,
         allowedExtensions: ['json'],
       );
-      final path = result?.files.single.path;
+      final path = result?.path;
       if (path == null) return;
       setState(() {
         _codexBusy = true;

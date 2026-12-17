@@ -651,11 +651,11 @@ class _PresetsPageState extends State<PresetsPage> {
 
   Future<void> _importFromFile() async {
     try {
-      final result = await FilePicker.platform.pickFiles(
+      final result = await FilePicker.pickFile(
         type: FileType.custom,
         allowedExtensions: const <String>['json'],
       );
-      final path = result?.files.single.path;
+      final path = result?.path;
       if (path == null) return;
       await _mergeImport(await File(path).readAsString());
     } catch (e) {
