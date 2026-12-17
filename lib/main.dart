@@ -2039,10 +2039,44 @@ class _HomePageState extends State<HomePage> {
   }
 
   Future<void> _openSettings() async {
-    await Navigator.push(
-      context,
-      MaterialPageRoute(
-        builder: (context) => SettingsPage(
+    await showGeneralDialog<void>(
+      context: context,
+      barrierDismissible: true,
+      barrierLabel: '关闭设置',
+      barrierColor: Colors.black.withOpacity(0.28),
+      transitionDuration: const Duration(milliseconds: 320),
+      transitionBuilder: (context, anim, secondary, child) {
+        final curved = CurvedAnimation(parent: anim, curve: Curves.easeOutCubic);
+        return FadeTransition(
+          opacity: curved,
+          child: ScaleTransition(
+            scale: Tween<double>(begin: 0.92, end: 1).animate(curved),
+            alignment: Alignment.topRight,
+            child: child,
+          ),
+        );
+      },
+      pageBuilder: (context, anim, secondary) => SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.all(12),
+          child: ClipRRect(
+            borderRadius: BorderRadius.circular(28),
+            child: BackdropFilter(
+              filter: ui.ImageFilter.blur(sigmaX: 24, sigmaY: 24),
+              child: Container(
+                decoration: BoxDecoration(
+                  color: Colors.white.withOpacity(0.84),
+                  borderRadius: BorderRadius.circular(28),
+                  border: Border.all(color: Colors.white.withOpacity(0.65)),
+                  boxShadow: [
+                    BoxShadow(
+                      color: Colors.black.withOpacity(0.14),
+                      blurRadius: 32,
+                      offset: const Offset(0, 10),
+                    ),
+                  ],
+                ),
+                child: SettingsPage(
           onAccountsChanged: () {
             setState(() => _sub = null);
             _refreshSub();
@@ -2054,6 +2088,10 @@ class _HomePageState extends State<HomePage> {
               _steps = _settings.defaultSteps;
             });
           },
+                ),
+              ),
+            ),
+          ),
         ),
       ),
     );
@@ -2918,11 +2956,20 @@ class _SettingsPageState extends State<SettingsPage> {
   Widget build(BuildContext context) {
     final accounts = AccountManager.instance.accounts;
     return Scaffold(
+      backgroundColor: Colors.transparent,
       appBar: AppBar(
         title: const Text('设置'),
-        backgroundColor: kBg,
+        backgroundColor: Colors.transparent,
         elevation: 0,
         foregroundColor: kInk,
+        automaticallyImplyLeading: false,
+        actions: [
+          IconButton(
+            tooltip: '关闭',
+            onPressed: () => Navigator.pop(context),
+            icon: const Icon(Icons.close),
+          ),
+        ],
       ),
       body: ListView(
         padding: const EdgeInsets.fromLTRB(16, 4, 16, 32),
@@ -3354,6 +3401,46 @@ class _GalleryPageState extends State<GalleryPage> {
   bool _newestFirst = true;
   bool _selecting = false;
   final Set<String> _selected = {};
+  final ScrollController _scroll = ScrollController();
+  final FocusNode _searchFocus = FocusNode();
+  bool _headerCollapsed = false;
+  double _lastOffset = 0;
+
+  bool get _filterActive =>
+      _query.isNotEmpty || _modelFilter != '全部模型' || _ratioFilter != '全部比例' || !_newestFirst;
+
+  @override
+  void initState() {
+    super.initState();
+    _scroll.addListener(_onScroll);
+    _searchFocus.addListener(() {
+      if (_searchFocus.hasFocus && _headerCollapsed) {
+        setState(() => _headerCollapsed = false);
+      }
+    });
+  }
+
+  void _onScroll() {
+    if (!_scroll.hasClients) return;
+    final offset = _scroll.offset;
+    final delta = offset - _lastOffset;
+    _lastOffset = offset;
+    if (_selecting || _searchFocus.hasFocus) return;
+    if (offset < 24 && _headerCollapsed) {
+      setState(() => _headerCollapsed = false);
+    } else if (offset > 80 && delta > 6 && !_headerCollapsed) {
+      setState(() => _headerCollapsed = true);
+    } else if (delta < -6 && _headerCollapsed) {
+      setState(() => _headerCollapsed = false);
+    }
+  }
+
+  @override
+  void dispose() {
+    _scroll.dispose();
+    _searchFocus.dispose();
+    super.dispose();
+  }
 
   List<GenImage> get _filtered {
     var list = widget.images.reversed.toList();
@@ -3409,19 +3496,51 @@ class _GalleryPageState extends State<GalleryPage> {
       body: Column(children: [
         Padding(
           padding: const EdgeInsets.symmetric(horizontal: 16),
-          child: DragSegmented<int>(
-            items: [
-              (0, '全部 ${widget.images.length}'),
-              (1, '收藏 ${widget.images.where((e) => e.favorite).length}'),
-              (2, '超分 ${widget.images.where((e) => e.kind == '超分').length}'),
-            ],
-            selected: _tab,
-            onChanged: (v) => setState(() => _tab = v),
-          ),
+          child: Row(children: [
+            Expanded(
+              child: DragSegmented<int>(
+                items: [
+                  (0, '全部 ${widget.images.length}'),
+                  (1, '收藏 ${widget.images.where((e) => e.favorite).length}'),
+                  (2, '超分 ${widget.images.where((e) => e.kind == '超分').length}'),
+                ],
+                selected: _tab,
+                onChanged: (v) => setState(() => _tab = v),
+              ),
+            ),
+            if (_headerCollapsed)
+              Stack(children: [
+                IconButton(
+                  tooltip: '展开搜索与筛选',
+                  onPressed: () => setState(() => _headerCollapsed = false),
+                  icon: Icon(Icons.tune,
+                      color: _filterActive ? kBlue : kGray),
+                ),
+                if (_filterActive)
+                  Positioned(
+                    right: 10,
+                    top: 10,
+                    child: Container(
+                      width: 7,
+                      height: 7,
+                      decoration: const BoxDecoration(
+                          color: kBlue, shape: BoxShape.circle),
+                    ),
+                  ),
+              ]),
+          ]),
         ),
+        AnimatedSize(
+          duration: const Duration(milliseconds: 290),
+          curve: Curves.easeOutCubic,
+          alignment: Alignment.topCenter,
+          child: (_headerCollapsed && !_selecting)
+              ? const SizedBox(width: double.infinity, height: 6)
+              : Column(children: [
         Padding(
           padding: const EdgeInsets.fromLTRB(16, 10, 16, 6),
           child: TextField(
+            focusNode: _searchFocus,
             decoration: InputDecoration(
               hintText: '搜索提示词或种子',
               prefixIcon: const Icon(Icons.search, color: kGray),
@@ -3472,6 +3591,8 @@ class _GalleryPageState extends State<GalleryPage> {
             ],
           ),
         ),
+              ]),
+        ),
         Expanded(
           child: list.isEmpty
               ? Center(
@@ -3486,6 +3607,7 @@ class _GalleryPageState extends State<GalleryPage> {
                   ),
                 )
               : GridView.builder(
+                  controller: _scroll,
                   padding: const EdgeInsets.all(12),
                   gridDelegate:
                       const SliverGridDelegateWithFixedCrossAxisCount(

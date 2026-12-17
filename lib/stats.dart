@@ -1,3 +1,5 @@
+import 'dart:ui' as ui;
+
 import 'package:flutter/material.dart';
 
 import 'drag_select.dart';
@@ -56,6 +58,8 @@ class StatsPage extends StatefulWidget {
 class _StatsPageState extends State<StatsPage> {
   int _range = 1; // 0=7天 1=30天 2=全部
   int? _trendSel;
+  bool _trendScrubbing = false;
+  double _trendFingerX = 0;
   String? _heatSel;
 
   List<GenRecord> get _filtered {
@@ -79,32 +83,34 @@ class _StatsPageState extends State<StatsPage> {
     // 趋势：7/30 天按日，全部按周
     final now = DateTime.now();
     final today = DateTime(now.year, now.month, now.day);
-    final buckets = <(String, int, int)>[]; // label, quota, paid
+    final buckets = <(String, int, int, int)>[]; // label, quota, paid, cost
     if (_range == 2) {
       for (var w = 11; w >= 0; w--) {
         final start = today.subtract(Duration(days: w * 7 + 6));
         final end = start.add(const Duration(days: 7));
-        var q = 0, p = 0;
+        var q = 0, p = 0, c = 0;
         for (final r in records) {
           final d = DateTime.fromMillisecondsSinceEpoch(r.createdAt);
           if (!d.isBefore(start) && d.isBefore(end)) {
             r.inQuota ? q++ : p++;
+            c += r.costAnlas;
           }
         }
-        buckets.add(('${start.month}/${start.day}', q, p));
+        buckets.add(('${start.month}/${start.day}', q, p, c));
       }
     } else {
       final days = _range == 0 ? 7 : 30;
       for (var i = days - 1; i >= 0; i--) {
         final day = today.subtract(Duration(days: i));
-        var q = 0, p = 0;
+        var q = 0, p = 0, c = 0;
         for (final r in records) {
           final d = DateTime.fromMillisecondsSinceEpoch(r.createdAt);
           if (d.year == day.year && d.month == day.month && d.day == day.day) {
             r.inQuota ? q++ : p++;
+            c += r.costAnlas;
           }
         }
-        buckets.add(('${day.month}/${day.day}', q, p));
+        buckets.add(('${day.month}/${day.day}', q, p, c));
       }
     }
     final maxBucket = buckets.fold<int>(
@@ -182,65 +188,147 @@ class _StatsPageState extends State<StatsPage> {
             const Text('浅蓝为额度内，深蓝为付费',
                 style: TextStyle(fontSize: 12, color: _kGray)),
             const SizedBox(height: 10),
-            SizedBox(
-              height: 130,
-              child: Row(
-                crossAxisAlignment: CrossAxisAlignment.end,
-                children: [
-                  for (var bi = 0; bi < buckets.length; bi++)
-                    Expanded(
-                      child: GestureDetector(
-                        onTap: () => setState(() => _trendSel = bi),
-                        onHorizontalDragUpdate: (d) {
-                          final box = context.findRenderObject() as RenderBox?;
-                          if (box == null) return;
-                          final idx = ((d.localPosition.dx) /
-                                  (box.size.width / buckets.length))
-                              .floor()
-                              .clamp(0, buckets.length - 1);
-                          if (idx != _trendSel) setState(() => _trendSel = idx);
-                        },
-                        child: Padding(
-                        padding: const EdgeInsets.symmetric(horizontal: 1.5),
-                        child: Column(
-                          mainAxisAlignment: MainAxisAlignment.end,
-                          children: [
-                            if (buckets[bi].$2 + buckets[bi].$3 > 0)
-                              Text('${buckets[bi].$2 + buckets[bi].$3}',
-                                  style: const TextStyle(
-                                      fontSize: 9, color: _kGray)),
-                            const SizedBox(height: 2),
-                            Container(
-                              height: 92.0 * (buckets[bi].$3 / maxBucket),
-                              decoration: BoxDecoration(
-                                color: _kBlueDark,
-                                borderRadius: const BorderRadius.vertical(
-                                    top: Radius.circular(3)),
+            LayoutBuilder(builder: (context, constraints) {
+              final chartW = constraints.maxWidth;
+              int indexAt(double dx) =>
+                  (dx / (chartW / buckets.length)).floor().clamp(0, buckets.length - 1);
+              final sel = (_trendSel != null && _trendSel! < buckets.length)
+                  ? _trendSel!
+                  : null;
+              return SizedBox(
+                height: 162,
+                child: Stack(clipBehavior: Clip.none, children: [
+                  Positioned(
+                    left: 0,
+                    right: 0,
+                    bottom: 0,
+                    height: 130,
+                    child: GestureDetector(
+                      behavior: HitTestBehavior.opaque,
+                      onTapDown: (d) => setState(() {
+                        _trendSel = indexAt(d.localPosition.dx);
+                        _trendFingerX = d.localPosition.dx;
+                      }),
+                      onLongPressStart: (d) => setState(() {
+                        _trendScrubbing = true;
+                        _trendSel = indexAt(d.localPosition.dx);
+                        _trendFingerX = d.localPosition.dx;
+                      }),
+                      onLongPressMoveUpdate: (d) => setState(() {
+                        _trendSel = indexAt(d.localPosition.dx);
+                        _trendFingerX = d.localPosition.dx;
+                      }),
+                      onLongPressEnd: (_) =>
+                          setState(() => _trendScrubbing = false),
+                      child: Row(
+                        crossAxisAlignment: CrossAxisAlignment.end,
+                        children: [
+                          for (var bi = 0; bi < buckets.length; bi++)
+                            Expanded(
+                              child: Padding(
+                                padding:
+                                    const EdgeInsets.symmetric(horizontal: 1.5),
+                                child: Column(
+                                  mainAxisAlignment: MainAxisAlignment.end,
+                                  children: [
+                                    if (buckets[bi].$2 + buckets[bi].$3 > 0)
+                                      Text('${buckets[bi].$2 + buckets[bi].$3}',
+                                          style: TextStyle(
+                                              fontSize: 9,
+                                              fontWeight: bi == sel
+                                                  ? FontWeight.w700
+                                                  : FontWeight.w400,
+                                              color: bi == sel
+                                                  ? _kBlueDark
+                                                  : _kGray)),
+                                    const SizedBox(height: 2),
+                                    AnimatedContainer(
+                                      duration:
+                                          const Duration(milliseconds: 180),
+                                      height: 92.0 * (buckets[bi].$3 / maxBucket),
+                                      decoration: BoxDecoration(
+                                        color: _kBlueDark.withOpacity(
+                                            sel == null || bi == sel ? 1 : 0.45),
+                                        borderRadius:
+                                            const BorderRadius.vertical(
+                                                top: Radius.circular(3)),
+                                      ),
+                                    ),
+                                    AnimatedContainer(
+                                      duration:
+                                          const Duration(milliseconds: 180),
+                                      height: 92.0 * (buckets[bi].$2 / maxBucket),
+                                      color: _kBlue.withOpacity(
+                                          sel == null || bi == sel ? 0.35 : 0.18),
+                                    ),
+                                    const SizedBox(height: 4),
+                                    Text(buckets[bi].$1,
+                                        style: const TextStyle(
+                                            fontSize: 8.5, color: _kGray),
+                                        maxLines: 1,
+                                        overflow: TextOverflow.clip),
+                                  ],
+                                ),
                               ),
                             ),
-                            Container(
-                              height: 92.0 * (buckets[bi].$2 / maxBucket),
-                              color: _kBlue.withOpacity(0.35),
+                        ],
+                      ),
+                    ),
+                  ),
+                  if (_trendScrubbing && sel != null)
+                    Positioned(
+                      top: 0,
+                      left: (_trendFingerX - 62).clamp(0.0, chartW - 124),
+                      child: IgnorePointer(
+                        child: TweenAnimationBuilder<double>(
+                          tween: Tween(begin: 0.9, end: 1),
+                          duration: const Duration(milliseconds: 180),
+                          curve: Curves.easeOutBack,
+                          builder: (context, scale, child) =>
+                              Transform.scale(scale: scale, child: child),
+                          child: ClipRRect(
+                            borderRadius: BorderRadius.circular(14),
+                            child: BackdropFilter(
+                              filter:
+                                  ui.ImageFilter.blur(sigmaX: 14, sigmaY: 14),
+                              child: Container(
+                                width: 124,
+                                padding: const EdgeInsets.symmetric(
+                                    horizontal: 10, vertical: 7),
+                                decoration: BoxDecoration(
+                                  color: Colors.white.withOpacity(0.78),
+                                  borderRadius: BorderRadius.circular(14),
+                                  boxShadow: [
+                                    BoxShadow(
+                                      color: _kBlue.withOpacity(0.18),
+                                      blurRadius: 16,
+                                      offset: const Offset(0, 4),
+                                    ),
+                                  ],
+                                ),
+                                child: Text(
+                                  '${buckets[sel].$1} · ${buckets[sel].$2 + buckets[sel].$3} 张\n额度内 ${buckets[sel].$2} · −${buckets[sel].$4} Anlas',
+                                  textAlign: TextAlign.center,
+                                  style: const TextStyle(
+                                      fontSize: 12,
+                                      fontWeight: FontWeight.w600,
+                                      color: _kInk,
+                                      height: 1.35),
+                                ),
+                              ),
                             ),
-                            const SizedBox(height: 4),
-                            Text(buckets[bi].$1,
-                                style: const TextStyle(
-                                    fontSize: 8.5, color: _kGray),
-                                maxLines: 1,
-                                overflow: TextOverflow.clip),
-                          ],
-                        ),
+                          ),
                         ),
                       ),
                     ),
-                ],
-              ),
-            ),
+                ]),
+              );
+            }),
             if (_trendSel != null && _trendSel! < buckets.length)
               Padding(
                 padding: const EdgeInsets.only(top: 8),
                 child: Text(
-                    '${buckets[_trendSel!].$1}：共 ${buckets[_trendSel!].$2 + buckets[_trendSel!].$3} 张 · 额度内 ${buckets[_trendSel!].$2} · 付费 ${buckets[_trendSel!].$3}',
+                    '${buckets[_trendSel!].$1}：共 ${buckets[_trendSel!].$2 + buckets[_trendSel!].$3} 张 · 额度内 ${buckets[_trendSel!].$2} · 付费 ${buckets[_trendSel!].$3} · −${buckets[_trendSel!].$4} Anlas',
                     style: const TextStyle(fontSize: 12.5, color: _kBlueDark)),
               ),
             const SizedBox(height: 22),

@@ -227,13 +227,19 @@ mixin _ScrubMixin<T extends StatefulWidget> on State<T> {
             borderRadius: BorderRadius.circular(14),
             boxShadow: [
               BoxShadow(
-                color: Colors.black.withOpacity(0.12),
+                color: const Color(0xFF0071E3).withOpacity(0.16),
                 blurRadius: 16,
                 offset: const Offset(0, 4),
               ),
             ],
           ),
-          child: ClipRRect(
+          child: TweenAnimationBuilder<double>(
+            tween: Tween(begin: 0.88, end: 1),
+            duration: const Duration(milliseconds: 200),
+            curve: Curves.easeOutBack,
+            builder: (context, scale, child) =>
+                Transform.scale(scale: scale, child: child),
+            child: ClipRRect(
             borderRadius: BorderRadius.circular(14),
             child: BackdropFilter(
               filter: ui.ImageFilter.blur(sigmaX: 14, sigmaY: 14),
@@ -243,6 +249,7 @@ mixin _ScrubMixin<T extends StatefulWidget> on State<T> {
                 color: Colors.white.withOpacity(0.72),
                 child: Text(text, style: style),
               ),
+            ),
             ),
           ),
         ),
@@ -370,19 +377,25 @@ class _DragSegmentedState<T> extends State<DragSegmented<T>>
                   AnimatedPositioned(
                     duration: isScrubbing
                         ? Duration.zero
-                        : const Duration(milliseconds: 240),
-                    curve: Curves.easeOutCubic,
+                        : const Duration(milliseconds: 300),
+                    curve: Curves.easeOutBack,
                     left: indicatorLeft,
                     top: 0,
                     bottom: 0,
                     width: segW,
-                    child: Container(
+                    child: AnimatedScale(
+                      scale: isScrubbing ? 1.06 : 1,
+                      duration: const Duration(milliseconds: 180),
+                      curve: Curves.easeOutBack,
+                      child: Container(
                       decoration: BoxDecoration(
                         color: Colors.white,
                         borderRadius: BorderRadius.circular(9),
                         boxShadow: [
                           BoxShadow(
-                            color: Colors.black.withOpacity(0.07),
+                            color: isScrubbing
+                                ? const Color(0xFF0071E3).withOpacity(0.22)
+                                : Colors.black.withOpacity(0.07),
                             blurRadius: 6,
                             offset: const Offset(0, 2),
                           ),
@@ -672,7 +685,7 @@ class _DragChipsState<T> extends State<DragChips<T>>
                   duration: isScrubbing
                       ? Duration.zero
                       : const Duration(milliseconds: 220),
-                  curve: Curves.easeOutCubic,
+                  curve: Curves.easeOutBack,
                   left: highlight.left,
                   top: highlight.top,
                   width: highlight.width,
