@@ -2,7 +2,7 @@
 
 Xie 自研 NovelAI 第三方客户端。浅色苹果风、全蓝无绿色、实用优先。
 
-## v0.4.0 包含
+## v0.5.0 包含（原型对照完善）
 - 创作页：顶部胶囊（模型 / V5 额度 / Anlas）、底部操作台、左下流体功能入口、种子锁定、历史圆点
 - 设置内录入 NovelAI Persistent API Token（flutter_secure_storage 本机安全存储，不进源码）
 - 真实生成：image.novelai.net，V5 Full / V4.5 Full，Steps 23 / CFG 5 / Euler Ancestral 默认
