@@ -25,6 +25,7 @@ import 'codex.dart';
 import 'presets.dart';
 import 'drag_select.dart';
 import 'inpaint.dart';
+import 'metadata_guard.dart';
 import 'upscale.dart';
 import 'compare.dart';
 import 'save_export.dart';
@@ -51,7 +52,7 @@ void main() {
   runZonedGuarded(() async {
     WidgetsFlutterBinding.ensureInitialized();
     await AppLog.instance.init();
-    AppLog.instance.info('启动', 'NovelAI 客户端 v0.8.32 启动');
+    AppLog.instance.info('启动', 'NovelAI 客户端 v0.8.33 启动');
     _startFrameMonitor();
     FlutterError.onError = (details) {
       AppLog.instance
@@ -1746,29 +1747,7 @@ class _HomePageState extends State<HomePage> {
                                             color: kGray, fontSize: 15),
                                       ),
                                     )
-                                  : _zoomWrap(Padding(
-                                      padding: const EdgeInsets.symmetric(
-                                          horizontal: 16, vertical: 8),
-                                      child: Container(
-                                        decoration: BoxDecoration(
-                                          borderRadius:
-                                              BorderRadius.circular(20),
-                                          boxShadow: const [
-                                            BoxShadow(
-                                                color: Color(0x24000000),
-                                                blurRadius: 28,
-                                                offset: Offset(0, 12)),
-                                          ],
-                                        ),
-                                        child: RepaintBoundary(
-                                          child: ClipRRect(
-                                            borderRadius:
-                                                BorderRadius.circular(20),
-                                            child: _coalesceImage(img),
-                                          ),
-                                        ),
-                                      ),
-                                    )),
+                                  : _zoomWrap(_mainImageBox(img, cons)),
                         ),
                       );
                     }),
@@ -2111,15 +2090,58 @@ class _HomePageState extends State<HomePage> {
     );
   }
 
+  /// 主图容器：宽高比流体过渡。生成中以目标分辨率比例为终点，
+  /// 竖图切横图分辨率生下一张时容器平滑变形（尺寸/圆角/阴影随动），
+  /// 凝聚帧在变形中的容器里呈现，不再完成瞬间跳变。
+  /// 只重建这一小棵子树（Tween 局部刷新），氛围背景独立 RepaintBoundary。
+  Widget _mainImageBox(GenImage img, BoxConstraints cons) {
+    final targetAspect = _generating
+        ? _width / _height
+        : (img.height > 0 ? img.width / img.height : _width / _height);
+    final availW = (cons.maxWidth - 32).clamp(80.0, double.infinity);
+    final availH = (cons.maxHeight - 16).clamp(80.0, double.infinity);
+    return TweenAnimationBuilder<double>(
+      tween: Tween(end: targetAspect),
+      duration: const Duration(milliseconds: 560),
+      curve: AppMotion.ease,
+      builder: (c, aspect, child) {
+        var w = availW;
+        var h = w / aspect;
+        if (h > availH) {
+          h = availH;
+          w = h * aspect;
+        }
+        return Container(
+          width: w,
+          height: h,
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(20),
+            boxShadow: const [
+              BoxShadow(
+                  color: Color(0x24000000),
+                  blurRadius: 28,
+                  offset: Offset(0, 12)),
+            ],
+          ),
+          child: RepaintBoundary(
+            child: ClipRRect(
+              borderRadius: BorderRadius.circular(20),
+              child: child,
+            ),
+          ),
+        );
+      },
+      child: _coalesceImage(img),
+    );
+  }
+
   /// 生成凝聚成形：等待时模糊色块渐进清晰+光泽扫过；
   /// 完成时新图去模糊凝聚呈现。模糊只作用于小图层，保 120Hz。
   Widget _coalesceImage(GenImage img) {
     final base = Image.file(File(img.path),
-        fit: BoxFit.contain, cacheWidth: 1080, errorBuilder: (c, e, st) {
+        fit: BoxFit.cover, cacheWidth: 1080, errorBuilder: (c, e, st) {
       AppLog.instance.error('主页', '图片加载失败 ${img.path} $e');
       return Container(
-        width: 260,
-        height: 340,
         color: kCard,
         alignment: Alignment.center,
         padding: const EdgeInsets.all(24),
@@ -2290,8 +2312,12 @@ class _HomePageState extends State<HomePage> {
         final p = _steps == 0 ? 0.0 : (step / _steps).clamp(0.0, 1.0);
         return Padding(
           padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-          child: AspectRatio(
-            aspectRatio: _width / _height,
+          child: TweenAnimationBuilder<double>(
+            tween: Tween(end: _width / _height),
+            duration: const Duration(milliseconds: 560),
+            curve: AppMotion.ease,
+            builder: (c, aspect, child) =>
+                AspectRatio(aspectRatio: aspect, child: child),
             child: ClipRRect(
               borderRadius: BorderRadius.circular(20),
               child: Stack(fit: StackFit.expand, children: [
@@ -3105,6 +3131,7 @@ class _HomePageState extends State<HomePage> {
   void _openImg2ImgPanel() {
     showFrostedPanel(
       context,
+      dragToClose: true,
       builder: (sheetContext) => StatefulBuilder(
         builder: (context, setSheet) {
           final cfg = _img2img;
@@ -3244,6 +3271,7 @@ class _HomePageState extends State<HomePage> {
   void _openPrecisePanel() {
     showFrostedPanel(
       context,
+      dragToClose: true,
       builder: (sheetContext) => StatefulBuilder(
         builder: (context, setSheet) {
           final isV5 = _model.isV5;
@@ -8437,6 +8465,92 @@ class _ImageDetailPageState extends State<ImageDetailPage> {
     );
   }
 
+  /// 超分擦除图：回读文件实际元数据展示擦除效果，
+  /// 与本地记录的原图提示词区分标注。
+  Widget _strippedMetaSection(GenImage im) {
+    return FutureBuilder(
+      future: MetadataGuard.readDisplay(im.path),
+      builder: (context, snap) {
+        final data = snap.data;
+        final Widget body;
+        if (snap.connectionState != ConnectionState.done) {
+          body = const Text('正在回读擦除后元数据…',
+              style: TextStyle(fontSize: 13, color: kGray));
+        } else if (data == null) {
+          body = const Text('已擦除 · 无法回读元数据（非 PNG）',
+              style: TextStyle(fontSize: 13, color: kGray));
+        } else if (!data.hasMeta) {
+          body = const Text('已擦除 · 无提示词元数据（正面/负面均已擦净）',
+              style: TextStyle(fontSize: 13, color: kGray));
+        } else {
+          body = Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Text('擦除后显示（自定义元数据）',
+                    style: TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w600,
+                        color: kBlue)),
+                const SizedBox(height: 4),
+                Text(
+                  data.positive.isEmpty ? '正面：（空）' : '正面：${data.positive}',
+                  maxLines: _expanded ? null : 2,
+                  overflow: _expanded ? null : TextOverflow.ellipsis,
+                  style: const TextStyle(
+                      fontFamily: 'monospace',
+                      fontSize: 13,
+                      height: 1.55,
+                      color: kGray),
+                ),
+                if (_expanded)
+                  Text(
+                    data.negative.isEmpty
+                        ? '负面：（空）'
+                        : '负面：${data.negative}',
+                    style: const TextStyle(
+                        fontFamily: 'monospace',
+                        fontSize: 12.5,
+                        height: 1.5,
+                        color: kGray),
+                  ),
+              ]);
+        }
+        return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          body,
+          const SizedBox(height: 4),
+          GestureDetector(
+            onTap: () => setState(() => _expanded = !_expanded),
+            child: Text(_expanded ? '收起' : '展开全文',
+                style: const TextStyle(
+                    fontSize: 14, fontWeight: FontWeight.w600, color: kBlue)),
+          ),
+          if (_expanded && im.prompt.isNotEmpty) ...[
+            const SizedBox(height: 8),
+            const Text('原图提示词（仅本地记录，文件内已擦除）',
+                style: TextStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w600,
+                    color: kGray)),
+            const SizedBox(height: 4),
+            Text(im.prompt,
+                style: const TextStyle(
+                    fontFamily: 'monospace',
+                    fontSize: 12.5,
+                    height: 1.5,
+                    color: kGray)),
+            if (im.uc.isNotEmpty)
+              Text('负面：${im.uc}',
+                  style: const TextStyle(
+                      fontFamily: 'monospace',
+                      fontSize: 12.5,
+                      height: 1.5,
+                      color: kGray)),
+          ],
+        ]);
+      },
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final im = img;
@@ -8482,20 +8596,34 @@ class _ImageDetailPageState extends State<ImageDetailPage> {
                 }),
                 itemBuilder: (context, i) {
                   final e = widget.images[i];
-                  return Padding(
-                    padding: const EdgeInsets.fromLTRB(28, 10, 28, 14),
-                    child: Container(
-                      decoration: BoxDecoration(
-                        borderRadius: BorderRadius.circular(20),
-                        boxShadow: AppShadow.md,
+                  // 按真实宽高比完整显示：横图横排、竖图竖排，不裁切
+                  final aspect =
+                      e.height > 0 ? e.width / e.height : 832 / 1216;
+                  return LayoutBuilder(builder: (c, cons) {
+                    final availW = cons.maxWidth - 40;
+                    final availH = cons.maxHeight - 24;
+                    var w = availW;
+                    var h = w / aspect;
+                    if (h > availH) {
+                      h = availH;
+                      w = h * aspect;
+                    }
+                    return Center(
+                      child: Container(
+                        width: w,
+                        height: h,
+                        decoration: BoxDecoration(
+                          borderRadius: BorderRadius.circular(20),
+                          boxShadow: AppShadow.md,
+                        ),
+                        child: ClipRRect(
+                          borderRadius: BorderRadius.circular(20),
+                          child: Image.file(File(e.path),
+                              fit: BoxFit.cover, cacheWidth: 1080),
+                        ),
                       ),
-                      child: ClipRRect(
-                        borderRadius: BorderRadius.circular(20),
-                        child: Image.file(File(e.path),
-                            fit: BoxFit.cover, cacheWidth: 1080),
-                      ),
-                    ),
-                  );
+                    );
+                  });
                 },
               ),
               if (im.kind == '超分' && im.sourcePath.isNotEmpty)
@@ -8552,7 +8680,9 @@ class _ImageDetailPageState extends State<ImageDetailPage> {
                         style: const TextStyle(fontSize: 13, color: kGray)),
                   ]),
                   const SizedBox(height: 8),
-                  if (im.prompt.isNotEmpty) ...[
+                  if (im.kind == '超分' && im.stripped)
+                    _strippedMetaSection(im)
+                  else if (im.prompt.isNotEmpty) ...[
                     Text(
                       im.prompt,
                       maxLines: _expanded ? null : 2,

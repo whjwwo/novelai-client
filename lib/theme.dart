@@ -431,6 +431,7 @@ Future<T?> showFrostedPanel<T>(
   BuildContext context, {
   required WidgetBuilder builder,
   double maxHeightFactor = 0.88,
+  bool dragToClose = false,
 }) {
   return showGeneralDialog<T>(
     context: context,
@@ -448,14 +449,20 @@ Future<T?> showFrostedPanel<T>(
           child: ConstrainedBox(
             constraints:
                 BoxConstraints(maxHeight: media.size.height * maxHeightFactor),
-            child: Frosted(
-              blur: 6,
-              color: const Color(0xF5FFFFFF),
-              borderRadius: BorderRadius.circular(AppRadius.panel),
-              shadows: AppShadow.lg,
-              child: Material(
-                type: MaterialType.transparency,
-                child: builder(context),
+            child: _DragClosePanel(
+              enabled: dragToClose,
+              child: Frosted(
+                blur: 6,
+                color: const Color(0xF5FFFFFF),
+                borderRadius: BorderRadius.circular(AppRadius.panel),
+                shadows: AppShadow.lg,
+                child: Material(
+                  type: MaterialType.transparency,
+                  child: Column(mainAxisSize: MainAxisSize.min, children: [
+                    if (dragToClose) const _PanelHandle(),
+                    Flexible(child: builder(context)),
+                  ]),
+                ),
               ),
             ),
           ),
@@ -480,6 +487,101 @@ Future<T?> showFrostedPanel<T>(
       );
     },
   );
+}
+
+/// 面板顶部下拉手柄（提示词页同款）：拖动手柄区下拉关闭。
+class _PanelHandle extends StatelessWidget {
+  const _PanelHandle();
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.only(top: 9, bottom: 2),
+      child: Container(
+        width: 38,
+        height: 4.5,
+        decoration: BoxDecoration(
+          color: AppColors.separator,
+          borderRadius: BorderRadius.circular(99),
+        ),
+      ),
+    );
+  }
+}
+
+/// 下拉关闭包裹：顶部 44px 手柄区拖动跟手下移，
+/// 位移超 90 或快速下甩关闭，否则弹簧回弹。只动 Transform，
+/// 局部刷新不重建面板内容，不与内部滑杆/滚动抢手势。
+class _DragClosePanel extends StatefulWidget {
+  final bool enabled;
+  final Widget child;
+  const _DragClosePanel({required this.enabled, required this.child});
+  @override
+  State<_DragClosePanel> createState() => _DragClosePanelState();
+}
+
+class _DragClosePanelState extends State<_DragClosePanel>
+    with SingleTickerProviderStateMixin {
+  final ValueNotifier<double> _dy = ValueNotifier(0);
+  late final AnimationController _back = AnimationController(
+      vsync: this, duration: const Duration(milliseconds: 320));
+  Animation<double>? _anim;
+
+  @override
+  void dispose() {
+    _dy.dispose();
+    _back.dispose();
+    super.dispose();
+  }
+
+  void _springBack() {
+    _anim = Tween<double>(begin: _dy.value, end: 0).animate(
+        CurvedAnimation(parent: _back, curve: AppMotion.fluidSpring));
+    _anim!.addListener(() => _dy.value = _anim!.value);
+    _back.forward(from: 0);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (!widget.enabled) return widget.child;
+    return ValueListenableBuilder<double>(
+      valueListenable: _dy,
+      builder: (c, dy, child) => Transform.translate(
+        offset: Offset(0, dy),
+        child: Opacity(
+          opacity: (1 - dy / 420).clamp(0.55, 1.0),
+          child: child,
+        ),
+      ),
+      child: Stack(children: [
+        widget.child,
+        // 顶部手柄拖动区（透明，盖在面板顶部，不挡下方控件）
+        Positioned(
+          left: 0,
+          right: 0,
+          top: 0,
+          height: 44,
+          child: GestureDetector(
+            behavior: HitTestBehavior.translucent,
+            onVerticalDragStart: (_) => _back.stop(),
+            onVerticalDragUpdate: (d) {
+              final next = _dy.value + d.delta.dy;
+              // 上拉橡皮筋阻尼，下拉跟手
+              _dy.value = next < 0 ? next * 0.25 : next;
+            },
+            onVerticalDragEnd: (d) {
+              final v = d.primaryVelocity ?? 0;
+              if (_dy.value > 90 || v > 650) {
+                Navigator.of(context).maybePop();
+              } else {
+                _springBack();
+              }
+            },
+            onVerticalDragCancel: _springBack,
+          ),
+        ),
+      ]),
+    );
+  }
 }
 
 /// iOS 风格开关：51×31，白色滑块带阴影，开=苹果蓝，关=浅灰。

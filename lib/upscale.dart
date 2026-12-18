@@ -829,6 +829,7 @@ void showUpscaleSheet(
 }) {
   showFrostedPanel(
     context,
+    dragToClose: true,
     builder: (context) => UpscaleSheet(
       inputPath: inputPath,
       outputPath: outputPath,

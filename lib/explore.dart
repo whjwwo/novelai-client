@@ -1556,7 +1556,7 @@ class _ExplorePageState extends State<ExplorePage> {
               ClipRRect(
                 borderRadius: BorderRadius.circular(14),
                 child: AspectRatio(
-                  aspectRatio: p.aspect == 0 ? 0.75 : p.aspect,
+                  aspectRatio: p.aspect.clamp(0.4, 2.2),
                   child: BooruImage(post: p, cacheWidth: 600),
                 ),
               ),
@@ -1596,7 +1596,7 @@ class _ExplorePageState extends State<ExplorePage> {
                     borderRadius: BorderRadius.circular(99),
                   ),
                   child: Text(
-                      '${_ratingLabel(p.rating)}${p.score > 0 ? ' · ★${p.score}' : ''}',
+                      '${_ratingLabel(p.rating)}${p.score > 0 ? ' · ★${p.score}' : ''}${p.width > 0 && p.height > 0 ? ' · ${p.width}×${p.height}' : ''}',
                       style: const TextStyle(
                           fontSize: 10,
                           fontWeight: FontWeight.w600,
@@ -1807,6 +1807,7 @@ class _BooruDetailPageState extends State<_BooruDetailPage> {
       PageController(initialPage: widget.initialIndex);
   late final ValueNotifier<int> _index =
       ValueNotifier<int>(widget.initialIndex);
+  final ValueNotifier<bool> _detailZoomed = ValueNotifier(false);
 
   BooruPost get _post => widget.posts[_index.value];
 
@@ -1814,6 +1815,7 @@ class _BooruDetailPageState extends State<_BooruDetailPage> {
   void dispose() {
     _pager.dispose();
     _index.dispose();
+    _detailZoomed.dispose();
     super.dispose();
   }
 
@@ -1942,7 +1944,13 @@ class _BooruDetailPageState extends State<_BooruDetailPage> {
           ),
         ],
       ),
-      body: PageView.builder(
+      body: ValueListenableBuilder<bool>(
+        valueListenable: _detailZoomed,
+        builder: (c, zoomed, child) => PageView.builder(
+        // 放大时禁用翻页，单指拖动平移看图；未放大左右滑切换作品
+        physics: zoomed
+            ? const NeverScrollableScrollPhysics()
+            : const PageScrollPhysics(),
         controller: _pager,
         itemCount: widget.posts.length,
         onPageChanged: (i) => _index.value = i,
@@ -1962,6 +1970,8 @@ class _BooruDetailPageState extends State<_BooruDetailPage> {
           onTestArtist: (artist) => widget.onTestArtist(artist, i),
           onAddToTray: (artist) => widget.onAddToTray(widget.posts[i], artist),
           resolveArtists: () => widget.resolveArtists(widget.posts[i]),
+          onZoomChanged: (z) => _detailZoomed.value = z,
+        ),
         ),
       ),
     );
@@ -1982,6 +1992,7 @@ class _DetailBody extends StatefulWidget {
   final void Function(String artist) onTestArtist;
   final Future<void> Function(String artist) onAddToTray;
   final Future<List<String>> Function() resolveArtists;
+  final ValueChanged<bool>? onZoomChanged;
   const _DetailBody({
     super.key,
     required this.post,
@@ -1997,6 +2008,7 @@ class _DetailBody extends StatefulWidget {
     required this.onTestArtist,
     required this.onAddToTray,
     required this.resolveArtists,
+    this.onZoomChanged,
   });
   @override
   State<_DetailBody> createState() => _DetailBodyState();
@@ -2011,7 +2023,39 @@ class _DetailBodyState extends State<_DetailBody> {
   late List<String> _artists = widget.post.artistTags;
   bool _busy = false;
   final _zoom = TransformationController();
+  final ValueNotifier<bool> _zoomed = ValueNotifier(false);
   TapDownDetails? _doubleTapPos;
+  Size _zoomViewport = Size.zero;
+
+  void _setZoomed(bool z) {
+    if (z != _zoomed.value) {
+      _zoomed.value = z;
+      widget.onZoomChanged?.call(z);
+    }
+  }
+
+  void _resetZoom() {
+    _zoom.value = Matrix4.identity();
+    _setZoomed(false);
+  }
+
+  void _clampZoom() {
+    final m = _zoom.value;
+    final scale = m.getMaxScaleOnAxis();
+    if (!scale.isFinite || scale <= 0) {
+      AppLog.instance.warn('灵感图库', '详情缩放矩阵异常 scale=$scale，已复位');
+      _resetZoom();
+      return;
+    }
+    final w = _zoomViewport.width, h = _zoomViewport.height;
+    if (w <= 0 || h <= 0) return;
+    final tx = m.storage[12].clamp(-(w * (scale - 1)) - 80, 80.0);
+    final ty = m.storage[13].clamp(-(h * (scale - 1)) - 80, 80.0);
+    _zoom.value = Matrix4.identity()
+      ..translate(tx, ty)
+      ..scale(scale);
+    _setZoomed(scale > 1.02);
+  }
 
   @override
   void initState() {
@@ -2042,6 +2086,7 @@ class _DetailBodyState extends State<_DetailBody> {
   @override
   void dispose() {
     _zoom.dispose();
+    _zoomed.dispose();
     super.dispose();
   }
 
@@ -2086,14 +2131,14 @@ class _DetailBodyState extends State<_DetailBody> {
   }
 
   void _toggleZoom() {
-    final scale = _zoom.value.getMaxScaleOnAxis();
-    if (scale > 1.05) {
-      _zoom.value = Matrix4.identity();
+    if (_zoomed.value) {
+      _resetZoom();
     } else {
       final pos = _doubleTapPos?.localPosition ?? Offset.zero;
       _zoom.value = Matrix4.identity()
         ..translate(-pos.dx * 1.5, -pos.dy * 1.5)
         ..scale(2.5);
+      _clampZoom(); // 钳制平移，图不被推出屏外
     }
   }
 
@@ -2181,38 +2226,108 @@ class _DetailBodyState extends State<_DetailBody> {
   Widget build(BuildContext context) {
     final p = widget.post;
     final dan = p.source == 'danbooru';
-    final imgH = (MediaQuery.sizeOf(context).height * 0.58)
-        .clamp(280.0, 640.0);
     final created = _createdText(p.createdAt);
-    return ListView(
-      padding: const EdgeInsets.fromLTRB(16, 4, 16, 32),
-      children: [
-        // 大图：双击/捏合缩放，长按菜单
-        ClipRRect(
-          borderRadius: BorderRadius.circular(20),
-          child: Container(
-            height: imgH,
-            color: _kCard,
-            child: GestureDetector(
-              onDoubleTapDown: (d) => _doubleTapPos = d,
-              onDoubleTap: _toggleZoom,
-              onLongPress: _longPressMenu,
-              child: InteractiveViewer(
-                transformationController: _zoom,
-                minScale: 1,
-                maxScale: 4,
-                child: BooruImage(
-                  post: p,
-                  detail: true,
-                  fit: BoxFit.contain,
-                  width: double.infinity,
-                  height: imgH,
-                  cacheWidth: 1080,
+    return ValueListenableBuilder<bool>(
+      valueListenable: _zoomed,
+      builder: (c, zoomed, child) => ListView(
+        // 放大时锁定列表滚动，单指平移看图不与滚动抢手势
+        physics: zoomed
+            ? const NeverScrollableScrollPhysics()
+            : const AlwaysScrollableScrollPhysics(),
+        padding: const EdgeInsets.fromLTRB(16, 4, 16, 32),
+        children: [
+          // 大图：按作品真实宽高比自适应完整显示（横图横排/竖图竖排，
+          // 不裁切不变形）；沉浸式缩放同主页修复实现——viewer 不随状态
+          // 重建、panEnabled 恒开、矩阵钳制、放大锁定翻页与滚动防卡死。
+          LayoutBuilder(builder: (c, cons) {
+            final aspect = p.aspect.clamp(0.4, 2.2);
+            final maxH = (MediaQuery.sizeOf(context).height * 0.62)
+                .clamp(280.0, 680.0);
+            var w = cons.maxWidth;
+            var h = w / aspect;
+            if (h > maxH) {
+              h = maxH;
+              w = h * aspect;
+            }
+            _zoomViewport = Size(w, h);
+            return Center(
+              child: ClipRRect(
+                borderRadius: BorderRadius.circular(20),
+                child: Container(
+                  width: w,
+                  height: h,
+                  color: _kCard,
+                  child: Stack(children: [
+                    GestureDetector(
+                      behavior: HitTestBehavior.opaque,
+                      onDoubleTapDown: (d) => _doubleTapPos = d,
+                      onDoubleTap: _toggleZoom,
+                      onLongPress: zoomed ? null : _longPressMenu,
+                      child: InteractiveViewer(
+                        transformationController: _zoom,
+                        minScale: 1,
+                        maxScale: 4,
+                        panEnabled: true,
+                        scaleEnabled: true,
+                        boundaryMargin: const EdgeInsets.all(80),
+                        onInteractionUpdate: (_) {
+                          final scale = _zoom.value.getMaxScaleOnAxis();
+                          if (!scale.isFinite || scale <= 0) {
+                            AppLog.instance
+                                .warn('灵感图库', '详情缩放矩阵异常，已复位');
+                            _resetZoom();
+                            return;
+                          }
+                          _setZoomed(scale > 1.02);
+                        },
+                        onInteractionEnd: (_) {
+                          final scale = _zoom.value.getMaxScaleOnAxis();
+                          if (!scale.isFinite || scale <= 1.02) {
+                            _resetZoom();
+                          } else {
+                            _clampZoom();
+                          }
+                        },
+                        child: BooruImage(
+                          post: p,
+                          detail: true,
+                          fit: BoxFit.cover,
+                          width: w,
+                          height: h,
+                          cacheWidth: 1080,
+                        ),
+                      ),
+                    ),
+                    if (zoomed)
+                      Positioned(
+                        right: 10,
+                        top: 10,
+                        child: GestureDetector(
+                          behavior: HitTestBehavior.opaque,
+                          onTap: _resetZoom,
+                          child: Container(
+                            height: 34,
+                            padding:
+                                const EdgeInsets.symmetric(horizontal: 13),
+                            alignment: Alignment.center,
+                            decoration: BoxDecoration(
+                              color: const Color(0xD9FFFFFF),
+                              borderRadius: BorderRadius.circular(99),
+                              boxShadow: AppShadow.md,
+                            ),
+                            child: const Text('还原',
+                                style: TextStyle(
+                                    fontSize: 12.5,
+                                    fontWeight: FontWeight.w600,
+                                    color: _kInk)),
+                          ),
+                        ),
+                      ),
+                  ]),
                 ),
               ),
-            ),
-          ),
-        ),
+            );
+          }),
         const SizedBox(height: 6),
         const Center(
           child: Text('双击 / 捏合缩放 · 长按菜单 · 左右滑切换作品',
@@ -2393,7 +2508,8 @@ class _DetailBodyState extends State<_DetailBody> {
             child: Center(
                 child: CircularProgressIndicator(color: _kBlue)),
           ),
-      ],
+        ],
+      ),
     );
   }
 
@@ -2541,7 +2657,8 @@ class _DetailBodyState extends State<_DetailBody> {
               ),
           ],
         ),
-      ]),
+        ],
+      ),
     );
   }
 }

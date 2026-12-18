@@ -148,6 +148,47 @@ class MetadataGuard {
     );
   }
 
+  /// 回读图片文件里实际显示的元数据（画廊详情展示擦除效果用）：
+  /// 纯擦除返回 hasMeta=false；自定义擦除返回填写的正面/负面；
+  /// 未擦除原图返回其原始正面/负面。非 PNG 或读失败返回 null。
+  static Future<({bool hasMeta, String positive, String negative})?>
+      readDisplay(String path) async {
+    try {
+      final bytes = await File(path).readAsBytes();
+      final chunks = _parseChunks(bytes);
+      if (chunks == null) return null;
+      String? description;
+      String? comment;
+      for (final c in chunks) {
+        if (!_forbidden.contains(c.type)) continue;
+        final kv = _textChunkValue(c);
+        if (kv == null) continue;
+        if (kv.$1 == 'Description') description = kv.$2;
+        if (kv.$1 == 'Comment') comment = kv.$2;
+      }
+      var pos = description ?? '';
+      var neg = '';
+      if (comment != null && comment.isNotEmpty) {
+        try {
+          final j = jsonDecode(comment);
+          if (j is Map) {
+            if ((j['prompt'] ?? '').toString().isNotEmpty) {
+              pos = j['prompt'].toString();
+            }
+            neg = (j['uc'] ?? '').toString();
+          }
+        } catch (_) {}
+      }
+      return (
+        hasMeta: description != null || comment != null,
+        positive: pos,
+        negative: neg
+      );
+    } catch (_) {
+      return null;
+    }
+  }
+
   static void _log(List<String> items, List<String> residuals) {
     for (final i in items) {
       AppLog.instance.info('擦除检测', i);
