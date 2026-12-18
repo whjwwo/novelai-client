@@ -1128,12 +1128,12 @@ class _HomePageState extends State<HomePage> {
       child: Frosted(
         blur: 8,
         color: tint ?? const Color(0xE0FFFFFF),
-        borderRadius: BorderRadius.circular(99),
+        borderRadius: BorderRadius.circular(20),
         border: Border.all(color: const Color(0x8CFFFFFF), width: 0.5),
         shadows: _capsuleShadow,
         child: Container(
-          height: 44,
-          padding: const EdgeInsets.symmetric(horizontal: 10),
+          height: 40,
+          padding: const EdgeInsets.symmetric(horizontal: 8),
           child: Center(child: FittedBox(fit: BoxFit.scaleDown, child: child)),
         ),
       ),
@@ -1142,8 +1142,8 @@ class _HomePageState extends State<HomePage> {
 
   Widget _badge(String text) {
     return Container(
-      height: 17,
-      padding: const EdgeInsets.symmetric(horizontal: 6.5),
+      height: 16,
+      padding: const EdgeInsets.symmetric(horizontal: 6),
       decoration: BoxDecoration(
         color: kBlue.withOpacity(0.09),
         borderRadius: BorderRadius.circular(99),
@@ -1151,7 +1151,7 @@ class _HomePageState extends State<HomePage> {
       child: Center(
         child: Text(text,
             style: const TextStyle(
-                fontSize: 10.5,
+                fontSize: 11,
                 fontWeight: FontWeight.w600,
                 letterSpacing: 0.1,
                 color: AppColors.blueQuota,
@@ -1164,7 +1164,7 @@ class _HomePageState extends State<HomePage> {
     final capsuleTint = AmbientTone.capsule(tone);
     final sub = _sub;
     return Padding(
-      padding: const EdgeInsets.fromLTRB(14, 10, 14, 0),
+      padding: const EdgeInsets.fromLTRB(16, 10, 16, 0),
       child: Row(
         children: [
           Expanded(
@@ -1181,11 +1181,11 @@ class _HomePageState extends State<HomePage> {
                         color: AppColors.ink)),
                 const SizedBox(width: 3),
                 const Icon(Icons.keyboard_arrow_down_rounded,
-                    size: 16, color: AppColors.ink3),
+                    size: 15, color: AppColors.ink3),
               ]),
             ),
           ),
-          const SizedBox(width: 7),
+          const SizedBox(width: 8),
           if (_model.isV5 && _settings.showQuota) ...[
             Expanded(
               child: _capsule(
@@ -1213,7 +1213,7 @@ class _HomePageState extends State<HomePage> {
                               Text(
                                   '${sub.usagePercent.toStringAsFixed(sub.usagePercent % 1 == 0 ? 0 : 1)}%',
                                   style: const TextStyle(
-                                      fontSize: 14,
+                                      fontSize: 15,
                                       fontWeight: FontWeight.w600,
                                       letterSpacing: -0.2,
                                       color: AppColors.blueQuota,
@@ -1239,14 +1239,14 @@ class _HomePageState extends State<HomePage> {
                       ),
               ),
             ),
-            const SizedBox(width: 7),
+            const SizedBox(width: 8),
           ],
           Expanded(
             child: _capsule(
               tint: capsuleTint,
               onTap: _openAccount,
               child: Row(mainAxisSize: MainAxisSize.min, children: [
-                const Icon(Icons.auto_awesome, size: 14, color: kBlue),
+                const Icon(Icons.auto_awesome, size: 13, color: kBlue),
                 const SizedBox(width: 5),
                 Text(
                   _token == null || _token!.isEmpty
@@ -1259,7 +1259,7 @@ class _HomePageState extends State<HomePage> {
                                   : '—')
                           : '${sub.anlas}',
                   style: const TextStyle(
-                      fontSize: 14,
+                      fontSize: 15,
                       fontWeight: FontWeight.w600,
                       letterSpacing: -0.2,
                       color: AppColors.ink,
@@ -1272,20 +1272,20 @@ class _HomePageState extends State<HomePage> {
               ]),
             ),
           ),
-          const SizedBox(width: 7),
+          const SizedBox(width: 8),
           Pressable(
             onTap: _openSettings,
             child: Frosted(
               blur: 8,
               color: capsuleTint,
-              borderRadius: const BorderRadius.all(Radius.circular(99)),
+              borderRadius: const BorderRadius.all(Radius.circular(20)),
               border: Border.all(color: const Color(0x8CFFFFFF), width: 0.5),
               shadows: _capsuleShadow,
               child: const SizedBox(
-                width: 44,
-                height: 44,
+                width: 40,
+                height: 40,
                 child: Icon(Icons.settings_outlined,
-                    size: 19, color: AppColors.ink2),
+                    size: 18, color: AppColors.ink2),
               ),
             ),
           ),
@@ -4455,6 +4455,55 @@ class _SettingsPageState extends State<SettingsPage> {
               ),
             ])),
           ]),
+          _section('保存与导出', children: [
+            _pad(Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Text('默认格式', style: TextStyle(fontSize: 15)),
+                  const SizedBox(height: 4),
+                  const Text('保存到相册与导出文件都按此格式；超分图转码不带元数据',
+                      style: TextStyle(fontSize: 12.5, color: kGray)),
+                  const SizedBox(height: 10),
+                  DragSegmented<String>(
+                    items: const [
+                      ('png', 'PNG'),
+                      ('jpg', 'JPG'),
+                      ('webp', 'WebP'),
+                    ],
+                    selected: _settings.exportFormat,
+                    onChanged: (f) {
+                      _settings.exportFormat = f;
+                      _saveSettings();
+                      setState(() {});
+                    },
+                  ),
+                ])),
+            if (_settings.exportFormat != 'png') ...[
+              settingDivider,
+              _pad(Column(children: [
+                Row(children: [
+                  const Text('导出质量', style: TextStyle(fontSize: 15)),
+                  const Spacer(),
+                  Text('${_settings.exportQuality}',
+                      style: const TextStyle(
+                          color: kBlue,
+                          fontFeatures: [FontFeature.tabularFigures()])),
+                ]),
+                Slider(
+                  value: _settings.exportQuality.toDouble(),
+                  min: 50,
+                  max: 100,
+                  divisions: 50,
+                  activeColor: kBlue,
+                  onChanged: (v) {
+                    _settings.exportQuality = v.round();
+                    setState(() {});
+                  },
+                  onChangeEnd: (_) => _saveSettings(),
+                ),
+              ])),
+            ],
+          ]),
           _section('智能补全', children: [
             SettingSwitchRow(
               title: '智能补全',
@@ -5366,8 +5415,11 @@ class _GalleryPageState extends State<GalleryPage> {
                             final paths = _selected
                                 .where((path) => File(path).existsSync())
                                 .toList();
-                            final ok =
-                                await SaveExport.saveAllToGallery(paths);
+                            final ok = await SaveExport.saveAllToGallery(paths,
+                                format: SettingsStore
+                                    .instance.settings.exportFormat,
+                                quality: SettingsStore
+                                    .instance.settings.exportQuality);
                             if (mounted) {
                               showTopToast(context, '已保存 $ok 张到相册');
                             }
@@ -5383,7 +5435,11 @@ class _GalleryPageState extends State<GalleryPage> {
                                 .toList();
                             try {
                               final done = await SaveExport.exportZip(paths,
-                                  'novelai_${paths.length}张.zip');
+                                  'novelai_${paths.length}张.zip',
+                                  format: SettingsStore
+                                      .instance.settings.exportFormat,
+                                  quality: SettingsStore
+                                      .instance.settings.exportQuality);
                               if (mounted && done) {
                                 showTopToast(context, '已导出 zip');
                               }
@@ -5587,7 +5643,9 @@ class _ImageDetailPageState extends State<ImageDetailPage> {
               : 832 / 1216,
           onSave: () async {
             try {
-              await SaveExport.saveToGallery(im.path);
+              await SaveExport.saveToGallery(im.path,
+                            format: SettingsStore.instance.settings.exportFormat,
+                            quality: SettingsStore.instance.settings.exportQuality);
               if (mounted) showTopToast(context, '已保存到相册');
             } catch (e) {
               if (mounted) showTopToast(context, '保存失败：$e');
@@ -5595,7 +5653,9 @@ class _ImageDetailPageState extends State<ImageDetailPage> {
           },
           onExport: () async {
             try {
-              final done = await SaveExport.exportFile(im.path);
+              final done = await SaveExport.exportFile(im.path,
+                      format: SettingsStore.instance.settings.exportFormat,
+                      quality: SettingsStore.instance.settings.exportQuality);
               if (mounted && done) showTopToast(context, '已导出');
             } catch (e) {
               if (mounted) showTopToast(context, '导出失败：$e');
@@ -5665,7 +5725,9 @@ class _ImageDetailPageState extends State<ImageDetailPage> {
               onTap: () async {
                 Navigator.pop(context);
                 try {
-                  final done = await SaveExport.exportFile(im.path);
+                  final done = await SaveExport.exportFile(im.path,
+                      format: SettingsStore.instance.settings.exportFormat,
+                      quality: SettingsStore.instance.settings.exportQuality);
                   if (mounted && done) showTopToast(this.context, '已导出');
                 } catch (e) {
                   if (mounted) showTopToast(this.context, '导出失败：$e');
@@ -5898,7 +5960,9 @@ class _ImageDetailPageState extends State<ImageDetailPage> {
                         () => widget.onImg2Img(im)),
                     _action(Icons.download_outlined, '保存', () async {
                       try {
-                        await SaveExport.saveToGallery(im.path);
+                        await SaveExport.saveToGallery(im.path,
+                            format: SettingsStore.instance.settings.exportFormat,
+                            quality: SettingsStore.instance.settings.exportQuality);
                         if (mounted) showTopToast(context, '已保存到相册');
                       } catch (e) {
                         if (mounted) showTopToast(context, '保存失败：$e');

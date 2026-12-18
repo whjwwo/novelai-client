@@ -7,6 +7,7 @@ import 'dart:ui' as ui;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import 'app_settings.dart';
 import 'compare.dart';
 import 'save_export.dart';
 import 'theme.dart';
@@ -263,6 +264,53 @@ class _UpscaleSheetState extends State<UpscaleSheet> {
                 style: TextStyle(color: _gray, fontSize: 12.5)),
             const SizedBox(height: 12),
             Row(children: [
+              const Text('保存格式',
+                  style: TextStyle(fontWeight: FontWeight.w600)),
+              const SizedBox(width: 12),
+              for (final f in ['png', 'jpg', 'webp'])
+                Padding(
+                  padding: const EdgeInsets.only(right: 8),
+                  child: _chip(
+                    f.toUpperCase(),
+                    SettingsStore.instance.settings.exportFormat == f,
+                    () async {
+                      SettingsStore.instance.settings.exportFormat = f;
+                      await SettingsStore.instance.save();
+                      if (mounted) setState(() {});
+                    },
+                  ),
+                ),
+              if (SettingsStore.instance.settings.exportFormat != 'png')
+                Expanded(
+                  child: Row(children: [
+                    const Text('质量',
+                        style: TextStyle(color: _gray, fontSize: 12.5)),
+                    Expanded(
+                      child: Slider(
+                        value: SettingsStore
+                            .instance.settings.exportQuality
+                            .toDouble(),
+                        min: 50,
+                        max: 100,
+                        divisions: 50,
+                        activeColor: _blue,
+                        onChanged: (v) {
+                          SettingsStore.instance.settings.exportQuality =
+                              v.round();
+                          setState(() {});
+                        },
+                        onChangeEnd: (_) => SettingsStore.instance.save(),
+                      ),
+                    ),
+                    Text(
+                        '${SettingsStore.instance.settings.exportQuality}',
+                        style: const TextStyle(
+                            color: _blueDark, fontSize: 12.5)),
+                  ]),
+                ),
+            ]),
+            const SizedBox(height: 12),
+            Row(children: [
               Expanded(
                 child: FilledButton(
                   style: FilledButton.styleFrom(
@@ -270,7 +318,11 @@ class _UpscaleSheetState extends State<UpscaleSheet> {
                       minimumSize: const Size.fromHeight(48)),
                   onPressed: () async {
                     try {
-                      await SaveExport.saveToGallery(_result!.outputPath);
+                      await SaveExport.saveToGallery(_result!.outputPath,
+                          format:
+                              SettingsStore.instance.settings.exportFormat,
+                          quality:
+                              SettingsStore.instance.settings.exportQuality);
                       if (mounted) showTopToast(context, '已保存到相册');
                     } catch (e) {
                       if (mounted) showTopToast(context, '保存失败：$e');
@@ -287,7 +339,11 @@ class _UpscaleSheetState extends State<UpscaleSheet> {
                   onPressed: () async {
                     try {
                       final done =
-                          await SaveExport.exportFile(_result!.outputPath);
+                          await SaveExport.exportFile(_result!.outputPath,
+                              format: SettingsStore
+                                  .instance.settings.exportFormat,
+                              quality: SettingsStore
+                                  .instance.settings.exportQuality);
                       if (mounted && done) showTopToast(context, '已导出');
                     } catch (e) {
                       if (mounted) showTopToast(context, '导出失败：$e');

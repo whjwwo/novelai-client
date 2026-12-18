@@ -3,6 +3,8 @@ import 'dart:io';
 
 import 'package:path_provider/path_provider.dart';
 
+import 'app_log.dart';
+
 /// 生成中「取消」按钮的触发方式。
 enum CancelMode {
   /// 点按整个按钮即取消。
@@ -79,6 +81,12 @@ class AppSettings {
   /// 界面感知图片色调（氛围呼吸）。
   bool ambientTint;
 
+  /// 保存/导出默认格式：png / jpg / webp。
+  String exportFormat;
+
+  /// JPG/WebP 导出质量（50-100）。
+  int exportQuality;
+
   AppSettings({
     this.cancelMode = CancelMode.tap,
     this.autoCollapseSheet = false,
@@ -96,6 +104,8 @@ class AppSettings {
     this.codexEnabled = true,
     this.highRefreshRate = true,
     this.ambientTint = true,
+    this.exportFormat = 'png',
+    this.exportQuality = 92,
   });
 
   AppSettings copyWith({
@@ -115,6 +125,8 @@ class AppSettings {
     bool? codexEnabled,
     bool? highRefreshRate,
     bool? ambientTint,
+    String? exportFormat,
+    int? exportQuality,
   }) {
     return AppSettings(
       cancelMode: cancelMode ?? this.cancelMode,
@@ -133,6 +145,8 @@ class AppSettings {
       codexEnabled: codexEnabled ?? this.codexEnabled,
       highRefreshRate: highRefreshRate ?? this.highRefreshRate,
       ambientTint: ambientTint ?? this.ambientTint,
+      exportFormat: exportFormat ?? this.exportFormat,
+      exportQuality: exportQuality ?? this.exportQuality,
     );
   }
 
@@ -153,6 +167,9 @@ class AppSettings {
         'codexEnabled': codexEnabled,
         'highRefreshRate': highRefreshRate,
         'ambientTint': ambientTint,
+        'exportFormat': exportFormat,
+        'exportQuality': exportQuality,
+        'schemaVersion': SettingsStore.schemaVersion,
       };
 
   /// 容错解析：缺字段、类型不对、枚举名不认识都回落到该字段的默认值，
@@ -184,6 +201,13 @@ class AppSettings {
           _parseBool(json['highRefreshRate']) ?? defaults.highRefreshRate,
       ambientTint:
           _parseBool(json['ambientTint']) ?? defaults.ambientTint,
+      exportFormat: const ['png', 'jpg', 'webp'].contains(json['exportFormat'])
+          ? json['exportFormat'] as String
+          : defaults.exportFormat,
+      exportQuality: (_parseInt(json['exportQuality']) ??
+              defaults.exportQuality)
+          .clamp(50, 100)
+          .toInt(),
     );
   }
 
@@ -232,6 +256,12 @@ class SettingsStore {
 
   static const String _fileName = 'app_settings.json';
 
+  /// 设置文件结构版本。升级只新增字段带默认值，旧值永不回退；
+  /// 未知字段（未来版本写入）保存时原样保留，不丢弃。
+  static const int schemaVersion = 2;
+
+  Map<String, dynamic> _unknownKeys = {};
+
   AppSettings _settings = AppSettings();
   File? _file;
   bool _initialized = false;
@@ -250,13 +280,23 @@ class SettingsStore {
       if (await file.exists()) {
         final decoded = jsonDecode(await file.readAsString());
         if (decoded is Map) {
-          _settings =
-              AppSettings.fromJson(Map<String, dynamic>.from(decoded));
+          final map = Map<String, dynamic>.from(decoded);
+          _settings = AppSettings.fromJson(map);
+          final known = _settings.toJson().keys.toSet();
+          _unknownKeys = {
+            for (final e in map.entries)
+              if (!known.contains(e.key)) e.key: e.value,
+          };
+          AppLog.instance.info('设置',
+              '已加载持久设置 schema=${map['schemaVersion'] ?? 1} 字段=${map.length} 未知保留=${_unknownKeys.length} 导出=${_settings.exportFormat}/q${_settings.exportQuality} 步数=${_settings.defaultSteps} 高刷=${_settings.highRefreshRate}');
         }
+      } else {
+        AppLog.instance.info('设置', '无历史设置文件，使用默认值（首次启动）');
       }
-    } catch (_) {
-      // 文件损坏 / 读失败：保留默认值，不让启动崩掉。
+    } catch (e) {
+      // 文件损坏 / 读失败：保留默认值，不让启动崩掉，也不覆盖原文件。
       _settings = AppSettings();
+      AppLog.instance.error('设置', '设置文件读取失败，暂用默认值（原文件保留）：$e');
     }
     _initialized = true;
   }
@@ -267,8 +307,10 @@ class SettingsStore {
     final file = await _resolveFile();
     await file.parent.create(recursive: true);
     const encoder = JsonEncoder.withIndent('  ');
+    // 未知字段原样保留在前，当前字段覆盖其上：升级/降级都不丢设置。
+    final merged = <String, dynamic>{..._unknownKeys, ..._settings.toJson()};
     await file.writeAsString(
-      encoder.convert(_settings.toJson()),
+      encoder.convert(merged),
       flush: true,
     );
   }

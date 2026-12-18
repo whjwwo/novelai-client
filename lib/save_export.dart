@@ -23,23 +23,47 @@ class SaveExport {
 
   static String _nameOf(String path) => path.split('/').last;
 
-  /// 保存单图到系统相册，返回相册中的显示名；失败抛 PlatformException。
-  static Future<String> saveToGallery(String path) async {
+  static String _withFormat(String name, String? format) {
+    if (format == null) return name;
+    final dot = name.lastIndexOf('.');
+    final base = dot > 0 ? name.substring(0, dot) : name;
+    return '$base.$format';
+  }
+
+  static String _mimeFor(String? format, String path) {
+    switch (format) {
+      case 'jpg':
+        return 'image/jpeg';
+      case 'webp':
+        return 'image/webp';
+      case 'png':
+        return 'image/png';
+      default:
+        return _mimeOf(path);
+    }
+  }
+
+  /// 保存单图到系统相册（可指定格式/质量，原生层转码），返回显示名。
+  static Future<String> saveToGallery(String path,
+      {String? format, int quality = 92}) async {
     final name = await _channel.invokeMethod<String>('saveToGallery', {
       'path': path,
-      'name': _nameOf(path),
-      'mime': _mimeOf(path),
+      'name': _withFormat(_nameOf(path), format),
+      'mime': _mimeFor(format, path),
+      'format': format,
+      'quality': quality,
     });
     AppLog.instance.info('保存', '已保存到相册 $name');
     return name ?? _nameOf(path);
   }
 
   /// 批量保存到相册，返回成功张数。
-  static Future<int> saveAllToGallery(List<String> paths) async {
+  static Future<int> saveAllToGallery(List<String> paths,
+      {String? format, int quality = 92}) async {
     var ok = 0;
     for (final p in paths) {
       try {
-        await saveToGallery(p);
+        await saveToGallery(p, format: format, quality: quality);
         ok++;
       } catch (e) {
         AppLog.instance.error('保存', '保存到相册失败 $p $e');
@@ -49,11 +73,14 @@ class SaveExport {
   }
 
   /// 导出单个文件到用户选择的位置。用户取消返回 false。
-  static Future<bool> exportFile(String path, {String? suggestedName}) async {
+  static Future<bool> exportFile(String path,
+      {String? suggestedName, String? format, int quality = 92}) async {
     final done = await _channel.invokeMethod<bool>('exportFile', {
       'path': path,
-      'name': suggestedName ?? _nameOf(path),
-      'mime': _mimeOf(path),
+      'name': _withFormat(suggestedName ?? _nameOf(path), format),
+      'mime': _mimeFor(format, path),
+      'format': format,
+      'quality': quality,
     });
     if (done == true) AppLog.instance.info('导出', '已导出 ${_nameOf(path)}');
     return done ?? false;
@@ -61,10 +88,23 @@ class SaveExport {
 
   /// 批量导出：打包为 zip（store 无压缩，图片本身已压缩）后走 SAF 选位置。
   /// 用户取消返回 false。
-  static Future<bool> exportZip(List<String> paths, String zipName) async {
+  static Future<bool> exportZip(List<String> paths, String zipName,
+      {String? format, int quality = 92}) async {
+    var effective = paths;
+    if (format != null) {
+      effective = [];
+      for (final path in paths) {
+        final converted = await _channel.invokeMethod<String>('convert', {
+          'path': path,
+          'format': format,
+          'quality': quality,
+        });
+        effective.add(converted ?? path);
+      }
+    }
     final tmp = File(
         '${Directory.systemTemp.path}/novelai_export_${DateTime.now().millisecondsSinceEpoch}.zip');
-    await tmp.writeAsBytes(buildStoredZip(paths));
+    await tmp.writeAsBytes(buildStoredZip(effective));
     try {
       return await exportFile(tmp.path, suggestedName: zipName);
     } finally {

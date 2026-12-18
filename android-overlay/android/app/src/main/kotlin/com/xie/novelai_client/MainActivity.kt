@@ -5,6 +5,8 @@ import android.app.Activity
 import android.content.ContentValues
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.net.Uri
 import android.os.Build
 import android.os.Environment
@@ -55,13 +57,44 @@ class MainActivity : FlutterActivity() {
                         val path = call.argument<String>("path") ?: ""
                         val name = call.argument<String>("name") ?: File(path).name
                         val mime = call.argument<String>("mime") ?: "image/png"
-                        saveToGallery(path, name, mime, result)
+                        val format = call.argument<String>("format")
+                        val quality = call.argument<Int>("quality") ?: 92
+                        Thread {
+                            try {
+                                val src = convertIfNeeded(path, format, quality)
+                                runOnUiThread { saveToGallery(src, name, mime, result) }
+                            } catch (e: Exception) {
+                                runOnUiThread { result.error("CONVERT_FAILED", e.message, null) }
+                            }
+                        }.start()
+                    }
+                    "convert" -> {
+                        val path = call.argument<String>("path") ?: ""
+                        val format = call.argument<String>("format")
+                        val quality = call.argument<Int>("quality") ?: 92
+                        Thread {
+                            try {
+                                val out = convertIfNeeded(path, format, quality)
+                                runOnUiThread { result.success(out) }
+                            } catch (e: Exception) {
+                                runOnUiThread { result.error("CONVERT_FAILED", e.message, null) }
+                            }
+                        }.start()
                     }
                     "exportFile" -> {
                         val path = call.argument<String>("path") ?: ""
                         val name = call.argument<String>("name") ?: File(path).name
                         val mime = call.argument<String>("mime") ?: "image/png"
-                        exportFile(path, name, mime, result)
+                        val format = call.argument<String>("format")
+                        val quality = call.argument<Int>("quality") ?: 92
+                        Thread {
+                            try {
+                                val src = convertIfNeeded(path, format, quality)
+                                runOnUiThread { exportFile(src, name, mime, result) }
+                            } catch (e: Exception) {
+                                runOnUiThread { result.error("CONVERT_FAILED", e.message, null) }
+                            }
+                        }.start()
                     }
                     else -> result.notImplemented()
                 }
@@ -97,6 +130,36 @@ class MainActivity : FlutterActivity() {
         lp.preferredRefreshRate = best.refreshRate
         window.attributes = lp
         return best.refreshRate.toDouble()
+    }
+
+    /** 按所选格式转码到缓存临时文件；format 为空或与原格式相同则原样返回。
+     *  转码只重编码像素，不携带任何元数据（超分擦除效果保持）。 */
+    private fun convertIfNeeded(path: String, format: String?, quality: Int): String {
+        if (format.isNullOrEmpty()) return path
+        val lower = path.lowercase()
+        val same = (format == "png" && lower.endsWith(".png")) ||
+            (format == "jpg" && (lower.endsWith(".jpg") || lower.endsWith(".jpeg"))) ||
+            (format == "webp" && lower.endsWith(".webp"))
+        if (same) return path
+        val bitmap = BitmapFactory.decodeFile(path)
+            ?: throw IllegalStateException("图片解码失败，无法转码: $path")
+        val out = File(cacheDir, "export_${System.currentTimeMillis()}.$format")
+        val compressFormat = when (format) {
+            "jpg" -> Bitmap.CompressFormat.JPEG
+            "webp" -> if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                Bitmap.CompressFormat.WEBP_LOSSY
+            } else {
+                @Suppress("DEPRECATION") Bitmap.CompressFormat.WEBP
+            }
+            else -> Bitmap.CompressFormat.PNG
+        }
+        out.outputStream().use { os ->
+            if (!bitmap.compress(compressFormat, quality.coerceIn(50, 100), os)) {
+                throw IllegalStateException("图片转码失败: $format")
+            }
+        }
+        bitmap.recycle()
+        return out.absolutePath
     }
 
     /** 保存到系统相册 Pictures/NovelAI。Android 10+ MediaStore 免权限；
