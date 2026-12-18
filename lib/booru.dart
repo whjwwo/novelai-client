@@ -101,6 +101,29 @@ List<String> _splitTags(dynamic v) {
       .toList();
 }
 
+/// 图片 CDN 请求头。Gelbooru 图片站（img*.gelbooru.com）有防盗链：
+/// 无 Referer 时返回 302/空响应，带站点 Referer 才返回图片（2026-12-18 实测）。
+/// Danbooru CDN 无此限制，带 Referer 无害。
+Map<String, String> booruImageHeaders(String source) => {
+      'User-Agent':
+          'Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Mobile Safari/537.36 NovelAI-Client/0.8',
+      'Referer':
+          source == 'danbooru' ? 'https://danbooru.donmai.us/' : 'https://gelbooru.com/',
+      'Accept': 'image/avif,image/webp,image/png,image/jpeg,*/*;q=0.8',
+    };
+
+/// 规范化图片 URL：协议相对（//host/...）、站内相对路径补全为 https 绝对地址。
+String normalizeBooruUrl(dynamic v, String source) {
+  var u = (v ?? '').toString().trim();
+  if (u.isEmpty) return '';
+  if (u.startsWith('//')) return 'https:$u';
+  if (u.startsWith('/')) {
+    return 'https://${source == 'danbooru' ? 'danbooru.donmai.us' : 'gelbooru.com'}$u';
+  }
+  if (u.startsWith('http://')) u = 'https://${u.substring(7)}';
+  return u;
+}
+
 class BooruApi {
   static const String _ua = 'NovelAI-Client-Flutter/0.2';
 
@@ -161,10 +184,10 @@ class BooruApi {
           .map((j) => BooruPost(
                 source: 'danbooru',
                 id: (j['id'] as num).toInt(),
-                previewUrl: (j['preview_file_url'] ?? '') as String,
-                sampleUrl:
-                    (j['large_file_url'] ?? j['file_url'] ?? '') as String,
-                fileUrl: (j['file_url'] ?? '') as String,
+                previewUrl: normalizeBooruUrl(j['preview_file_url'], 'danbooru'),
+                sampleUrl: normalizeBooruUrl(
+                    j['large_file_url'] ?? j['file_url'], 'danbooru'),
+                fileUrl: normalizeBooruUrl(j['file_url'], 'danbooru'),
                 width: (j['image_width'] as num?)?.toInt() ?? 0,
                 height: (j['image_height'] as num?)?.toInt() ?? 0,
                 rating: (j['rating'] ?? 'g') as String,
@@ -210,9 +233,13 @@ class BooruApi {
         return BooruPost(
           source: 'gelbooru',
           id: (j['id'] as num).toInt(),
-          previewUrl: (j['preview_url'] ?? '') as String,
-          sampleUrl: (j['sample_url'] ?? j['file_url'] ?? '') as String,
-          fileUrl: (j['file_url'] ?? '') as String,
+          previewUrl: _gelPreview(j),
+          sampleUrl: normalizeBooruUrl(
+              (j['sample_url'] as String?)?.isNotEmpty == true
+                  ? j['sample_url']
+                  : j['file_url'],
+              'gelbooru'),
+          fileUrl: normalizeBooruUrl(j['file_url'], 'gelbooru'),
           width: (j['width'] as num?)?.toInt() ?? 0,
           height: (j['height'] as num?)?.toInt() ?? 0,
           rating: (j['rating'] ?? 'general') as String,
@@ -283,9 +310,10 @@ class BooruApi {
         .map((j) => BooruPost(
               source: 'danbooru',
               id: (j['id'] as num).toInt(),
-              previewUrl: (j['preview_file_url'] ?? '') as String,
-              sampleUrl: (j['large_file_url'] ?? j['file_url'] ?? '') as String,
-              fileUrl: (j['file_url'] ?? '') as String,
+              previewUrl: normalizeBooruUrl(j['preview_file_url'], 'danbooru'),
+              sampleUrl: normalizeBooruUrl(
+                  j['large_file_url'] ?? j['file_url'], 'danbooru'),
+              fileUrl: normalizeBooruUrl(j['file_url'], 'danbooru'),
               width: (j['image_width'] as num?)?.toInt() ?? 0,
               height: (j['image_height'] as num?)?.toInt() ?? 0,
               rating: (j['rating'] ?? 'g') as String,
@@ -304,10 +332,15 @@ class BooruApi {
   Future<Uint8List> downloadImage(String url) async {
     final client = HttpClient();
     try {
-      final req = await client.getUrl(Uri.parse(url));
-      req.headers.set('User-Agent', _ua);
+      final uri = Uri.parse(url);
+      final req = await client.getUrl(uri);
+      booruImageHeaders(
+              uri.host.contains('donmai') ? 'danbooru' : 'gelbooru')
+          .forEach(req.headers.set);
       final resp = await req.close().timeout(const Duration(seconds: 60));
       if (resp.statusCode != 200) {
+        AppLog.instance.error(
+            '灵感图库', '图片下载失败 HTTP ${resp.statusCode} ${uri.host}');
         throw Exception('图片下载失败 HTTP ${resp.statusCode}');
       }
       final builder = BytesBuilder();
@@ -393,4 +426,19 @@ String _gelCreatedAt(dynamic v) {
   if (n == null || n <= 0) return '';
   return DateTime.fromMillisecondsSinceEpoch(n * 1000, isUtc: true)
       .toIso8601String();
+}
+
+/// Gelbooru 预览图：优先 preview_url；缺失时用 directory+image 拼缩略图地址。
+String _gelPreview(Map<String, dynamic> j) {
+  final u = normalizeBooruUrl(j['preview_url'], 'gelbooru');
+  if (u.isNotEmpty) return u;
+  final dir = (j['directory'] ?? '').toString();
+  final image = (j['image'] ?? '').toString();
+  if (dir.isNotEmpty && image.isNotEmpty) {
+    final base = image.contains('.')
+        ? image.substring(0, image.lastIndexOf('.'))
+        : image;
+    return 'https://img4.gelbooru.com/thumbnails/$dir/thumbnail_$base.jpg';
+  }
+  return normalizeBooruUrl(j['sample_url'] ?? j['file_url'], 'gelbooru');
 }

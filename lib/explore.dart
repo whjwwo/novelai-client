@@ -24,6 +24,105 @@ const Color _kGray = AppColors.ink2;
 const Color _kBg = AppColors.bg;
 const Color _kCard = AppColors.fillSolid;
 
+
+/// 灵感图库图片：带站点 Referer（Gelbooru CDN 防盗链必需），
+/// 失败自动降级 preview→sample→file，并记录失败域名（不记完整 URL 参数）。
+class BooruImage extends StatefulWidget {
+  final BooruPost post;
+  final bool detail;
+  final BoxFit fit;
+  final int cacheWidth;
+  final double? width;
+  final double? height;
+  const BooruImage({
+    super.key,
+    required this.post,
+    this.detail = false,
+    this.fit = BoxFit.cover,
+    this.cacheWidth = 600,
+    this.width,
+    this.height,
+  });
+  @override
+  State<BooruImage> createState() => _BooruImageState();
+}
+
+class _BooruImageState extends State<BooruImage> {
+  int _idx = 0;
+  static final Set<String> _logged = {};
+
+  List<String> get _candidates {
+    final p = widget.post;
+    final raw = widget.detail
+        ? [p.sampleUrl, p.fileUrl, p.previewUrl]
+        : [p.previewUrl, p.sampleUrl, p.fileUrl];
+    final seen = <String>{};
+    return [
+      for (final u in raw)
+        if (u.isNotEmpty && seen.add(u)) u
+    ];
+  }
+
+  @override
+  void didUpdateWidget(BooruImage old) {
+    super.didUpdateWidget(old);
+    if (old.post.id != widget.post.id ||
+        old.post.source != widget.post.source) {
+      _idx = 0;
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final urls = _candidates;
+    if (urls.isEmpty || _idx >= urls.length) {
+      return Container(
+        color: _kCard,
+        alignment: Alignment.center,
+        child: const Icon(Icons.broken_image_outlined, color: _kGray),
+      );
+    }
+    final url = urls[_idx];
+    return Image.network(
+      url,
+      fit: widget.fit,
+      width: widget.width,
+      height: widget.height,
+      cacheWidth: widget.cacheWidth,
+      headers: booruImageHeaders(widget.post.source),
+      loadingBuilder: (context, child, progress) => progress == null
+          ? child
+          : Container(
+              color: _kCard,
+              alignment: Alignment.center,
+              child: widget.detail
+                  ? const CircularProgressIndicator(
+                      color: _kBlue, strokeWidth: 2.5)
+                  : null,
+            ),
+      errorBuilder: (context, error, stack) {
+        final host = Uri.tryParse(url)?.host ?? '?';
+        final key = '${widget.post.source}:${widget.post.id}:$host:$_idx';
+        if (_logged.add(key)) {
+          AppLog.instance.warn('灵感图库',
+              '${widget.post.source} 图片加载失败 #$host 档位${_idx + 1}/${urls.length} ${error.runtimeType}');
+        }
+        if (_idx + 1 < urls.length) {
+          WidgetsBinding.instance.addPostFrameCallback((_) {
+            if (mounted) setState(() => _idx++);
+          });
+          return Container(color: _kCard);
+        }
+        return Container(
+          color: _kCard,
+          alignment: Alignment.center,
+          child: const Icon(Icons.broken_image_outlined, color: _kGray),
+        );
+      },
+    );
+  }
+}
+
 class ExplorePage extends StatefulWidget {
   final void Function(String prompt) onUsePrompt;
   final Future<void> Function(Uint8List bytes, String name) onSendImg2Img;
@@ -1176,19 +1275,7 @@ class _ExplorePageState extends State<ExplorePage> {
                 borderRadius: BorderRadius.circular(14),
                 child: AspectRatio(
                   aspectRatio: p.aspect == 0 ? 0.75 : p.aspect,
-                  child: Image.network(
-                    p.previewUrl,
-                    fit: BoxFit.cover,
-                    cacheWidth: 600,
-                    headers: const {'User-Agent': 'NovelAI-Client-Flutter/0.2'},
-                    errorBuilder: (_, __, ___) => Container(
-                      color: _kCard,
-                      child: const Icon(Icons.broken_image_outlined,
-                          color: _kGray),
-                    ),
-                    loadingBuilder: (context, child, progress) =>
-                        progress == null ? child : Container(color: _kCard),
-                  ),
+                  child: BooruImage(post: p, cacheWidth: 600),
                 ),
               ),
               Positioned(
@@ -1695,24 +1782,13 @@ class _DetailBodyState extends State<_DetailBody> {
                 transformationController: _zoom,
                 minScale: 1,
                 maxScale: 4,
-                child: Image.network(
-                  p.sampleUrl.isNotEmpty ? p.sampleUrl : p.previewUrl,
+                child: BooruImage(
+                  post: p,
+                  detail: true,
                   fit: BoxFit.contain,
                   width: double.infinity,
                   height: imgH,
                   cacheWidth: 1080,
-                  headers: const {
-                    'User-Agent': 'NovelAI-Client-Flutter/0.2'
-                  },
-                  loadingBuilder: (context, child, progress) =>
-                      progress == null
-                          ? child
-                          : const Center(
-                              child: CircularProgressIndicator(
-                                  color: _kBlue, strokeWidth: 2.5)),
-                  errorBuilder: (_, __, ___) => const Center(
-                      child: Icon(Icons.broken_image_outlined,
-                          color: _kGray, size: 40)),
                 ),
               ),
             ),
