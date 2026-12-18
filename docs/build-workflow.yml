@@ -51,21 +51,22 @@ jobs:
           python3 - <<'PY'
           import pathlib, re, sys
 
-          # ---------- AndroidManifest：INTERNET、label、extractNativeLibs ----------
-          # extractNativeLibs=true 是关键：librealsr.so/libmagick.so 必须在安装时
-          # 解压成 nativeLibraryDir 下的真实文件才能 exec（高 targetSdk 的 W^X 限制）。
+          # ---------- AndroidManifest：INTERNET、label ----------
+          # 注意：新版 AGP 的 packageRelease 拒绝 Manifest 里显式
+          # android:extractNativeLibs，要求改用 Gradle 的
+          # packaging.jniLibs.useLegacyPackaging=true（下方 Gradle 段注入），
+          # 效果相同：librealsr.so/libmagick.so 安装时解压成真实文件才能 exec。
+          # 这里若 overlay 残留该属性则剥除，避免构建失败。
           p = pathlib.Path('build_app/android/app/src/main/AndroidManifest.xml')
           s = p.read_text()
           if 'android.permission.INTERNET' not in s:
               s = s.replace('<application',
                   '<uses-permission android:name="android.permission.INTERNET"/>\n    <application', 1)
-          s = s.replace('android:label="novelai_client"', 'android:label="NovelAI 客户端"')
-          if 'android:extractNativeLibs' in s:
-              s = re.sub(r'android:extractNativeLibs="(?:true|false)"',
-                         'android:extractNativeLibs="true"', s)
-          else:
+          if 'android.permission.ACCESS_NETWORK_STATE' not in s:
               s = s.replace('<application',
-                            '<application\n        android:extractNativeLibs="true"', 1)
+                  '<uses-permission android:name="android.permission.ACCESS_NETWORK_STATE"/>\n    <application', 1)
+          s = s.replace('android:label="novelai_client"', 'android:label="NovelAI 客户端"')
+          s = re.sub(r'\s*android:extractNativeLibs="(?:true|false)"', '', s)
           p.write_text(s)
           print(p.read_text())
 
