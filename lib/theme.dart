@@ -562,3 +562,31 @@ const Widget settingDivider = Padding(
   padding: EdgeInsets.only(left: 16),
   child: Divider(height: 0.5, thickness: 0.5, color: AppColors.separator),
 );
+
+/// 按压缩放反馈：按下 0.97 轻缩，松开弹簧回弹（顶部胶囊等小控件）。
+class Pressable extends StatefulWidget {
+  final Widget child;
+  final VoidCallback? onTap;
+  const Pressable({super.key, required this.child, this.onTap});
+  @override
+  State<Pressable> createState() => _PressableState();
+}
+
+class _PressableState extends State<Pressable> {
+  bool _down = false;
+  @override
+  Widget build(BuildContext context) {
+    return GestureDetector(
+      onTap: widget.onTap,
+      onTapDown: (_) => setState(() => _down = true),
+      onTapUp: (_) => setState(() => _down = false),
+      onTapCancel: () => setState(() => _down = false),
+      child: AnimatedScale(
+        scale: _down ? 0.96 : 1,
+        duration: const Duration(milliseconds: 160),
+        curve: AppMotion.fluidSpring,
+        child: widget.child,
+      ),
+    );
+  }
+}

@@ -42,7 +42,7 @@ void main() {
   runZonedGuarded(() async {
     WidgetsFlutterBinding.ensureInitialized();
     await AppLog.instance.init();
-    AppLog.instance.info('启动', 'NovelAI 客户端 v0.8.6 启动');
+    AppLog.instance.info('启动', 'NovelAI 客户端 v0.8.7 启动');
     FlutterError.onError = (details) {
       AppLog.instance.error('异常', 'FlutterError: ${details.exceptionAsString()}');
       FlutterError.presentError(details);
@@ -192,6 +192,168 @@ const List<ModelOption> kModels = [
   ModelOption('nai-diffusion-4-5-curated', 'V4.5 Curated'),
 ];
 
+extension ModelOptionNote on ModelOption {
+  String get note => switch (id) {
+        'nai-diffusion-5-full' => 'V5 额度内 · 精确参考可用',
+        'nai-diffusion-5-curated' => 'V5 额度内 · 精选模型',
+        'nai-diffusion-4-5-full' => 'Opus 免费窗 · 不占 V5 额度',
+        'nai-diffusion-4-5-curated' => 'Opus 免费窗 · 精选模型',
+        _ => id,
+      };
+}
+
+/// 模型选择悬浮小窗（设置同款毛玻璃面板）：锚定顶部模型胶囊下方弹出，
+/// 点选即切换；长按上下拖动可预览切换（与全 App 拖动设计一致）。
+class _ModelPickerPanel extends StatefulWidget {
+  final ModelOption current;
+  const _ModelPickerPanel({required this.current});
+  @override
+  State<_ModelPickerPanel> createState() => _ModelPickerPanelState();
+}
+
+class _ModelPickerPanelState extends State<_ModelPickerPanel> {
+  static const double _rowH = 56;
+  int? _preview;
+  double _dragStartY = 0;
+  int _dragStartIndex = 0;
+
+  int get _currentIndex =>
+      kModels.indexWhere((m) => m.id == widget.current.id);
+
+  void _onLongPressStart(LongPressStartDetails d) {
+    _dragStartY = d.localPosition.dy;
+    _dragStartIndex = _currentIndex < 0 ? 0 : _currentIndex;
+    setState(() => _preview = _dragStartIndex);
+    HapticFeedback.selectionClick();
+  }
+
+  void _onLongPressMove(LongPressMoveUpdateDetails d) {
+    final delta = ((d.localPosition.dy - _dragStartY) / _rowH).round();
+    final idx =
+        (_dragStartIndex + delta).clamp(0, kModels.length - 1);
+    if (idx != _preview) {
+      setState(() => _preview = idx);
+      HapticFeedback.selectionClick();
+    }
+  }
+
+  void _onLongPressEnd(LongPressEndDetails d) {
+    final idx = _preview;
+    setState(() => _preview = null);
+    if (idx != null) Navigator.pop(context, kModels[idx]);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Frosted(
+      blur: 6,
+      color: const Color(0xF5FFFFFF),
+      borderRadius: BorderRadius.circular(AppRadius.panel),
+      border: Border.all(color: const Color(0x8CFFFFFF), width: 0.5),
+      shadows: AppShadow.lg,
+      child: Material(
+        type: MaterialType.transparency,
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(8, 10, 8, 8),
+          child: Column(mainAxisSize: MainAxisSize.min, children: [
+            const Padding(
+              padding: EdgeInsets.fromLTRB(10, 2, 10, 8),
+              child: Row(children: [
+                Text('模型',
+                    style: TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w600,
+                        letterSpacing: 0.6,
+                        color: AppColors.ink2)),
+              ]),
+            ),
+            GestureDetector(
+              onLongPressStart: _onLongPressStart,
+              onLongPressMoveUpdate: _onLongPressMove,
+              onLongPressEnd: _onLongPressEnd,
+              child: Column(mainAxisSize: MainAxisSize.min, children: [
+                for (var i = 0; i < kModels.length; i++) ...[
+                  if (i > 0)
+                    const Padding(
+                      padding: EdgeInsets.only(left: 12),
+                      child: Divider(
+                          height: 0.5,
+                          thickness: 0.5,
+                          color: AppColors.separator),
+                    ),
+                  _row(i),
+                ],
+              ]),
+            ),
+          ]),
+        ),
+      ),
+    );
+  }
+
+  Widget _row(int i) {
+    final m = kModels[i];
+    final selected = m.id == widget.current.id;
+    final previewing = _preview == i;
+    final highlighted = previewing || (_preview == null && selected);
+    return GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onTap: () => Navigator.pop(context, m),
+      child: AnimatedContainer(
+        duration: const Duration(milliseconds: 180),
+        curve: AppMotion.ease,
+        height: _rowH,
+        padding: const EdgeInsets.symmetric(horizontal: 12),
+        decoration: BoxDecoration(
+          color: highlighted
+              ? AppColors.blue.withOpacity(previewing ? 0.14 : 0.08)
+              : Colors.transparent,
+          borderRadius: BorderRadius.circular(16),
+        ),
+        child: Row(children: [
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                Text(m.label,
+                    style: TextStyle(
+                        fontSize: 15,
+                        fontWeight: FontWeight.w600,
+                        letterSpacing: -0.2,
+                        color: highlighted
+                            ? AppColors.blueDeep
+                            : AppColors.ink)),
+                const SizedBox(height: 2),
+                Text(m.note,
+                    style: const TextStyle(
+                        fontSize: 12, color: AppColors.ink2)),
+              ],
+            ),
+          ),
+          AnimatedScale(
+            scale: selected ? 1 : 0.6,
+            duration: const Duration(milliseconds: 220),
+            curve: AppMotion.fluidSpring,
+            child: AnimatedOpacity(
+              opacity: selected ? 1 : 0,
+              duration: const Duration(milliseconds: 160),
+              child: Container(
+                width: 21,
+                height: 21,
+                decoration: const BoxDecoration(
+                    color: AppColors.blue, shape: BoxShape.circle),
+                child: const Icon(Icons.check_rounded,
+                    size: 14, color: Colors.white),
+              ),
+            ),
+          ),
+        ]),
+      ),
+    );
+  }
+}
+
 /// 权重高亮编辑控制器：1.3::text:: 段落显示蓝色。
 class HighlightController extends TextEditingController {
   HighlightController({super.text});
@@ -239,6 +401,7 @@ class _HomePageState extends State<HomePage> {
   int _subSeq = 0;
 
   ModelOption _model = kModels.first;
+  final GlobalKey _modelCapsuleKey = GlobalKey();
   final _prompt = HighlightController(
       text:
           '1girl, solo, long silver hair, red eyes, white dress, looking at viewer, upper body, candlelight, warm rim light, detailed face');
@@ -811,24 +974,45 @@ class _HomePageState extends State<HomePage> {
     );
   }
 
-  Widget _capsule({required Widget child, VoidCallback? onTap}) {
-    return GestureDetector(
+  static const List<BoxShadow> _capsuleShadow = [
+    BoxShadow(color: Color(0x12000000), blurRadius: 20, offset: Offset(0, 6)),
+  ];
+
+  Widget _capsule({required Widget child, VoidCallback? onTap, Key? key}) {
+    return Pressable(
+      key: key,
       onTap: onTap,
       child: Frosted(
         blur: 8,
-        color: const Color(0xD9FFFFFF),
+        color: const Color(0xE0FFFFFF),
         borderRadius: BorderRadius.circular(99),
-        shadows: const [
-          BoxShadow(
-              color: Color(0x08000000), blurRadius: 2, offset: Offset(0, 1)),
-          BoxShadow(
-              color: Color(0x14000000), blurRadius: 24, offset: Offset(0, 8)),
-        ],
+        border: Border.all(color: const Color(0x8CFFFFFF), width: 0.5),
+        shadows: _capsuleShadow,
         child: Container(
-          height: 40,
-          padding: const EdgeInsets.symmetric(horizontal: 12),
+          height: 44,
+          padding: const EdgeInsets.symmetric(horizontal: 14),
           child: Center(child: child),
         ),
+      ),
+    );
+  }
+
+  Widget _badge(String text) {
+    return Container(
+      height: 17,
+      padding: const EdgeInsets.symmetric(horizontal: 6.5),
+      decoration: BoxDecoration(
+        color: kBlue.withOpacity(0.09),
+        borderRadius: BorderRadius.circular(99),
+      ),
+      child: Center(
+        child: Text(text,
+            style: const TextStyle(
+                fontSize: 10.5,
+                fontWeight: FontWeight.w600,
+                letterSpacing: 0.1,
+                color: AppColors.blueQuota,
+                fontFeatures: [FontFeature.tabularFigures()])),
       ),
     );
   }
@@ -836,7 +1020,7 @@ class _HomePageState extends State<HomePage> {
   Widget _topBar() {
     final sub = _sub;
     return Padding(
-      padding: const EdgeInsets.fromLTRB(14, 12, 14, 0),
+      padding: const EdgeInsets.fromLTRB(14, 10, 14, 0),
       child: Row(
         children: [
           Flexible(
@@ -844,154 +1028,127 @@ class _HomePageState extends State<HomePage> {
               fit: BoxFit.scaleDown,
               alignment: Alignment.centerLeft,
               child: _capsule(
-            onTap: _pickModel,
-            child: Row(mainAxisSize: MainAxisSize.min, children: [
-              Text(_model.label,
-                  style: const TextStyle(
-                      fontSize: 13,
-                      fontWeight: FontWeight.w600,
-                      letterSpacing: -0.13,
-                      color: Color(0xFF2C2C2E))),
-              const Icon(Icons.keyboard_arrow_down,
-                  size: 14, color: AppColors.ink3),
-            ]),
+                key: _modelCapsuleKey,
+                onTap: _pickModel,
+                child: Row(mainAxisSize: MainAxisSize.min, children: [
+                  Text(_model.label,
+                      style: const TextStyle(
+                          fontSize: 15,
+                          fontWeight: FontWeight.w600,
+                          letterSpacing: -0.2,
+                          color: AppColors.ink)),
+                  const SizedBox(width: 3),
+                  const Icon(Icons.keyboard_arrow_down_rounded,
+                      size: 16, color: AppColors.ink3),
+                ]),
               ),
             ),
           ),
-          const SizedBox(width: 6),
-          if (_model.isV5 && _settings.showQuota)
+          const SizedBox(width: 7),
+          if (_model.isV5 && _settings.showQuota) ...[
             Flexible(
               child: FittedBox(
                 fit: BoxFit.scaleDown,
                 child: _capsule(
-              onTap: _openAccount,
-              child: sub == null
-                  ? const Text('V5 —',
-                      style: TextStyle(fontSize: 13, color: kGray))
-                  : Column(
-                      mainAxisAlignment: MainAxisAlignment.center,
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Row(mainAxisSize: MainAxisSize.min, children: [
-                          const Text('V5',
-                              style: TextStyle(
-                                  fontSize: 10.5,
-                                  fontWeight: FontWeight.w600,
-                                  color: kGray)),
-                          Text(
-                              '${sub.usagePercent.toStringAsFixed(sub.usagePercent % 1 == 0 ? 0 : 1)}%',
-                              style: const TextStyle(
-                                  fontSize: 13,
-                                  fontWeight: FontWeight.w600,
-                                  color: AppColors.blueQuota,
-                                  fontFeatures: [
-                                    FontFeature.tabularFigures()
-                                  ])),
-                          if (sub.purchasedPercent > 0) ...[
-                            const SizedBox(width: 4),
-                            Container(
-                              height: 17,
-                              padding:
-                                  const EdgeInsets.symmetric(horizontal: 6),
-                              decoration: BoxDecoration(
-                                color: kBlue.withOpacity(0.1),
+                  onTap: _openAccount,
+                  child: sub == null
+                      ? const Text('V5 —',
+                          style: TextStyle(
+                              fontSize: 14,
+                              fontWeight: FontWeight.w600,
+                              color: AppColors.ink2))
+                      : IntrinsicWidth(
+                          child: Column(
+                            mainAxisAlignment: MainAxisAlignment.center,
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                            children: [
+                              Row(mainAxisSize: MainAxisSize.min, children: [
+                                const Text('V5',
+                                    style: TextStyle(
+                                        fontSize: 10.5,
+                                        fontWeight: FontWeight.w600,
+                                        letterSpacing: 0.4,
+                                        color: AppColors.ink2)),
+                                const SizedBox(width: 4),
+                                Text(
+                                    '${sub.usagePercent.toStringAsFixed(sub.usagePercent % 1 == 0 ? 0 : 1)}%',
+                                    style: const TextStyle(
+                                        fontSize: 14,
+                                        fontWeight: FontWeight.w600,
+                                        letterSpacing: -0.2,
+                                        color: AppColors.blueQuota,
+                                        fontFeatures: [
+                                          FontFeature.tabularFigures()
+                                        ])),
+                                if (sub.purchasedPercent > 0) ...[
+                                  const SizedBox(width: 5),
+                                  _badge(
+                                      '+${sub.purchasedPercent.toStringAsFixed(0)}%'),
+                                ],
+                              ]),
+                              const SizedBox(height: 4),
+                              LinearProgressIndicator(
+                                value: (sub.usagePercent / 100).clamp(0.02, 1),
+                                minHeight: 2.5,
+                                backgroundColor: const Color(0x24787880),
+                                color: AppColors.blueQuota,
                                 borderRadius: BorderRadius.circular(99),
                               ),
-                              child: Text(
-                                  '+${sub.purchasedPercent.toStringAsFixed(0)}%',
-                                  style: const TextStyle(
-                                      fontSize: 10,
-                                      fontWeight: FontWeight.w600,
-                                      color: AppColors.blueQuota)),
-                            ),
-                          ],
-                        ]),
-                        const SizedBox(height: 6),
-                        SizedBox(
-                          width: 64,
-                          child: LinearProgressIndicator(
-                            value: (sub.usagePercent / 100).clamp(0.02, 1),
-                            minHeight: 3,
-                            backgroundColor:
-                                const Color(0x2E787880),
-                            color: AppColors.blueQuota,
-                            borderRadius: BorderRadius.circular(99),
+                            ],
                           ),
                         ),
-                      ],
-                    ),
                 ),
               ),
             ),
-          const SizedBox(width: 6),
+            const SizedBox(width: 7),
+          ],
           Flexible(
             child: FittedBox(
               fit: BoxFit.scaleDown,
               child: _capsule(
-            onTap: _openAccount,
-            child: Row(mainAxisSize: MainAxisSize.min, children: [
-              const Icon(Icons.auto_awesome, size: 13, color: kBlue),
-              const SizedBox(width: 4),
-              Text(
-                _token == null || _token!.isEmpty
-                    ? '未登录'
-                    : sub == null
-                        ? (_loadingSub
-                            ? '查询中…'
-                            : _subError != null
-                                ? '查询失败'
-                                : '—')
-                        : '${sub.anlas}',
-                style: const TextStyle(
-                    fontSize: 12.5,
-                    fontWeight: FontWeight.w600,
-                    color: Color(0xFF2C2C2E),
-                    fontFeatures: [FontFeature.tabularFigures()]),
-              ),
-              if (_inQuota) ...[
-                const SizedBox(width: 5),
-                Container(
-                  height: 18,
-                  padding: const EdgeInsets.symmetric(horizontal: 7),
-                  decoration: BoxDecoration(
-                    color: kBlue.withOpacity(0.1),
-                    borderRadius: BorderRadius.circular(99),
+                onTap: _openAccount,
+                child: Row(mainAxisSize: MainAxisSize.min, children: [
+                  const Icon(Icons.auto_awesome, size: 14, color: kBlue),
+                  const SizedBox(width: 5),
+                  Text(
+                    _token == null || _token!.isEmpty
+                        ? '未登录'
+                        : sub == null
+                            ? (_loadingSub
+                                ? '查询中…'
+                                : _subError != null
+                                    ? '查询失败'
+                                    : '—')
+                            : '${sub.anlas}',
+                    style: const TextStyle(
+                        fontSize: 14,
+                        fontWeight: FontWeight.w600,
+                        letterSpacing: -0.2,
+                        color: AppColors.ink,
+                        fontFeatures: [FontFeature.tabularFigures()]),
                   ),
-                  child: const Center(
-                    child: Text('额度内',
-                        style: TextStyle(
-                            fontSize: 10.5,
-                            fontWeight: FontWeight.w700,
-                            color: AppColors.blueQuota)),
-                  ),
-                ),
-              ],
-            ]),
+                  if (_inQuota) ...[
+                    const SizedBox(width: 6),
+                    _badge('额度内'),
+                  ],
+                ]),
               ),
             ),
           ),
-          const SizedBox(width: 6),
-          GestureDetector(
+          const SizedBox(width: 7),
+          Pressable(
             onTap: _openSettings,
-            child: const Frosted(
+            child: Frosted(
               blur: 8,
-              color: Color(0xD9FFFFFF),
-              borderRadius: BorderRadius.all(Radius.circular(99)),
-              shadows: [
-                BoxShadow(
-                    color: Color(0x08000000),
-                    blurRadius: 2,
-                    offset: Offset(0, 1)),
-                BoxShadow(
-                    color: Color(0x14000000),
-                    blurRadius: 24,
-                    offset: Offset(0, 8)),
-              ],
-              child: SizedBox(
-                width: 40,
-                height: 40,
+              color: const Color(0xE0FFFFFF),
+              borderRadius: const BorderRadius.all(Radius.circular(99)),
+              border: Border.all(color: const Color(0x8CFFFFFF), width: 0.5),
+              shadows: _capsuleShadow,
+              child: const SizedBox(
+                width: 44,
+                height: 44,
                 child: Icon(Icons.settings_outlined,
-                    size: 17, color: AppColors.ink2),
+                    size: 19, color: AppColors.ink2),
               ),
             ),
           ),
@@ -2075,32 +2232,56 @@ class _HomePageState extends State<HomePage> {
   }
 
   Future<void> _pickModel() async {
-    final picked = await showModalBottomSheet<ModelOption>(
+    // 锚点：模型胶囊的屏幕位置，小窗从其下方流体弹出
+    final box =
+        _modelCapsuleKey.currentContext?.findRenderObject() as RenderBox?;
+    final media = MediaQuery.of(context);
+    Rect anchor = Rect.fromLTWH(
+        14, media.padding.top + 10, 120, 44);
+    if (box != null && box.hasSize) {
+      anchor = box.localToGlobal(Offset.zero) & box.size;
+    }
+    final panelW = (media.size.width - 28).clamp(260.0, 308.0);
+    final left = anchor.left.clamp(14.0, media.size.width - panelW - 14);
+    final top = anchor.bottom + 10;
+    // 缩放锚点：胶囊中心在小窗内的相对位置
+    final alignX = (((anchor.center.dx - left) / panelW) * 2 - 1)
+        .clamp(-1.0, 1.0);
+    final picked = await showGeneralDialog<ModelOption>(
       context: context,
-      backgroundColor: Colors.white,
-      shape: const RoundedRectangleBorder(
-          borderRadius: BorderRadius.vertical(top: Radius.circular(22))),
-      builder: (context) => SafeArea(
-        child: Column(mainAxisSize: MainAxisSize.min, children: [
-          const Padding(
-            padding: EdgeInsets.all(16),
-            child: Text('选择模型',
-                style: TextStyle(fontSize: 17, fontWeight: FontWeight.w600)),
-          ),
-          for (final m in kModels)
-            ListTile(
-              title: Text(m.label),
-              subtitle: Text(m.id, style: const TextStyle(color: kGray)),
-              trailing: m.id == _model.id
-                  ? const Icon(Icons.check, color: kBlue)
-                  : null,
-              onTap: () => Navigator.pop(context, m),
+      barrierDismissible: true,
+      barrierLabel: '关闭模型选择',
+      barrierColor: AppColors.ink.withOpacity(0.10),
+      transitionDuration: const Duration(milliseconds: 340),
+      transitionBuilder: (context, anim, secondary, child) {
+        final curved =
+            CurvedAnimation(parent: anim, curve: AppMotion.fluidSpring);
+        return FadeTransition(
+          opacity: CurvedAnimation(parent: anim, curve: AppMotion.ease),
+          child: SlideTransition(
+            position: Tween<Offset>(
+                    begin: const Offset(0, -0.03), end: Offset.zero)
+                .animate(curved),
+            child: ScaleTransition(
+              scale: Tween<double>(begin: 0.92, end: 1).animate(curved),
+              alignment: Alignment(alignX, -1),
+              child: child,
             ),
-          const SizedBox(height: 12),
-        ]),
-      ),
+          ),
+        );
+      },
+      pageBuilder: (context, anim, secondary) => Stack(children: [
+        Positioned(
+          left: left,
+          top: top,
+          width: panelW,
+          child: _ModelPickerPanel(current: _model),
+        ),
+      ]),
     );
-    if (picked != null) setState(() => _model = picked);
+    if (picked != null && picked.id != _model.id) {
+      setState(() => _model = picked);
+    }
   }
 
   Future<void> _editSeed() async {
@@ -4121,7 +4302,7 @@ class _SettingsPageState extends State<SettingsPage> {
           _section('关于', innerPadding: const EdgeInsets.fromLTRB(16, 14, 16, 14), children: [
             const ListTile(
               contentPadding: EdgeInsets.zero,
-              title: Text('NovelAI 客户端 v0.8.6'),
+              title: Text('NovelAI 客户端 v0.8.7'),
               subtitle: Text(
                   '仓库：github.com/whjwwo/novelai-client\n数据源致谢：ffdkj Danbooru 中英对照表（MIT）、AgIzT NovelAI-Tag 法典（用户自行下载）、Danbooru、Gelbooru'),
             ),
