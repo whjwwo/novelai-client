@@ -3,41 +3,29 @@
 # RealSR 原生层 Kotlin 通道；二进制（jniLibs/*.so + assets 模型）不直接进仓库，
 # 以 native-blobs/ 的 xz+base64 分块存放，CI 里用 tools/decode_native_blobs.py 还原。
 # 详见 docs/realsr-native.md
-# 固定签名：android-overlay/keystore.enc 为 AES-256 加密的 release keystore，
-# 密钥来自 Secrets.ANDROID_KEYSTORE_PASSWORD；还原后在脚手架 build.gradle.kts
-# 注入 signingConfigs.release，release APK 用固定签名，可覆盖升级。
 name: Build NovelAI Client APK
-
 on:
   push:
     branches: [novelai-client-build, main]
   workflow_dispatch:
-
 permissions:
   contents: read
-
 jobs:
   build:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-
       - uses: subosito/flutter-action@v2
         with:
           channel: stable
           cache: true
-
       - name: Scaffold Android app and inject source + android-overlay
         run: |
           flutter create --platforms=android --org com.xie --project-name novelai_client build_app
           cp pubspec.yaml build_app/pubspec.yaml
           rm -rf build_app/lib
           cp -r lib build_app/lib
-          # android-overlay 覆盖：android/ 合并进 build_app/android/（MainActivity/RealsrEngine/jniLibs）
-          # 用 /. 形式保证目标目录已存在时也是合并覆盖而非嵌套一层
           cp -r android-overlay/android/. build_app/android/
-          # assets/ 合并进 build_app/assets/（本地 overlay 可能含模型，推送时排除，
-          # CI 中由下一步 decode_native_blobs 还原，所以先建空目录占位）
           mkdir -p build_app/assets build_app/android/app/src/main/jniLibs/arm64-v8a
           if [ -d android-overlay/assets ]; then cp -r android-overlay/assets/. build_app/assets/; fi
           echo '--- overlay 注入结果 ---'
@@ -46,14 +34,81 @@ jobs:
           ls -l build_app/assets/ || true
           grep -n "applicationId\|minSdk\|targetSdk" build_app/android/app/build.gradle.kts || true
           grep -rn "realsr" build_app/android/app/src/main/AndroidManifest.xml || true
-
       - name: Restore native blobs (jniLibs .so + assets models)
         run: |
           python3 tools/decode_native_blobs.py .
           echo '--- 还原结果 ---'
           ls -lh build_app/android/app/src/main/jniLibs/arm64-v8a/
           ls -lh build_app/assets/
+      - name: Patch build.gradle.kts and gradle.properties
+        run: |
+          cd build_app
+          python3 - <<'PY'
+          import pathlib, re, sys
 
+
+          def read(p):
+              f = pathlib.Path(p)
+              return f.read_text(encoding='utf-8') if f.exists() else None
+
+
+          # ---- pubspec.yaml：确保 assets/ 声明存在（模型文件随包） ----
+          pub = read('pubspec.yaml')
+          if pub is not None:
+              if re.search(r'^\s*-\s*assets/', pub, re.M):
+                  print('pubspec assets 已声明')
+              elif re.search(r'^flutter:\s*$', pub, re.M):
+                  pub = re.sub(r'^(flutter:\s*)$', r'\1\n  assets:\n    - assets/', pub, count=1, flags=re.M)
+                  pathlib.Path('pubspec.yaml').write_text(pub, encoding='utf-8')
+                  print('pubspec assets 声明已补')
+              else:
+                  pathlib.Path('pubspec.yaml').write_text(pub.rstrip() + '\n\nflutter:\n  assets:\n    - assets/\n', encoding='utf-8')
+                  print('pubspec flutter/assets 段已补')
+
+
+          # ---- Gradle / Kotlin / AGP 堆内存：runner 内存有限，R8 默认 1G 堆会 OOM ----
+          gp = pathlib.Path('android/gradle.properties')
+          props = gp.read_text(encoding='utf-8') if gp.exists() else ''
+          for k, v in [
+              ('org.gradle.jvmargs', '-Xmx4g -XX:MaxMetaspaceSize=1g'),
+              ('org.gradle.daemon', 'false'),
+              ('kotlin.incremental', 'false'),
+              ('android.enableR8.fullMode', 'false'),
+          ]:
+              if re.search(rf'^{re.escape(k)}\s*=', props, re.M):
+                  props = re.sub(rf'^{re.escape(k)}\s*=.*$', f'{k}={v}', props, flags=re.M)
+              else:
+                  props += f'\n{k}={v}'
+          gp.write_text(props.strip() + '\n', encoding='utf-8')
+          print('--- gradle.properties ---')
+          print(gp.read_text(encoding='utf-8'))
+
+
+          # ---- app/build.gradle.kts：minSdk 24 + manifestPlaceholders + 签名 ----
+          for cand in ['android/app/build.gradle.kts', 'android/app/build.gradle']:
+              src = read(cand)
+              if src is None:
+                  continue
+              orig = src
+              src = src.replace('minSdk = flutter.minSdkVersion', 'minSdk = 24')
+              src = src.replace('minSdkVersion flutter.minSdkVersion', 'minSdkVersion 24')
+              src = re.sub(r'(minSdk\s*=\s*)\d+', r'\g<1>24', src)
+              src = re.sub(r'(minSdkVersion\s+)\d+', r'\g<1>24', src)
+              if 'manifestPlaceholders' not in src:
+                  ph = ('        manifestPlaceholders += mapOf(\n'
+                        '            "appName" to "NovelAI 客户端",\n'
+                        '            "appIcon" to "@mipmap/ic_launcher"\n'
+                        '        )\n')
+                  src = src.replace('        versionName = flutter.versionName',
+                                    '        versionName = flutter.versionName\n' + ph, 1)
+              pathlib.Path(cand).write_text(src, encoding='utf-8')
+              print(f'--- {cand} patched: {orig != src} ---')
+              print(src)
+              break
+          else:
+              print('::error::未找到 app build.gradle(.kts)')
+              sys.exit(1)
+          PY
       - name: Restore release signing keystore
         env:
           KS_PASS: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
@@ -61,38 +116,31 @@ jobs:
           if [ -z "$KS_PASS" ]; then echo "::error::ANDROID_KEYSTORE_PASSWORD secret 未设置"; exit 1; fi
           base64 -d signing/keystore.enc | openssl enc -d -aes-256-cbc -pbkdf2 -iter 200000 -out build_app/android/app/release.keystore -pass env:KS_PASS
           ls -lh build_app/android/app/release.keystore
-          # 把固定签名注入脚手架的 build.gradle.kts（release buildType 原本用 debug 签名）
           cd build_app/android/app
           python3 - <<'PY'
           import pathlib
           p = pathlib.Path('build.gradle.kts')
           s = p.read_text()
-          signing = '''
-              signingConfigs {
-                  create("release") {
-                      storeFile = file("release.keystore")
-                      storePassword = System.getenv("ANDROID_KEYSTORE_PASSWORD")
-                      keyAlias = "novelai-client"
-                      keyPassword = System.getenv("ANDROID_KEYSTORE_PASSWORD")
-                  }
-              }
-          '''
+          signing = ('\n'
+                     '    signingConfigs {\n'
+                     '        create("release") {\n'
+                     '            storeFile = file("release.keystore")\n'
+                     '            storePassword = System.getenv("ANDROID_KEYSTORE_PASSWORD")\n'
+                     '            keyAlias = "novelai-client"\n'
+                     '            keyPassword = System.getenv("ANDROID_KEYSTORE_PASSWORD")\n'
+                     '        }\n'
+                     '    }\n')
           s = s.replace('    buildTypes {', signing + '    buildTypes {', 1)
           s = s.replace('signingConfig = signingConfigs.getByName("debug")', 'signingConfig = signingConfigs.getByName("release")')
           p.write_text(s)
           print('signingConfigs 注入完成')
           PY
           grep -n -A 9 "signingConfigs" build.gradle.kts
-
-      - name: Patch gradle.properties (R8 OOM fix)
+      - name: Generate launcher icons
+        working-directory: build_app
         run: |
-          # GitHub runner 内存有限，R8 在默认 1G 堆下 OOM（Java heap space），加大堆并关 daemon 省内存
-          cat >> build_app/android/gradle.properties <<'EOF'
-          org.gradle.jvmargs=-Xmx4g -XX:MaxMetaspaceSize=1g
-          org.gradle.daemon=false
-          EOF
-          cat build_app/android/gradle.properties
-
+          flutter pub get
+          dart run flutter_launcher_icons || echo "::warning::图标生成失败，使用默认图标"
       - name: Build release APK (arm64)
         working-directory: build_app
         env:
@@ -100,7 +148,12 @@ jobs:
         run: |
           flutter pub get
           flutter build apk --release --target-platform android-arm64
-
+      - name: Verify APK signature and native libs
+        run: |
+          APK=build_app/build/app/outputs/flutter-apk/app-release.apk
+          ls -lh "$APK"
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --print-certs "$APK" | head -20
+          unzip -l "$APK" | grep -E "lib/arm64|assets/.*(bin|param)" | head -30
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
         with:
