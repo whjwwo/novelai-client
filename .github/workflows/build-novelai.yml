@@ -103,6 +103,7 @@ jobs:
           print('\n'.join([l for l in p.read_text().splitlines() if 'flutter' in l or 'assets' in l or 'uses-material' in l]))
           PY
       - name: Generate launcher icons
+        continue-on-error: true
         working-directory: build_app
         run: |
           flutter pub get
