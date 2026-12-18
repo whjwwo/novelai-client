@@ -527,3 +527,5 @@ String _gelPreview(Map<String, dynamic> j) {
   }
   return normalizeBooruUrl(j['sample_url'] ?? j['file_url'], 'gelbooru');
 }
+
+// v0.8.15
