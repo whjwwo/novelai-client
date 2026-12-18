@@ -5416,10 +5416,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
   }
 
   void _openExplore({ExploreSession? restore}) {
-    Navigator.push(
-      context,
-      MaterialPageRoute(
-        builder: (context) => ExplorePage(
+    final page = ExplorePage(
           initialSession: restore,
           testedArtists: _testedArtists(),
           onTestArtist: (artist, session) {
@@ -5444,8 +5441,21 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
             _toast('已加入精确参考');
             _openPrecisePanel();
           },
-        ),
-      ),
+        );
+    Navigator.push(
+      context,
+      // 返回图库原位用淡入过渡，避免与列表重建/图片解码叠加造成一顿卡顿
+      restore != null
+          ? PageRouteBuilder(
+              transitionDuration: const Duration(milliseconds: 240),
+              reverseTransitionDuration: const Duration(milliseconds: 200),
+              pageBuilder: (_, __, ___) => page,
+              transitionsBuilder: (_, anim, __, child) => FadeTransition(
+                opacity: CurvedAnimation(parent: anim, curve: Curves.easeOut),
+                child: child,
+              ),
+            )
+          : MaterialPageRoute(builder: (_) => page),
     );
   }
 
@@ -5578,6 +5588,8 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
       MaterialPageRoute(
         builder: (context) => GalleryPage(
           images: _images,
+          artistTestMode: _artistTestMode,
+          testedArtistCount: _testedArtists().length,
           onImport: _importToGallery,
           onRegenerate: (img) {
             setState(() {
@@ -8271,6 +8283,8 @@ class GalleryPage extends StatefulWidget {
   final void Function(GenImage img) onUpscale;
   final void Function(GenImage img) onInpaint;
   final Future<bool> Function() onImport;
+  final bool artistTestMode; // 画师测试开启时显示「画师」分页
+  final int testedArtistCount; // 已测试画师数量
   const GalleryPage({
     super.key,
     required this.images,
@@ -8281,13 +8295,15 @@ class GalleryPage extends StatefulWidget {
     required this.onUpscale,
     required this.onInpaint,
     required this.onImport,
+    this.artistTestMode = false,
+    this.testedArtistCount = 0,
   });
   @override
   State<GalleryPage> createState() => _GalleryPageState();
 }
 
 class _GalleryPageState extends State<GalleryPage> {
-  int _tab = 0; // 0 全部 1 收藏 2 超分（原型默认全部；空状态截图亦为全部）
+  int _tab = 0; // 0 全部 1 收藏 2 超分 3 画师（画师测试开启时）
   String _query = '';
   String _modelFilter = '全部模型'; // 存模型 id 或「全部模型」
   String _ratioFilter = '全部比例';
@@ -8307,6 +8323,10 @@ class _GalleryPageState extends State<GalleryPage> {
 
   int get _favCount => widget.images.where((e) => e.favorite).length;
   int get _srCount => widget.images.where((e) => e.kind == '超分').length;
+  // 画师分页：画师测试期间收藏的画师作品（提示词含 artist: 且已收藏）
+  bool _isArtistWork(GenImage e) =>
+      e.favorite && e.prompt.toLowerCase().contains('artist:');
+  int get _artistCount => widget.images.where(_isArtistWork).length;
 
   @override
   void initState() {
@@ -8345,6 +8365,7 @@ class _GalleryPageState extends State<GalleryPage> {
     var list = widget.images.reversed.toList();
     if (_tab == 1) list = list.where((e) => e.favorite).toList();
     if (_tab == 2) list = list.where((e) => e.kind == '超分').toList();
+    if (_tab == 3) list = list.where(_isArtistWork).toList();
     if (_query.isNotEmpty) {
       list = list
           .where((e) =>
@@ -8608,7 +8629,10 @@ class _GalleryPageState extends State<GalleryPage> {
     final totallyEmpty = widget.images.isEmpty;
     final (icon, text) = totallyEmpty
         ? (Icons.photo_library_outlined, '还没有图片，去生成第一张吧')
-        : _tab == 2
+        : _tab == 3
+            ? (Icons.palette_outlined,
+                '还没有收藏的画师作品\n画师测试生成的图点爱心收藏后会单独放这里\n已测试画师 ${widget.testedArtistCount} 位')
+            : _tab == 2
             ? (Icons.zoom_in, '还没有超分图片\n在详情或功能列表里对图片超分')
             : _tab == 1
                 ? (Icons.favorite_border, '还没有收藏\n长按主页图片或点卡片爱心收藏')
@@ -8700,7 +8724,7 @@ class _GalleryPageState extends State<GalleryPage> {
                               letterSpacing: -0.56)),
                       const SizedBox(height: 3),
                       Text(
-                          '共 ${widget.images.length} 张 · 已收藏 $_favCount 张 · 超分 $_srCount 张',
+                          '共 ${widget.images.length} 张 · 已收藏 $_favCount 张 · 超分 $_srCount 张${widget.artistTestMode ? ' · 已测画师 ${widget.testedArtistCount} 位' : ''}',
                           style: const TextStyle(fontSize: 13, color: kGray)),
                     ]),
               ),
@@ -8739,6 +8763,7 @@ class _GalleryPageState extends State<GalleryPage> {
                     (0, '全部 ${widget.images.length}'),
                     (1, '收藏 $_favCount'),
                     (2, '超分 $_srCount'),
+                    if (widget.artistTestMode) (3, '画师 $_artistCount'),
                   ],
                   selected: _tab,
                   onChanged: (v) => setState(() => _tab = v),

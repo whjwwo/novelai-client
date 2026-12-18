@@ -179,7 +179,7 @@ class _ExplorePageState extends State<ExplorePage> {
   final _api = BooruApi();
   final _secure = const FlutterSecureStorage();
   final _search = TextEditingController();
-  final _scroll = ScrollController();
+  late final ScrollController _scroll; // 恢复会话时以原滚动位置为初始值，避免先顶后跳
   // 顶部功能区自动折叠：下滑刷图收起留看图空间，上滑/回顶部展开。
   // ValueNotifier 局部刷新，只重建功能区不重建瀑布流。
   final _headerCollapsed = ValueNotifier<bool>(false);
@@ -301,6 +301,8 @@ class _ExplorePageState extends State<ExplorePage> {
   @override
   void initState() {
     super.initState();
+    _scroll = ScrollController(
+        initialScrollOffset: widget.initialSession?.scrollOffset ?? 0);
     _source = SettingsStore.instance.settings.exploreSource;
     _ratingMax = SettingsStore.instance.settings.exploreRating;
     final sess = widget.initialSession;
@@ -378,15 +380,24 @@ class _ExplorePageState extends State<ExplorePage> {
             .map((k, v) => MapEntry('$k', '$v'));
       }
     } catch (_) {}
-    if (mounted) setState(() {});
+    // 恢复会话时不整页 setState（避免瀑布流重建+图片重解码），只局部刷新爱心
+    if (mounted) {
+      if (widget.initialSession != null) {
+        _favTick.value++;
+      } else {
+        setState(() {});
+      }
+    }
     final sess = widget.initialSession;
     if (sess != null && sess.posts.isNotEmpty) {
       // 速测返回：恢复列表/滚动/详情，不重新请求
-      WidgetsBinding.instance.addPostFrameCallback((_) {
+      // 等淡入过渡结束再开详情，避免过渡+列表解码+详情构建三者叠加卡顿
+      Future.delayed(const Duration(milliseconds: 280), () {
         if (!mounted) return;
         if (_scroll.hasClients && sess.scrollOffset > 0) {
-          _scroll.jumpTo(sess.scrollOffset
-              .clamp(0, _scroll.position.maxScrollExtent));
+          final target =
+              sess.scrollOffset.clamp(0, _scroll.position.maxScrollExtent);
+          if ((_scroll.offset - target).abs() > 1) _scroll.jumpTo(target);
         }
         if (sess.detailIndex >= 0 && sess.detailIndex < sess.posts.length) {
           final shown = _favOnly
@@ -1582,7 +1593,7 @@ class _ExplorePageState extends State<ExplorePage> {
                 borderRadius: BorderRadius.circular(14),
                 child: AspectRatio(
                   aspectRatio: p.aspect.clamp(0.4, 2.2),
-                  child: BooruImage(post: p, cacheWidth: 600),
+                  child: BooruImage(post: p, cacheWidth: 440),
                 ),
               ),
               Positioned(
