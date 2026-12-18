@@ -1,7 +1,7 @@
 name: novelai_client
 description: NovelAI third-party client (Flutter real-device test build).
 publish_to: 'none'
-version: 0.8.16+24
+version: 0.8.17+25
 
 environment:
   sdk: '>=3.3.0 <4.0.0'

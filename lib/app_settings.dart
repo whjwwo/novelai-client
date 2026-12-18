@@ -225,7 +225,7 @@ class AppSettings {
           const ['danbooru', 'gelbooru'].contains(json['exploreSource'])
               ? json['exploreSource'] as String
               : defaults.exploreSource,
-      exploreRating: const ['g', 's', 'q', 'e'].contains(json['exploreRating'])
+      exploreRating: const ['all', 'g', 's', 'q', 'e'].contains(json['exploreRating'])
           ? json['exploreRating'] as String
           : defaults.exploreRating,
     );

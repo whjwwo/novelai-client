@@ -171,7 +171,7 @@ class BooruApi {
       if (query.trim().isNotEmpty) {
         tags.addAll(query.trim().split(RegExp(r'\s+')));
       }
-      tags.add('rating:$ratingMax');
+      if (ratingMax != 'all') tags.add('rating:$ratingMax');
       if (sort == 'score') tags.add('order:score');
       if (sort == 'fav') tags.add('order:favcount');
       final params = <String, String>{
@@ -213,12 +213,12 @@ class BooruApi {
         's': 'sensitive',
         'q': 'questionable',
         'e': 'explicit',
-      }[ratingMax]!;
+      }[ratingMax];
       final tags = <String>[];
       if (query.trim().isNotEmpty) {
         tags.addAll(query.trim().split(RegExp(r'\s+')));
       }
-      tags.add('rating:$ratingName');
+      if (ratingName != null) tags.add('rating:$ratingName');
       if (sort == 'score') tags.add('sort:score');
       final params = <String, String>{
         'page': 'dapi',

@@ -154,6 +154,52 @@ class _ExplorePageState extends State<ExplorePage> {
   String? _error;
   bool _favOnly = false;
   List<TagItem> _suggestions = [];
+  // 双站搜索状态独立保存，切换不串
+  final Map<String, String> _queryBySource = {'danbooru': '', 'gelbooru': ''};
+
+  static const _metaPrefixes = [
+    'rating:', 'order:', 'sort:', 'score:', 'id:', 'date:', 'age:',
+    'fav:', 'favcount:', 'width:', 'height:', 'ratio:', 'mpixels:',
+    'filesize:', 'filetype:', 'status:', 'parent:', 'pool:', 'user:',
+    'approver:', 'commenter:', 'noter:', 'tagcount:', 'gentags:',
+    'arttags:', 'chartags:', 'copytags:', 'metatags:', 'random:',
+  ];
+
+  List<String> _tokens(String text) => text
+      .split(RegExp(r'[,\s]+'))
+      .map((e) => e.trim())
+      .where((e) => e.isNotEmpty)
+      .toList();
+
+  bool _isMeta(String t) {
+    final x = t.startsWith('-') || t.startsWith('~') ? t.substring(1) : t;
+    return _metaPrefixes.any((p) => x.toLowerCase().startsWith(p));
+  }
+
+  int _countable(String text) =>
+      _tokens(text).where((t) => !_isMeta(t)).length;
+
+  /// Danbooru 免费账户 2 标签上限：超出保留前两个计数标签，元标签不占名额。
+  String _applyDanLimit(String text, {bool notify = true}) {
+    final toks = _tokens(text);
+    var kept = 0;
+    final out = <String>[];
+    var trimmed = false;
+    for (final t in toks) {
+      if (_isMeta(t)) {
+        out.add(t);
+      } else if (kept < 2) {
+        kept++;
+        out.add(t);
+      } else {
+        trimmed = true;
+      }
+    }
+    if (trimmed && notify) {
+      _toast('Danbooru 免费账户最多搜 2 个标签，已保留前两个');
+    }
+    return out.join(' ');
+  }
 
   String? _danLogin, _danKey, _gelUserId, _gelKey;
   List<BooruPost> _favorites = [];
@@ -798,7 +844,7 @@ class _ExplorePageState extends State<ExplorePage> {
   Future<List<BooruPost>> _fetch(int page) {
     return _api.fetchPosts(
       source: _source,
-      query: _search.text.replaceAll(' ', '_'),
+      query: _source == 'danbooru' ? _applyDanLimit(_search.text, notify: false) : _tokens(_search.text).join(' '),
       page: page,
       ratingMax: _ratingMax,
       sort: _sort,
@@ -859,6 +905,7 @@ class _ExplorePageState extends State<ExplorePage> {
   }
 
   void _onSearchChanged(String value) {
+    _queryBySource[_source] = value;
     // 补全：当前段有实际字符才弹，逗号/空格空段不弹
     final seg = value.split(RegExp(r'[, ]')).last.trim();
     if (seg.isEmpty) {
@@ -936,7 +983,12 @@ class _ExplorePageState extends State<ExplorePage> {
             selected: _source,
             onChanged: (v) {
               if (v == _source) return;
-              setState(() => _source = v);
+              _queryBySource[_source] = _search.text;
+              setState(() {
+                _source = v;
+                _search.text = _queryBySource[v] ?? '';
+                _suggestions = [];
+              });
               SettingsStore.instance.update((s) => s.exploreSource = v);
               if (!_favOnly) _refresh();
             },
@@ -947,11 +999,14 @@ class _ExplorePageState extends State<ExplorePage> {
           child: TextField(
             controller: _search,
             decoration: InputDecoration(
-              hintText: '搜索 tag（中文/拼音/英文补全）',
+              hintText: _source == 'danbooru' ? '搜索 tag（免费账户最多 2 个）' : '搜索 tag（可多个，空格分隔）',
               prefixIcon: const Icon(Icons.search, color: _kGray),
               suffixIcon: IconButton(
                 icon: const Icon(Icons.arrow_forward, color: _kBlue),
                 onPressed: () {
+                  if (_source == 'danbooru') {
+                    _search.text = _applyDanLimit(_search.text);
+                  }
                   setState(() => _suggestions = []);
                   _favOnly = false;
                   _refresh();
@@ -969,12 +1024,16 @@ class _ExplorePageState extends State<ExplorePage> {
             ),
             onChanged: _onSearchChanged,
             onSubmitted: (_) {
+              if (_source == 'danbooru') {
+                _search.text = _applyDanLimit(_search.text);
+              }
               setState(() => _suggestions = []);
               _favOnly = false;
               _refresh();
             },
           ),
         ),
+        _searchMetaRow(),
         if (_suggestions.isNotEmpty)
           Container(
             margin: const EdgeInsets.fromLTRB(16, 8, 16, 0),
@@ -998,6 +1057,12 @@ class _ExplorePageState extends State<ExplorePage> {
                 InkWell(
                   onTap: () {
                     final parts = _search.text.split(RegExp(r'[, ]'));
+                    final before = parts.sublist(0, parts.length - 1).join(' ');
+                    if (_source == 'danbooru' && _countable(before) >= 2) {
+                      _toast('Danbooru 免费账户最多搜 2 个标签，删掉一个再加');
+                      setState(() => _suggestions = []);
+                      return;
+                    }
                     parts[parts.length - 1] = t.en.replaceAll(' ', '_');
                     _search.text = '${parts.join(' ')} ';
                     _search.selection =
@@ -1031,6 +1096,9 @@ class _ExplorePageState extends State<ExplorePage> {
         Padding(
           padding: const EdgeInsets.fromLTRB(16, 10, 16, 4),
           child: Row(children: [
+            _chip('全部', _ratingMax == 'all',
+                () => setState(() => _ratingMax = 'all')),
+            const SizedBox(width: 7),
             _chip('安全', _ratingMax == 'g',
                 () => setState(() => _ratingMax = 'g')),
             const SizedBox(width: 7),
@@ -1126,6 +1194,78 @@ class _ExplorePageState extends State<ExplorePage> {
             ),
           ),
         Expanded(child: _body(shown)),
+      ]),
+    );
+  }
+
+  Widget _searchMetaRow() {
+    final toks = _tokens(_search.text);
+    final n = _countable(_search.text);
+    final isDan = _source == 'danbooru';
+    final over = isDan && n > 2;
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 7, 16, 0),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Row(children: [
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+            decoration: BoxDecoration(
+              color: over
+                  ? const Color(0xFFFF9500).withOpacity(0.14)
+                  : _kBlue.withOpacity(0.10),
+              borderRadius: BorderRadius.circular(99),
+            ),
+            child: Text(isDan ? '标签 $n/2' : '标签 $n 个',
+                style: TextStyle(
+                    fontSize: 11,
+                    fontWeight: FontWeight.w700,
+                    color: over ? const Color(0xFFB25E00) : _kBlue)),
+          ),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Text(
+              isDan
+                  ? '免费账户限 2 个标签，rating:/order: 不占名额，-tag 排除占名额'
+                  : '可多标签组合，-tag 排除，rating:/sort: 元标签可用',
+              style: const TextStyle(fontSize: 11, color: _kGray),
+            ),
+          ),
+        ]),
+        if (toks.isNotEmpty) ...[
+          const SizedBox(height: 6),
+          Wrap(spacing: 6, runSpacing: 6, children: [
+            for (final t in toks)
+              GestureDetector(
+                onTap: () {
+                  final rest = _tokens(_search.text)..remove(t);
+                  _search.text = rest.isEmpty ? '' : '${rest.join(' ')} ';
+                  _search.selection =
+                      TextSelection.collapsed(offset: _search.text.length);
+                  setState(() => _suggestions = []);
+                },
+                child: Container(
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
+                  decoration: BoxDecoration(
+                    color: _isMeta(t)
+                        ? AppColors.fill
+                        : _kBlue.withOpacity(0.10),
+                    borderRadius: BorderRadius.circular(99),
+                    border: Border.all(color: AppColors.line),
+                  ),
+                  child: Row(mainAxisSize: MainAxisSize.min, children: [
+                    Text(t,
+                        style: const TextStyle(
+                            fontSize: 11.5,
+                            fontWeight: FontWeight.w600,
+                            color: _kInk)),
+                    const SizedBox(width: 3),
+                    const Icon(Icons.close, size: 12, color: _kGray),
+                  ]),
+                ),
+              ),
+          ]),
+        ],
       ]),
     );
   }
@@ -1370,7 +1510,10 @@ class _ExplorePageState extends State<ExplorePage> {
           download: _api.downloadImage,
           onSearchTag: (tag) {
             final cur = _search.text.trim();
-            _search.text = cur.isEmpty ? tag : '$cur $tag';
+            var next = cur.isEmpty ? tag : '$cur $tag';
+            if (_source == 'danbooru') next = _applyDanLimit(next);
+            _search.text = next;
+            _queryBySource[_source] = next;
             _favOnly = false;
             _refresh();
           },

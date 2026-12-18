@@ -4664,6 +4664,7 @@ class _SettingsPageState extends State<SettingsPage> {
                 const SizedBox(height: 8),
                 DragSegmented<String>(
                   items: const [
+                    ('all', '全部'),
                     ('g', '安全'),
                     ('s', '敏感'),
                     ('q', '擦边'),
