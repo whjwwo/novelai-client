@@ -51,7 +51,7 @@ void main() {
   runZonedGuarded(() async {
     WidgetsFlutterBinding.ensureInitialized();
     await AppLog.instance.init();
-    AppLog.instance.info('启动', 'NovelAI 客户端 v0.8.25 启动');
+    AppLog.instance.info('启动', 'NovelAI 客户端 v0.8.26 启动');
     _startFrameMonitor();
     FlutterError.onError = (details) {
       AppLog.instance
@@ -653,9 +653,12 @@ String fixGluedArtists(String text) {
 
 class HighlightController extends TextEditingController {
   HighlightController({super.text});
-  /// 画师替换位区间（-1 = 无），浅紫底标记
+  /// 画师替换位区间（-1 = 无），浅紫底标记（画师测试关闭时不显示）
   int slotStart = -1;
   int slotEnd = -1;
+  bool showSlot = false;
+  /// 固定标签段区间，浅粉底标记
+  List<({int start, int end})> fixedSegs = const [];
   @override
   TextSpan buildTextSpan({
     required BuildContext context,
@@ -692,8 +695,15 @@ class HighlightController extends TextEditingController {
       last = m.end;
     }
     if (last < text.length) spans.add(TextSpan(text: text.substring(last)));
-    // 替换位标记：把区间内文字叠浅紫底（拆分已有 spans）
-    if (slotStart >= 0 && slotEnd > slotStart && slotEnd <= text.length) {
+    // 固定段（浅粉）/替换位（浅紫）标记：拆分已有 spans 叠底
+    final marks = <({int start, int end, bool fixed})>[
+      for (final f in fixedSegs)
+        if (f.start >= 0 && f.end > f.start && f.end <= text.length)
+          (start: f.start, end: f.end, fixed: true),
+      if (showSlot && slotStart >= 0 && slotEnd > slotStart && slotEnd <= text.length)
+        (start: slotStart, end: slotEnd, fixed: false),
+    ];
+    if (marks.isNotEmpty) {
       final out = <TextSpan>[];
       var pos = 0;
       for (final sp in spans) {
@@ -701,27 +711,28 @@ class HighlightController extends TextEditingController {
         final segStart = pos;
         final segEnd = pos + t.length;
         pos = segEnd;
-        if (segEnd <= slotStart || segStart >= slotEnd) {
-          out.add(sp);
-          continue;
+        final cuts = <int>{segStart, segEnd};
+        for (final m in marks) {
+          cuts.add(m.start.clamp(segStart, segEnd));
+          cuts.add(m.end.clamp(segStart, segEnd));
         }
-        final cuts = <int>{
-          segStart,
-          segEnd,
-          slotStart.clamp(segStart, segEnd),
-          slotEnd.clamp(segStart, segEnd),
-        }.toList()
-          ..sort();
-        for (var i = 0; i + 1 < cuts.length; i++) {
-          final a = cuts[i], b = cuts[i + 1];
+        final sorted = cuts.toList()..sort();
+        for (var i = 0; i + 1 < sorted.length; i++) {
+          final a = sorted[i], b = sorted[i + 1];
           if (a == b) continue;
-          final inSlot = a >= slotStart && b <= slotEnd;
+          final fixed = marks.any((m) => m.fixed && a >= m.start && b <= m.end);
+          final slot = marks.any((m) => !m.fixed && a >= m.start && b <= m.end);
           out.add(TextSpan(
             text: t.substring(a - segStart, b - segStart),
             style: (sp.style ?? const TextStyle()).copyWith(
-              backgroundColor: inSlot ? const Color(0x408B6FC7) : null,
-              decoration: inSlot ? TextDecoration.underline : null,
-              decorationColor: const Color(0xFF8B6FC7),
+              backgroundColor: slot
+                  ? const Color(0x408B6FC7)
+                  : fixed
+                      ? const Color(0x38E86BA7)
+                      : null,
+              decoration: (slot || fixed) ? TextDecoration.underline : null,
+              decorationColor:
+                  slot ? const Color(0xFF8B6FC7) : const Color(0xFFE86BA7),
               decorationThickness: 2,
             ),
           ));
@@ -777,6 +788,9 @@ class _HomePageState extends State<HomePage> {
   int _slotStart = -1;
   int _slotEnd = -1;
   String _slotText = '';
+  bool _fixedMode = false; // 固定标签开关
+  bool _artistTestMode = false; // 画师测试开关
+  List<({int start, int end, String text})> _fixedSegs = [];
   ExploreSession? _exploreReturn; // 速测后返回图库原位的会话
   String? _lastTestedArtist;
 
@@ -871,6 +885,19 @@ class _HomePageState extends State<HomePage> {
           _syncSlotHighlight();
         }
         _seedLocked = data['seedLocked'] == true;
+        _fixedMode = data['fixedMode'] == true;
+        _artistTestMode = data['artistTestMode'] == true;
+        _fixedSegs = ((data['fixedSegs'] as List?) ?? const [])
+            .whereType<Map>()
+            .map((e) => (
+                  start: (e['start'] as num?)?.toInt() ?? -1,
+                  end: (e['end'] as num?)?.toInt() ?? -1,
+                  text: (e['text'] ?? '') as String,
+                ))
+            .where((e) => e.text.isNotEmpty)
+            .toList();
+        _syncFixedHighlight();
+        _syncSlotHighlight();
         _records = ((data['records'] as List?) ?? const [])
             .map((e) => GenRecord.fromJson(e as Map<String, dynamic>))
             .toList();
@@ -892,6 +919,11 @@ class _HomePageState extends State<HomePage> {
       'seed': _seed,
       'seedLocked': _seedLocked,
       'artistSlot': {'start': _slotStart, 'end': _slotEnd, 'text': _slotText},
+      'fixedMode': _fixedMode,
+      'artistTestMode': _artistTestMode,
+      'fixedSegs': _fixedSegs
+          .map((e) => {'start': e.start, 'end': e.end, 'text': e.text})
+          .toList(),
       'records': _records.map((e) => e.toJson()).toList(),
     };
     await File('${_docsDir!.path}/index.json').writeAsString(jsonEncode(data));
@@ -3863,7 +3895,7 @@ class _HomePageState extends State<HomePage> {
           codexEntries: CodexManager.instance.entries,
           onApply: (preset) {
             setState(() {
-              _prompt.text = preset.prompt;
+              _applyExternalPrompt(preset.prompt);
               _uc.text = preset.uc;
               _charPrompt.text = preset.charPrompt;
               if (preset.width != null) _width = preset.width!;
@@ -3888,6 +3920,52 @@ class _HomePageState extends State<HomePage> {
   void _syncSlotHighlight() {
     _prompt.slotStart = _slotStart;
     _prompt.slotEnd = _slotEnd;
+    _prompt.showSlot = _artistTestMode;
+  }
+
+  void _syncFixedHighlight() {
+    _relocateFixed();
+    _prompt.fixedSegs =
+        _fixedSegs.map((e) => (start: e.start, end: e.end)).toList();
+  }
+
+  /// 固定段按内容重新定位（唯一匹配）；找不到的保留文本待填入时恢复。
+  void _relocateFixed() {
+    _fixedSegs = _fixedSegs.map((e) {
+      if (e.start >= 0 &&
+          e.end <= _prompt.text.length &&
+          _prompt.text.substring(e.start, e.end) == e.text) return e;
+      final idx = _prompt.text.indexOf(e.text);
+      if (idx >= 0) return (start: idx, end: idx + e.text.length, text: e.text);
+      return (start: -1, end: -1, text: e.text);
+    }).toList();
+  }
+
+  /// 外部填入（图库一键/预设）：固定段保留在最前，只替换非固定部分。
+  String _mergeFixed(String incoming) {
+    if (!_fixedMode || _fixedSegs.isEmpty) return incoming;
+    var rest = incoming;
+    for (final e in _fixedSegs) {
+      rest = rest.replaceAll(e.text, '');
+    }
+    rest = rest.replaceAll(RegExp(r'^[,\s]+'), '').replaceAll(RegExp(r',\s*,'), ',');
+    final fixed = _fixedSegs.map((e) => e.text).join(', ');
+    final merged = rest.trim().isEmpty ? fixed : '$fixed, ${rest.trim()}';
+    // 更新固定段区间
+    var pos = 0;
+    _fixedSegs = _fixedSegs.map((e) {
+      final r = (start: pos, end: pos + e.text.length, text: e.text);
+      pos += e.text.length + 2;
+      return r;
+    }).toList();
+    return merged;
+  }
+
+  void _applyExternalPrompt(String incoming) {
+    _prompt.text = _mergeFixed(incoming);
+    _syncFixedHighlight();
+    _relocateSlot();
+    _syncSlotHighlight();
   }
 
   bool get _slotValid =>
@@ -3923,6 +4001,146 @@ class _HomePageState extends State<HomePage> {
     _slotEnd = -1;
     _slotText = '';
     _syncSlotHighlight();
+    _saveIndex();
+  }
+
+  /// 小开关胶囊（与生成分辨率小胶囊同款尺寸）
+  Widget _modeCapsule({
+    required IconData icon,
+    required String label,
+    required bool on,
+    required Color color,
+    required VoidCallback onTap,
+  }) {
+    return Pressable(
+      onTap: onTap,
+      child: AnimatedContainer(
+        duration: const Duration(milliseconds: 220),
+        height: 24,
+        padding: const EdgeInsets.fromLTRB(8, 0, 9, 0),
+        decoration: BoxDecoration(
+          color: on ? color.withOpacity(0.14) : AppColors.fill,
+          borderRadius: BorderRadius.circular(99),
+          border: Border.all(
+              color: on ? color.withOpacity(0.45) : Colors.transparent,
+              width: 0.5),
+        ),
+        child: Row(mainAxisSize: MainAxisSize.min, children: [
+          Icon(icon, size: 12.5, color: on ? color : AppColors.ink3),
+          const SizedBox(width: 4),
+          Text(label,
+              style: TextStyle(
+                  fontSize: 11.5,
+                  fontWeight: FontWeight.w600,
+                  color: on ? color : AppColors.ink2)),
+          const SizedBox(width: 4),
+          Container(
+            width: 5,
+            height: 5,
+            decoration: BoxDecoration(
+              color: on ? color : AppColors.ink3.withOpacity(0.4),
+              shape: BoxShape.circle,
+            ),
+          ),
+        ]),
+      ),
+    );
+  }
+
+  void _addFixed(int start, int end) {
+    final text = _prompt.text.substring(start, end).trim();
+    if (text.isEmpty) return;
+    final idx = _prompt.text.indexOf(text, start);
+    _fixedSegs.removeWhere((e) => e.text == text);
+    _fixedSegs.add((start: idx, end: idx + text.length, text: text));
+    _fixedSegs.sort((a, b) => a.start.compareTo(b.start));
+    _syncFixedHighlight();
+    _saveIndex();
+  }
+
+  void _removeFixedOverlapping(int start, int end) {
+    _fixedSegs.removeWhere((e) => start < e.end && end > e.start);
+    _syncFixedHighlight();
+    _saveIndex();
+    _toast('已取消固定');
+  }
+
+  /// 拖动固定段重排：文本中同步移动该段到目标固定段位置。
+  void _moveFixed(int from, int to) {
+    if (from == to || from < 0 || to < 0) return;
+    _relocateFixed();
+    final seg = _fixedSegs[from];
+    final target = _fixedSegs[to];
+    if (seg.start < 0 || target.start < 0) return;
+    var text = _prompt.text;
+    // 先摘除被拖段（含其后逗号分隔）
+    var removeEnd = seg.end;
+    final tail = text.substring(removeEnd);
+    final sep = RegExp(r'^,\s*').firstMatch(tail);
+    if (sep != null) removeEnd += sep.end;
+    text = text.substring(0, seg.start) + text.substring(removeEnd);
+    // 重新定位目标段并插入其前/后
+    final tIdx = text.indexOf(target.text);
+    if (tIdx < 0) return;
+    final insertAt = from < to ? tIdx + target.text.length : tIdx;
+    final insert = from < to ? ', ${seg.text}' : '${seg.text}, ';
+    text = text.substring(0, insertAt) + insert + text.substring(insertAt);
+    _prompt.value = TextEditingValue(
+        text: text, selection: TextSelection.collapsed(offset: insertAt));
+    final moved = _fixedSegs.removeAt(from);
+    _fixedSegs.insert(to, moved);
+    _relocateFixed();
+    _syncFixedHighlight();
+    _relocateSlot();
+    _syncSlotHighlight();
+    _saveIndex();
+  }
+
+  Future<void> _editFixed(int i, StateSetter setSheet) async {
+    final seg = _fixedSegs[i];
+    final ctrl = TextEditingController(text: seg.text);
+    final result = await showDialog<String>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('固定标签', style: TextStyle(fontSize: 16)),
+        content: TextField(
+          controller: ctrl,
+          autofocus: true,
+          style: const TextStyle(fontSize: 13),
+          decoration: const InputDecoration(
+              hintText: '固定段内容', border: OutlineInputBorder()),
+        ),
+        actions: [
+          TextButton(
+              onPressed: () => Navigator.pop(ctx, '__unfix__'),
+              child: const Text('取消固定')),
+          TextButton(
+              onPressed: () => Navigator.pop(ctx),
+              child: const Text('取消')),
+          FilledButton(
+              onPressed: () => Navigator.pop(ctx, ctrl.text.trim()),
+              child: const Text('保存')),
+        ],
+      ),
+    );
+    if (result == null) return;
+    setSheet(() {
+      if (result == '__unfix__') {
+        _fixedSegs.removeAt(i);
+      } else if (result.isNotEmpty && result != seg.text) {
+        _relocateFixed();
+        final cur = _fixedSegs[i];
+        if (cur.start >= 0) {
+          _prompt.text = _prompt.text.substring(0, cur.start) +
+              result +
+              _prompt.text.substring(cur.end);
+        }
+        _fixedSegs[i] = (start: cur.start, end: cur.start + result.length, text: result);
+      }
+      _syncFixedHighlight();
+      _relocateSlot();
+      _syncSlotHighlight();
+    });
     _saveIndex();
   }
 
@@ -4147,7 +4365,7 @@ class _HomePageState extends State<HomePage> {
             _applyArtist(artist);
           },
           onUsePrompt: (prompt) {
-            setState(() => _prompt.text = prompt);
+            setState(() => _applyExternalPrompt(prompt));
             _saveIndex();
             _toast('提示词已填入，打开提示词页确认');
             _openPromptSheet();
@@ -4529,42 +4747,147 @@ class _HomePageState extends State<HomePage> {
                                   child: Stack(children: [
                                     Column(children: [
                                     if (tab == 0) ...[
-                                      Container(
-                                        padding: const EdgeInsets.fromLTRB(
-                                            11, 6, 4, 6),
-                                        decoration: BoxDecoration(
-                                          color: const Color(0x148B6FC7),
-                                          borderRadius:
-                                              BorderRadius.circular(12),
+                                      // 顶部功能下方小开关：固定标签 / 画师测试（生成分辨率小胶囊同款）
+                                      Row(children: [
+                                        _modeCapsule(
+                                          icon: Icons.push_pin_outlined,
+                                          label: '固定标签',
+                                          on: _fixedMode,
+                                          color: const Color(0xFFD64F8C),
+                                          onTap: () => setSheet(() {
+                                            _fixedMode = !_fixedMode;
+                                            _syncFixedHighlight();
+                                            _saveIndex();
+                                            if (_fixedMode) {
+                                              _toast('固定标签已开启：长按框选一段设为固定');
+                                            }
+                                          }),
                                         ),
-                                        child: Row(children: [
-                                          const Icon(Icons.palette_outlined,
-                                              size: 15,
-                                              color: Color(0xFF6B4FA1)),
-                                          const SizedBox(width: 7),
-                                          Expanded(
-                                            child: Text(
-                                              _slotText.isEmpty
-                                                  ? '画师替换位未设置：长按框选一段画师提示词后选「设为画师替换位」'
-                                                  : _relocateSlot()
-                                                      ? '画师替换位：$_slotText（速测/托盘只替换这段）'
-                                                      : '画师替换位已失效（提示词改动过大），请重新框选',
-                                              overflow: TextOverflow.ellipsis,
-                                              style: const TextStyle(
-                                                  fontSize: 11.5,
-                                                  color: Color(0xFF6B4FA1)),
-                                            ),
+                                        const SizedBox(width: 7),
+                                        _modeCapsule(
+                                          icon: Icons.palette_outlined,
+                                          label: '画师测试',
+                                          on: _artistTestMode,
+                                          color: const Color(0xFF6B4FA1),
+                                          onTap: () => setSheet(() {
+                                            _artistTestMode = !_artistTestMode;
+                                            _syncSlotHighlight();
+                                            _saveIndex();
+                                            if (_artistTestMode) {
+                                              _toast(_slotText.isEmpty
+                                                  ? '画师测试已开启：长按框选画师段设替换位'
+                                                  : '画师测试已开启：替换位 $_slotText');
+                                            }
+                                          }),
+                                        ),
+                                        const Spacer(),
+                                        if (_artistTestMode && _slotText.isNotEmpty)
+                                          Flexible(
+                                            child: Row(
+                                                mainAxisSize: MainAxisSize.min,
+                                                children: [
+                                                  Flexible(
+                                                    child: Text(_slotText,
+                                                        overflow: TextOverflow
+                                                            .ellipsis,
+                                                        style: const TextStyle(
+                                                            fontSize: 11,
+                                                            color: Color(
+                                                                0xFF6B4FA1))),
+                                                  ),
+                                                  GestureDetector(
+                                                    onTap: () =>
+                                                        setSheet(_clearSlot),
+                                                    child: const Padding(
+                                                      padding:
+                                                          EdgeInsets.only(
+                                                              left: 3),
+                                                      child: Icon(Icons.close,
+                                                          size: 13,
+                                                          color: Color(
+                                                              0xFF6B4FA1)),
+                                                    ),
+                                                  ),
+                                                ]),
                                           ),
-                                          if (_slotText.isNotEmpty)
-                                            TextButton(
-                                              onPressed: () =>
-                                                  setSheet(_clearSlot),
-                                              child: const Text('取消',
-                                                  style: TextStyle(
-                                                      fontSize: 12)),
-                                            ),
-                                        ]),
-                                      ),
+                                      ]),
+                                      // 固定段 chips：拖动重排、点按修改、长按取消固定
+                                      if (_fixedMode && _fixedSegs.isNotEmpty) ...[
+                                        const SizedBox(height: 7),
+                                        SizedBox(
+                                          height: 28,
+                                          child: ListView.separated(
+                                            scrollDirection: Axis.horizontal,
+                                            itemCount: _fixedSegs.length,
+                                            separatorBuilder: (_, __) =>
+                                                const SizedBox(width: 6),
+                                            itemBuilder: (_, i) {
+                                              final seg = _fixedSegs[i];
+                                              final chip = Container(
+                                                padding:
+                                                    const EdgeInsets.symmetric(
+                                                        horizontal: 9),
+                                                alignment: Alignment.center,
+                                                decoration: BoxDecoration(
+                                                  color:
+                                                      const Color(0x1FE86BA7),
+                                                  borderRadius:
+                                                      BorderRadius.circular(99),
+                                                  border: Border.all(
+                                                      color: const Color(
+                                                          0x59E86BA7),
+                                                      width: 0.5),
+                                                ),
+                                                child: Row(
+                                                    mainAxisSize:
+                                                        MainAxisSize.min,
+                                                    children: [
+                                                      const Icon(
+                                                          Icons
+                                                              .push_pin_rounded,
+                                                          size: 11,
+                                                          color: Color(
+                                                              0xFFD64F8C)),
+                                                      const SizedBox(width: 4),
+                                                      Text(seg.text,
+                                                          style: const TextStyle(
+                                                              fontSize: 11.5,
+                                                              fontWeight:
+                                                                  FontWeight
+                                                                      .w600,
+                                                              color: Color(
+                                                                  0xFFB03A70))),
+                                                    ]),
+                                              );
+                                              return DragTarget<int>(
+                                                onAcceptWithDetails: (d) {
+                                                  if (d.data == i) return;
+                                                  setSheet(() =>
+                                                      _moveFixed(d.data, i));
+                                                },
+                                                builder: (_, cand, __) =>
+                                                    LongPressDraggable<int>(
+                                                  data: i,
+                                                  feedback: Material(
+                                                    color: Colors.transparent,
+                                                    child: Transform.scale(
+                                                        scale: 1.06,
+                                                        child: chip),
+                                                  ),
+                                                  childWhenDragging: Opacity(
+                                                      opacity: 0.35,
+                                                      child: chip),
+                                                  child: GestureDetector(
+                                                    onTap: () => _editFixed(
+                                                        i, setSheet),
+                                                    child: chip,
+                                                  ),
+                                                ),
+                                              );
+                                            },
+                                          ),
+                                        ),
+                                      ],
                                       const SizedBox(height: 8),
                                     ],
                                     Expanded(
@@ -4608,7 +4931,34 @@ class _HomePageState extends State<HomePage> {
                                                 sel.isValid &&
                                                 !sel.isCollapsed;
                                             final items = <ContextMenuButtonItem>[
-                                              if (hasSel)
+                                              if (hasSel && _fixedMode)
+                                                ContextMenuButtonItem(
+                                                  label: '设为固定标签',
+                                                  onPressed: () {
+                                                    final a = sel.start.clamp(
+                                                        0,
+                                                        controller.text.length);
+                                                    final b = sel.end.clamp(0,
+                                                        controller.text.length);
+                                                    if (b > a) {
+                                                      _addFixed(a, b);
+                                                      _toast('已固定该段，填入/速测不会影响它');
+                                                    }
+                                                    editableState.hideToolbar();
+                                                    setSheet(() {});
+                                                  },
+                                                ),
+                                              if (hasSel && _fixedMode && _fixedSegs.any((e) => sel.start < e.end && sel.end > e.start))
+                                                ContextMenuButtonItem(
+                                                  label: '取消固定',
+                                                  onPressed: () {
+                                                    _removeFixedOverlapping(
+                                                        sel.start, sel.end);
+                                                    editableState.hideToolbar();
+                                                    setSheet(() {});
+                                                  },
+                                                ),
+                                              if (hasSel && _artistTestMode)
                                                 ContextMenuButtonItem(
                                                   label: '设为画师替换位',
                                                   onPressed: () {
