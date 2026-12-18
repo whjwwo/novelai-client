@@ -6,7 +6,7 @@
 name: Build NovelAI Client APK
 on:
   push:
-    branches: [novelai-client-build, main]
+    branches: [main]
   workflow_dispatch:
 permissions:
   contents: read
@@ -34,142 +34,107 @@ jobs:
           ls -l build_app/assets/ || true
           grep -n "applicationId\|minSdk\|targetSdk" build_app/android/app/build.gradle.kts || true
           grep -rn "realsr" build_app/android/app/src/main/AndroidManifest.xml || true
-      - name: Restore native blobs (jniLibs .so + assets models)
+      - name: Restore native binaries from native-blobs
         run: |
           python3 tools/decode_native_blobs.py build_app
           echo '--- 还原结果 ---'
-          ls -lh build_app/android/app/src/main/jniLibs/arm64-v8a/
-          ls -lh build_app/assets/
-      - name: Patch AndroidManifest / Gradle / pubspec
+          ls -lh build_app/android/app/src/main/jniLibs/arm64-v8a/ || true
+          ls -lh build_app/assets/ || true
+          du -sh build_app/android/app/src/main/jniLibs build_app/assets || true
+      - name: Patch AndroidManifest / Gradle (INTERNET, extractNativeLibs, useLegacyPackaging)
         run: |
-          cd build_app
           python3 - <<'PY'
-          import pathlib, re, sys
-
-          def read(p):
-              f = pathlib.Path(p)
-              return f.read_text(encoding='utf-8') if f.exists() else None
-
-          # ---- pubspec.yaml：确保 assets/ 声明存在（模型文件随包） ----
-          pub = read('pubspec.yaml')
-          if pub is not None:
-              if re.search(r'^\s*-\s*assets/', pub, re.M):
-                  print('pubspec assets 已声明')
-              elif re.search(r'^flutter:\s*$', pub, re.M):
-                  pub = re.sub(r'^(flutter:\s*)$', r'\1\n  assets:\n    - assets/', pub, count=1, flags=re.M)
-                  pathlib.Path('pubspec.yaml').write_text(pub, encoding='utf-8')
-                  print('pubspec assets 声明已补')
-              else:
-                  pathlib.Path('pubspec.yaml').write_text(pub.rstrip() + '\n\nflutter:\n  assets:\n    - assets/\n', encoding='utf-8')
-                  print('pubspec flutter/assets 段已补')
-
-          # ---- Gradle / Kotlin / AGP 堆内存：runner 内存有限，R8 默认 1G 堆会 OOM ----
-          gp = pathlib.Path('android/gradle.properties')
-          props = gp.read_text(encoding='utf-8') if gp.exists() else ''
-          for k, v in [
-              ('org.gradle.jvmargs', '-Xmx4g -XX:MaxMetaspaceSize=1g'),
-              ('org.gradle.daemon', 'false'),
-              ('kotlin.incremental', 'false'),
-              ('android.enableR8.fullMode', 'false'),
-          ]:
-              if re.search(rf'^{re.escape(k)}\s*=', props, re.M):
-                  props = re.sub(rf'^{re.escape(k)}\s*=.*$', f'{k}={v}', props, flags=re.M)
-              else:
-                  props += f'\n{k}={v}'
-          gp.write_text(props.strip() + '\n', encoding='utf-8')
-          print('--- gradle.properties ---')
-          print(gp.read_text(encoding='utf-8'))
-
-          # ---- app/build.gradle.kts：minSdk 24 + manifestPlaceholders ----
-          for cand in ['android/app/build.gradle.kts', 'android/app/build.gradle']:
-              src = read(cand)
-              if src is None:
-                  continue
-              orig = src
-              src = src.replace('minSdk = flutter.minSdkVersion', 'minSdk = 24')
-              src = src.replace('minSdkVersion flutter.minSdkVersion', 'minSdkVersion 24')
-              src = re.sub(r'(minSdk\s*=\s*)\d+', r'\g<1>24', src)
-              src = re.sub(r'(minSdkVersion\s+)\d+', r'\g<1>24', src)
-              if 'manifestPlaceholders' not in src:
-                  ph = ('        manifestPlaceholders += mapOf(\n'
-                        '            "appName" to "NovelAI 客户端",\n'
-                        '            "appIcon" to "@mipmap/ic_launcher"\n'
-                        '        )\n')
-                  src = src.replace('        versionName = flutter.versionName',
-                                    '        versionName = flutter.versionName\n' + ph, 1)
-              pathlib.Path(cand).write_text(src, encoding='utf-8')
-              print(f'--- {cand} patched: {orig != src} ---')
-              print(src)
-              break
-          else:
-              print('::error::未找到 app build.gradle(.kts)')
-              sys.exit(1)
-
-          # ---- AndroidManifest.xml：appName/appIcon 占位符 + realsr 通道 ----
-          mf = pathlib.Path('android/app/src/main/AndroidManifest.xml')
-          if mf.exists():
-              m = mf.read_text(encoding='utf-8')
-              orig_m = m
-              m = re.sub(r'android:label="[^"]*"', 'android:label="${appName}"', m, count=1)
-              if 'android:icon=' in m:
-                  m = re.sub(r'android:icon="[^"]*"', 'android:icon="${appIcon}"', m, count=1)
-              else:
-                  m = m.replace('<application', '<application android:icon="${appIcon}"', 1)
-              if 'realsr' not in m:
-                  meta = ('        <meta-data android:name="realsr.channel" android:value="com.xie.novelai_client/realsr"/>\n')
-                  m = m.replace('</application>', meta + '    </application>', 1)
-              mf.write_text(m, encoding='utf-8')
-              print(f'--- AndroidManifest.xml patched: {orig_m != m} ---')
-              print(m)
+          import re, pathlib
+          m = pathlib.Path('build_app/android/app/src/main/AndroidManifest.xml')
+          s = m.read_text()
+          print('--- patch 前 AndroidManifest.xml ---')
+          print(s)
+          # INTERNET 权限（Dio / http 请求必需；缺失会导致 release 包无法联网）
+          if 'android.permission.INTERNET' not in s:
+              s = s.replace('<application', '<uses-permission android:name="android.permission.INTERNET"/>\n    <application', 1)
+          # 去掉 android:extractNativeLibs="true"：新版 AGP 在 packageRelease 阶段直接报错，
+          # 改由 packaging.jniLibs.useLegacyPackaging = true 控制（见下）
+          s = re.sub(r'\s*android:extractNativeLibs\s*=\s*"[^"]*"', '', s)
+          m.write_text(s)
+          print('--- patch 后 AndroidManifest.xml ---')
+          print(m.read_text())
+          assert 'android.permission.INTERNET' in m.read_text(), 'INTERNET permission missing after patch'
+          assert 'extractNativeLibs' not in m.read_text(), 'extractNativeLibs still present after patch'
+          g = pathlib.Path('build_app/android/app/build.gradle.kts')
+          t = g.read_text()
+          print('--- patch 前 build.gradle.kts ---')
+          print(t)
+          if 'useLegacyPackaging' not in t:
+              t = t.replace('    buildTypes {', '    packaging {\n        jniLibs {\n            useLegacyPackaging = true\n        }\n    }\n    buildTypes {', 1)
+          g.write_text(t)
+          print('--- patch 后 build.gradle.kts ---')
+          print(g.read_text())
+          assert 'useLegacyPackaging = true' in g.read_text(), 'useLegacyPackaging missing after patch'
           PY
-      - name: Restore release signing keystore
+      - name: Restore signing keystore
         env:
-          KS_PASS: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          SIGNING_KEYSTORE_PASSWORD: ${{ secrets.SIGNING_KEYSTORE_PASSWORD }}
         run: |
-          if [ -z "$KS_PASS" ]; then echo "::error::ANDROID_KEYSTORE_PASSWORD secret 未设置"; exit 1; fi
-          base64 -d signing/keystore.enc | openssl enc -d -aes-256-cbc -pbkdf2 -iter 200000 -out build_app/android/app/release.keystore -pass env:KS_PASS
-          ls -lh build_app/android/app/release.keystore
-          cd build_app/android/app
+          mkdir -p build_app/android/signing
+          openssl enc -d -aes-256-cbc -pbkdf2 -in signing/keystore.enc -out build_app/android/signing/release.keystore -pass env:SIGNING_KEYSTORE_PASSWORD
+          ls -l build_app/android/signing/
+          keytool -list -keystore build_app/android/signing/release.keystore -storepass "$SIGNING_KEYSTORE_PASSWORD" | head -20
+      - name: Configure release signing in build.gradle.kts
+        env:
+          SIGNING_KEYSTORE_PASSWORD: ${{ secrets.SIGNING_KEYSTORE_PASSWORD }}
+          SIGNING_KEY_PASSWORD: ${{ secrets.SIGNING_KEY_PASSWORD }}
+        run: |
           python3 - <<'PY'
-          import pathlib
-          p = pathlib.Path('build.gradle.kts')
-          s = p.read_text()
-          signing = ('\n'
-                     '    signingConfigs {\n'
-                     '        create("release") {\n'
-                     '            storeFile = file("release.keystore")\n'
-                     '            storePassword = System.getenv("ANDROID_KEYSTORE_PASSWORD")\n'
-                     '            keyAlias = "novelai-client"\n'
-                     '            keyPassword = System.getenv("ANDROID_KEYSTORE_PASSWORD")\n'
-                     '        }\n'
-                     '    }\n')
-          s = s.replace('    buildTypes {', signing + '    buildTypes {', 1)
-          s = s.replace('signingConfig = signingConfigs.getByName("debug")', 'signingConfig = signingConfigs.getByName("release")')
-          p.write_text(s)
-          print('signingConfigs 注入完成')
+          import os, pathlib
+          g = pathlib.Path('build_app/android/app/build.gradle.kts')
+          t = g.read_text()
+          store_pw = os.environ['SIGNING_KEYSTORE_PASSWORD']
+          key_pw = os.environ.get('SIGNING_KEY_PASSWORD') or store_pw
+          signing = '''    signingConfigs {
+              create("release") {
+                  storeFile = file("../signing/release.keystore")
+                  storePassword = "''' + store_pw + '''"
+                  keyAlias = "novelai-client"
+                  keyPassword = "''' + key_pw + '''"
+              }
+          }
+      '''
+          if 'signingConfigs' not in t:
+              t = t.replace('    buildTypes {', signing + '    buildTypes {', 1)
+          t = t.replace('signingConfig = signingConfigs.getByName("debug")', 'signingConfig = signingConfigs.getByName("release")')
+          g.write_text(t)
+          print('--- signing 配置后 build.gradle.kts（密码已脱敏） ---')
+          import re
+          print(re.sub(r'(storePassword|keyPassword) = ".*"', r'\1 = "***"', g.read_text()))
+          assert 'keyAlias = "novelai-client"' in g.read_text()
+          assert 'getByName("release")' in g.read_text()
           PY
-          grep -n -A 9 "signingConfigs" build.gradle.kts
       - name: Generate launcher icons
         working-directory: build_app
         run: |
           flutter pub get
-          dart run flutter_launcher_icons || echo "::warning::图标生成失败，使用默认图标"
-      - name: Build release APK (arm64)
+          dart run flutter_launcher_icons
+          ls -l android/app/src/main/res/mipmap-xxxhdpi/ || true
+      - name: Build release APK
         working-directory: build_app
-        env:
-          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+        run: flutter build apk --release -v
+      - name: Verify APK (signature, INTERNET permission, native libs)
         run: |
-          flutter pub get
-          flutter build apk --release --target-platform android-arm64
-      - name: Verify APK signature and native libs
-        run: |
-          APK=build_app/build/app/outputs/flutter-apk/app-release.apk
+          APK=$(find build_app/build/app/outputs -name '*.apk' | head -1)
+          echo "APK=$APK"
           ls -lh "$APK"
-          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --print-certs "$APK" | head -20
-          unzip -l "$APK" | grep -E "lib/arm64|assets/.*(bin|param)" | head -30
+          BT=$(ls -d $ANDROID_HOME/build-tools/*/ | sort -V | tail -1)
+          echo "build-tools=$BT"
+          ${BT}apksigner verify --print-certs "$APK" | head -20
+          echo '--- permissions ---'
+          ${BT}aapt2 dump permissions "$APK" | tee /tmp/permissions.txt
+          grep -q 'android.permission.INTERNET' /tmp/permissions.txt || { echo 'ERROR: INTERNET permission missing in APK'; exit 1; }
+          echo 'INTERNET permission OK'
+          echo '--- native libs in APK ---'
+          unzip -l "$APK" | grep -E 'lib/|assets/' | head -40
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
         with:
-          name: novelai-client-apk
-          path: build_app/build/app/outputs/flutter-apk/app-release.apk
+          name: novelai-client-release-apk
+          path: build_app/build/app/outputs/flutter-apk/*.apk
           if-no-files-found: error
