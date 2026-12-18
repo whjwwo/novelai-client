@@ -95,3 +95,5 @@ class ArtistTrayStore {
     await _save();
   }
 }
+
+// v0.8.25 画师托盘存储
