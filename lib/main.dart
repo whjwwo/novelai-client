@@ -51,7 +51,7 @@ void main() {
   runZonedGuarded(() async {
     WidgetsFlutterBinding.ensureInitialized();
     await AppLog.instance.init();
-    AppLog.instance.info('启动', 'NovelAI 客户端 v0.8.29 启动');
+    AppLog.instance.info('启动', 'NovelAI 客户端 v0.8.30 启动');
     _startFrameMonitor();
     FlutterError.onError = (details) {
       AppLog.instance
@@ -822,6 +822,15 @@ class _HomePageState extends State<HomePage> {
   int _coalesceKey = 0;
   bool _funcOpen = false;
   bool _immersive = false;
+  // 沉浸模式双指缩放：放大后平移不翻页，未放大时左右滑照常翻历史
+  final TransformationController _zoomCtl = TransformationController();
+  final ValueNotifier<bool> _zoomedN = ValueNotifier(false);
+  Offset _doubleTapPos = Offset.zero;
+
+  void _resetZoom() {
+    _zoomCtl.value = Matrix4.identity();
+    _zoomedN.value = false;
+  }
   Img2ImgConfig? _img2img;
   final List<PreciseRef> _preciseRefs = [];
   List<GenRecord> _records = [];
@@ -850,6 +859,8 @@ class _HomePageState extends State<HomePage> {
     _prompt.dispose();
     _uc.dispose();
     _charPrompt.dispose();
+    _zoomCtl.dispose();
+    _zoomedN.dispose();
     super.dispose();
   }
 
@@ -1366,6 +1377,9 @@ class _HomePageState extends State<HomePage> {
         scale: scale,
         stripMetadata: strip,
         deepAntiWatermark: strip && st.upscaleDeep,
+        customMetaEnabled: st.customMetaEnabled,
+        customMetaPositive: st.customMetaPositive,
+        customMetaNegative: st.customMetaNegative,
       );
       await sub.cancel();
       if (_autoUpCancel) throw Exception('cancelled');
@@ -1382,7 +1396,7 @@ class _HomePageState extends State<HomePage> {
         kind: '超分',
         sourcePath: img.path,
         scaleLabel: 'x$scale',
-        stripped: strip,
+        stripped: result.stripped,
         steps: img.steps,
         cfg: img.cfg,
         title: img.title,
@@ -1399,7 +1413,10 @@ class _HomePageState extends State<HomePage> {
       _updateAmbient();
       await _saveIndex();
       AppLog.instance.info('自动超分',
-          '成功 ${model.label} x$scale 擦除=$strip 输出=${result.outputPath}');
+          '成功 ${model.label} x$scale 擦除=$strip 检测=${result.check?.summary ?? '未擦除'} 输出=${result.outputPath}');
+      if (strip && result.check != null && !result.check!.passed) {
+        _toast(result.check!.summary);
+      }
       // 完成凝聚短暂停留后收起进程胶囊
       await Future<void>.delayed(const Duration(milliseconds: 450));
       return true;
@@ -1529,11 +1546,38 @@ class _HomePageState extends State<HomePage> {
 
   void _selectImage(int index) {
     if (_images.isEmpty) return;
+    _resetZoom();
     setState(() {
       _current = index.clamp(0, _images.length - 1);
       if (!_seedLocked) _seed = _images[_current].seed;
     });
     _updateAmbient();
+  }
+
+  /// 沉浸模式双指捏合缩放包裹：未放大时禁用平移，左右滑翻历史不被抢；
+  /// 放大后单指拖动平移看图，不翻页。非沉浸原样返回。
+  Widget _zoomWrap(Widget child) {
+    if (!_immersive) return child;
+    return ValueListenableBuilder<bool>(
+      valueListenable: _zoomedN,
+      builder: (c, zoomed, _) => InteractiveViewer(
+        transformationController: _zoomCtl,
+        minScale: 1,
+        maxScale: 4,
+        panEnabled: zoomed,
+        scaleEnabled: true,
+        boundaryMargin: const EdgeInsets.all(80),
+        onInteractionUpdate: (_) {
+          final scale = _zoomCtl.value.getMaxScaleOnAxis();
+          final z = scale > 1.02;
+          if (z != _zoomedN.value) _zoomedN.value = z;
+        },
+        onInteractionEnd: (_) {
+          if (_zoomCtl.value.getMaxScaleOnAxis() <= 1.02) _resetZoom();
+        },
+        child: child,
+      ),
+    );
   }
 
   @override
@@ -1583,9 +1627,29 @@ class _HomePageState extends State<HomePage> {
                     },
                     onTap: () {
                       if (img != null) {
+                        if (_immersive) _resetZoom();
                         setState(() => _immersive = !_immersive);
                       }
                     },
+                    // 双击放大/还原仅沉浸模式启用，非沉浸单击进沉浸不延迟
+                    onDoubleTapDown: _immersive
+                        ? (d) => _doubleTapPos = d.localPosition
+                        : null,
+                    onDoubleTap: _immersive
+                        ? () {
+                            if (_zoomedN.value) {
+                              _resetZoom();
+                            } else {
+                              const scale = 2.5;
+                              final t = _doubleTapPos;
+                              _zoomCtl.value = Matrix4.identity()
+                                ..translate(
+                                    -t.dx * (scale - 1), -t.dy * (scale - 1))
+                                ..scale(scale);
+                              _zoomedN.value = true;
+                            }
+                          }
+                        : null,
                     onLongPress: () {
                       if (img != null) _imageMenu(img);
                     },
@@ -1602,7 +1666,7 @@ class _HomePageState extends State<HomePage> {
                                         TextStyle(color: kGray, fontSize: 15),
                                   ),
                                 )
-                              : Padding(
+                              : _zoomWrap(Padding(
                                   padding: const EdgeInsets.symmetric(
                                       horizontal: 16, vertical: 8),
                                   child: Container(
@@ -1622,7 +1686,7 @@ class _HomePageState extends State<HomePage> {
                                       ),
                                     ),
                                   ),
-                                ),
+                                )),
                     ),
                   ),
                 ),
@@ -2708,8 +2772,8 @@ class _HomePageState extends State<HomePage> {
           _current = _images.length - 1;
         });
         _saveIndex();
-        _toast(stripped
-            ? '超分完成 · 已擦除元数据（${model.label} x$scale）'
+        _toast(result.check != null
+            ? '超分完成 · ${result.check!.summary}'
             : '超分完成（${model.label} x$scale）');
       },
     );

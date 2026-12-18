@@ -9,6 +9,7 @@ import 'package:flutter/services.dart';
 
 import 'app_settings.dart';
 import 'compare.dart';
+import 'metadata_guard.dart';
 import 'save_export.dart';
 import 'theme.dart';
 
@@ -37,12 +38,16 @@ class UpscaleResult {
   final int height;
   final bool stripped;
   final String verifyReport;
+
+  /// 擦除后检测结果（未擦除时为 null）。
+  final MetadataCheck? check;
   const UpscaleResult({
     required this.outputPath,
     required this.width,
     required this.height,
     required this.stripped,
     required this.verifyReport,
+    this.check,
   });
 }
 
@@ -77,6 +82,9 @@ class RealsrEngine {
     required int scale,
     required bool stripMetadata,
     required bool deepAntiWatermark,
+    bool customMetaEnabled = false,
+    String customMetaPositive = '',
+    String customMetaNegative = '',
   }) async {
     final res = await _method.invokeMapMethod<String, dynamic>('upscale', {
       'inputPath': inputPath,
@@ -87,12 +95,28 @@ class RealsrEngine {
       'deepAntiWatermark': deepAntiWatermark,
     });
     if (res == null) throw Exception('超分引擎无响应');
+    var stripped = res['stripped'] == true;
+    var report = res['verifyReport'] as String? ?? '';
+    MetadataCheck? check;
+    if (stripMetadata) {
+      // 擦除后检测：正面/负面/EXIF/Stealth 残留扫描，残留自动重试剔除；
+      // 自定义擦除后提示词在此写入，检测区分原始残留与自定义内容。
+      check = await MetadataGuard.enforce(
+        path: outputPath,
+        customEnabled: customMetaEnabled,
+        customPositive: customMetaPositive,
+        customNegative: customMetaNegative,
+      );
+      stripped = stripped && check.passed;
+      report = '$report\n${check.items.join('\n')}\n检测结论：${check.summary}';
+    }
     return UpscaleResult(
       outputPath: res['outputPath'] as String? ?? outputPath,
       width: (res['width'] as num?)?.toInt() ?? 0,
       height: (res['height'] as num?)?.toInt() ?? 0,
-      stripped: res['stripped'] == true,
-      verifyReport: res['verifyReport'] as String? ?? '',
+      stripped: stripped,
+      verifyReport: report,
+      check: check,
     );
   }
 
@@ -130,6 +154,11 @@ class _UpscaleSheetState extends State<UpscaleSheet> {
   // 生图后自动超分（层级开关，持久化于设置；模型/倍率/深度与本面板共用）
   bool _auto = false;
   bool _autoStrip = false;
+  // 自定义擦除后提示词（开关 + 正面/负面自由填写，持久化）
+  bool _customMeta = false;
+  final TextEditingController _customPos = TextEditingController();
+  final TextEditingController _customNeg = TextEditingController();
+  MetadataCheck? _check;
   bool _running = false;
   bool? _supported;
   String _stage = '';
@@ -152,6 +181,13 @@ class _UpscaleSheetState extends State<UpscaleSheet> {
     _deep = st.upscaleDeep;
     _autoStrip = st.autoUpscaleStrip;
     _auto = st.autoUpscale || _autoStrip;
+    _customMeta = st.customMetaEnabled;
+    if (_customPos.text != st.customMetaPositive) {
+      _customPos.text = st.customMetaPositive;
+    }
+    if (_customNeg.text != st.customMetaNegative) {
+      _customNeg.text = st.customMetaNegative;
+    }
   }
 
   @override
@@ -190,7 +226,17 @@ class _UpscaleSheetState extends State<UpscaleSheet> {
   @override
   void dispose() {
     _sub?.cancel();
+    _customPos.dispose();
+    _customNeg.dispose();
     super.dispose();
+  }
+
+  void _persistCustomMeta() {
+    final st = SettingsStore.instance.settings;
+    st.customMetaEnabled = _customMeta;
+    st.customMetaPositive = _customPos.text;
+    st.customMetaNegative = _customNeg.text;
+    SettingsStore.instance.save();
   }
 
   Future<void> _persistChoice() async {
@@ -253,6 +299,9 @@ class _UpscaleSheetState extends State<UpscaleSheet> {
         scale: _scale,
         stripMetadata: _strip,
         deepAntiWatermark: _deep,
+        customMetaEnabled: _customMeta,
+        customMetaPositive: _customPos.text,
+        customMetaNegative: _customNeg.text,
       );
       await _sub?.cancel();
       if (!mounted) return;
@@ -264,9 +313,13 @@ class _UpscaleSheetState extends State<UpscaleSheet> {
       setState(() {
         _running = false;
         _result = result;
+        _check = result.check;
         _stage = '完成';
         _percent = 1;
       });
+      if (_strip && result.check != null) {
+        showTopToast(context, result.check!.summary);
+      }
     } on PlatformException catch (e) {
       await _sub?.cancel();
       if (!mounted) return;
@@ -287,7 +340,7 @@ class _UpscaleSheetState extends State<UpscaleSheet> {
     final outW = _inW * _scale;
     final outH = _inH * _scale;
     return SafeArea(
-      child: Padding(
+      child: SingleChildScrollView(
         padding: const EdgeInsets.fromLTRB(18, 16, 18, 18),
         child: Column(
             mainAxisSize: MainAxisSize.min,
@@ -342,6 +395,72 @@ class _UpscaleSheetState extends State<UpscaleSheet> {
                 const SizedBox(height: 8),
                 const Text('左右拖动分割线查看细节差异',
                     style: TextStyle(color: _gray, fontSize: 12.5)),
+                if (_check != null) ...[
+                  const SizedBox(height: 10),
+                  Container(
+                    padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),
+                    decoration: BoxDecoration(
+                      color: _check!.passed
+                          ? _blue.withOpacity(0.06)
+                          : const Color(0xFFFF9500).withOpacity(0.10),
+                      borderRadius: BorderRadius.circular(12),
+                      border: Border.all(
+                          color: _check!.passed
+                              ? _blue.withOpacity(0.18)
+                              : const Color(0xFFFF9500).withOpacity(0.35),
+                          width: 0.5),
+                    ),
+                    child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Row(children: [
+                            Icon(
+                                _check!.passed
+                                    ? Icons.verified_outlined
+                                    : Icons.warning_amber_outlined,
+                                size: 17,
+                                color: _check!.passed
+                                    ? _blueDark
+                                    : const Color(0xFFB25E00)),
+                            const SizedBox(width: 6),
+                            Expanded(
+                              child: Text(_check!.summary,
+                                  style: TextStyle(
+                                      fontSize: 13,
+                                      fontWeight: FontWeight.w600,
+                                      color: _check!.passed
+                                          ? _blueDark
+                                          : const Color(0xFFB25E00))),
+                            ),
+                            if (!_check!.passed)
+                              GestureDetector(
+                                onTap: () async {
+                                  final c = await MetadataGuard.enforce(
+                                    path: _result!.outputPath,
+                                    customEnabled: _customMeta,
+                                    customPositive: _customPos.text,
+                                    customNegative: _customNeg.text,
+                                  );
+                                  if (mounted) {
+                                    setState(() => _check = c);
+                                    showTopToast(context, c.summary);
+                                  }
+                                },
+                                child: const Text('重试擦除',
+                                    style: TextStyle(
+                                        color: _blueDark,
+                                        fontSize: 13,
+                                        fontWeight: FontWeight.w600)),
+                              ),
+                          ]),
+                          const SizedBox(height: 4),
+                          for (final item in _check!.items)
+                            Text('· $item',
+                                style: const TextStyle(
+                                    color: _gray, fontSize: 11.5, height: 1.4)),
+                        ]),
+                  ),
+                ],
                 const SizedBox(height: 12),
                 Row(children: [
                   const Text('保存格式',
@@ -499,7 +618,7 @@ class _UpscaleSheetState extends State<UpscaleSheet> {
                     SettingSwitchRow(
                       compact: true,
                       title: '擦除元数据',
-                      subtitle: '含 NovelAI Stealth 隐写；原图保留元数据',
+                      subtitle: '正面、负面、EXIF、Stealth 隐写全擦，擦后自动检测；原图保留',
                       value: _strip,
                       onChanged: _running
                           ? null
@@ -550,11 +669,77 @@ class _UpscaleSheetState extends State<UpscaleSheet> {
                     SettingSwitchRow(
                       compact: true,
                       title: '生图完自动超分并擦除元数据',
-                      subtitle: '含 Stealth 隐写与深度去水印；原图保留元数据',
+                      subtitle: '含负面与 Stealth 隐写，擦后自动检测；原图保留',
                       value: _autoStrip,
                       onChanged:
                           _running ? null : (v) => _setAuto(autoStrip: v),
                     ),
+                  ]),
+                ),
+                const SizedBox(height: 14),
+                // 自定义擦除后提示词：开关 + 正面/负面自由填写
+                Container(
+                  decoration: BoxDecoration(
+                    color: _card,
+                    borderRadius: BorderRadius.circular(14),
+                  ),
+                  child: Column(children: [
+                    SettingSwitchRow(
+                      compact: true,
+                      title: '自定义擦除后提示词',
+                      subtitle: '擦除（含负面）后写入下方内容，读图工具看到的是它；关闭则纯擦除',
+                      value: _customMeta,
+                      onChanged: _running
+                          ? null
+                          : (v) {
+                              setState(() => _customMeta = v);
+                              _persistCustomMeta();
+                            },
+                    ),
+                    if (_customMeta) ...[
+                      const Padding(
+                        padding: EdgeInsets.only(left: 16),
+                        child: Divider(height: 0.5, thickness: 0.5),
+                      ),
+                      Padding(
+                        padding: const EdgeInsets.fromLTRB(16, 10, 16, 4),
+                        child: TextField(
+                          controller: _customPos,
+                          enabled: !_running,
+                          minLines: 1,
+                          maxLines: 3,
+                          style: const TextStyle(fontSize: 13),
+                          decoration: const InputDecoration(
+                            labelText: '擦除后正面显示',
+                            hintText: '自由填写提示词或符号，如 ★',
+                            isDense: true,
+                            border: OutlineInputBorder(
+                                borderRadius:
+                                    BorderRadius.all(Radius.circular(10))),
+                          ),
+                          onChanged: (_) => _persistCustomMeta(),
+                        ),
+                      ),
+                      Padding(
+                        padding: const EdgeInsets.fromLTRB(16, 6, 16, 12),
+                        child: TextField(
+                          controller: _customNeg,
+                          enabled: !_running,
+                          minLines: 1,
+                          maxLines: 3,
+                          style: const TextStyle(fontSize: 13),
+                          decoration: const InputDecoration(
+                            labelText: '擦除后负面显示',
+                            hintText: '自由填写提示词或符号',
+                            isDense: true,
+                            border: OutlineInputBorder(
+                                borderRadius:
+                                    BorderRadius.all(Radius.circular(10))),
+                          ),
+                          onChanged: (_) => _persistCustomMeta(),
+                        ),
+                      ),
+                    ],
                   ]),
                 ),
                 const SizedBox(height: 14),

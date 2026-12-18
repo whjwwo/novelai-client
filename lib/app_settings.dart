@@ -120,6 +120,15 @@ class AppSettings {
   /// 超分面板「擦除元数据」开关记忆。
   bool upscaleStrip;
 
+  /// 自定义擦除后提示词开关：开启时擦除完成后写入下方自定义元数据。
+  bool customMetaEnabled;
+
+  /// 擦除后正面显示的提示词/符号（自由填写，持久化）。
+  String customMetaPositive;
+
+  /// 擦除后负面显示的提示词/符号（自由填写，持久化）。
+  String customMetaNegative;
+
   AppSettings({
     this.cancelMode = CancelMode.tap,
     this.autoCollapseSheet = false,
@@ -150,6 +159,9 @@ class AppSettings {
     this.upscaleScale = 2,
     this.upscaleDeep = true,
     this.upscaleStrip = true,
+    this.customMetaEnabled = false,
+    this.customMetaPositive = '',
+    this.customMetaNegative = '',
   });
 
   AppSettings copyWith({
@@ -182,6 +194,9 @@ class AppSettings {
     int? upscaleScale,
     bool? upscaleDeep,
     bool? upscaleStrip,
+    bool? customMetaEnabled,
+    String? customMetaPositive,
+    String? customMetaNegative,
   }) {
     return AppSettings(
       cancelMode: cancelMode ?? this.cancelMode,
@@ -213,6 +228,9 @@ class AppSettings {
       upscaleScale: upscaleScale ?? this.upscaleScale,
       upscaleDeep: upscaleDeep ?? this.upscaleDeep,
       upscaleStrip: upscaleStrip ?? this.upscaleStrip,
+      customMetaEnabled: customMetaEnabled ?? this.customMetaEnabled,
+      customMetaPositive: customMetaPositive ?? this.customMetaPositive,
+      customMetaNegative: customMetaNegative ?? this.customMetaNegative,
     );
   }
 
@@ -246,6 +264,9 @@ class AppSettings {
         'upscaleScale': upscaleScale,
         'upscaleDeep': upscaleDeep,
         'upscaleStrip': upscaleStrip,
+        'customMetaEnabled': customMetaEnabled,
+        'customMetaPositive': customMetaPositive,
+        'customMetaNegative': customMetaNegative,
         'schemaVersion': SettingsStore.schemaVersion,
       };
 
@@ -317,6 +338,14 @@ class AppSettings {
           : defaults.upscaleScale,
       upscaleDeep: _parseBool(json['upscaleDeep']) ?? defaults.upscaleDeep,
       upscaleStrip: _parseBool(json['upscaleStrip']) ?? defaults.upscaleStrip,
+      customMetaEnabled:
+          _parseBool(json['customMetaEnabled']) ?? defaults.customMetaEnabled,
+      customMetaPositive: json['customMetaPositive'] is String
+          ? json['customMetaPositive'] as String
+          : defaults.customMetaPositive,
+      customMetaNegative: json['customMetaNegative'] is String
+          ? json['customMetaNegative'] as String
+          : defaults.customMetaNegative,
     );
   }
 
