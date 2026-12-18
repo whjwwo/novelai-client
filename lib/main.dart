@@ -49,7 +49,7 @@ void main() {
   runZonedGuarded(() async {
     WidgetsFlutterBinding.ensureInitialized();
     await AppLog.instance.init();
-    AppLog.instance.info('启动', 'NovelAI 客户端 v0.8.22 启动');
+    AppLog.instance.info('启动', 'NovelAI 客户端 v0.8.23 启动');
     _startFrameMonitor();
     FlutterError.onError = (details) {
       AppLog.instance
@@ -415,9 +415,15 @@ const List<SizeOption> kSizeOptions = [
 /// 分辨率选择悬浮小窗：锚定主页右下分辨率文字上方弹出，
 /// 点选即切换；长按上下拖动可预览切换（与模型小窗同一语言）。
 class _SizePickerPanel extends StatefulWidget {
-  final int width;
+  final int width; // 生成设置分辨率
   final int height;
-  const _SizePickerPanel({required this.width, required this.height});
+  final int? imageWidth; // 当前效果图实际分辨率（无图为 null）
+  final int? imageHeight;
+  const _SizePickerPanel(
+      {required this.width,
+      required this.height,
+      this.imageWidth,
+      this.imageHeight});
   @override
   State<_SizePickerPanel> createState() => _SizePickerPanelState();
 }
@@ -466,16 +472,31 @@ class _SizePickerPanelState extends State<_SizePickerPanel> {
         child: Padding(
           padding: const EdgeInsets.fromLTRB(6, 8, 6, 6),
           child: Column(mainAxisSize: MainAxisSize.min, children: [
-            const Padding(
-              padding: EdgeInsets.fromLTRB(10, 0, 10, 6),
-              child: Row(children: [
-                Text('生成分辨率',
-                    style: TextStyle(
-                        fontSize: 12,
-                        fontWeight: FontWeight.w600,
-                        letterSpacing: 0.6,
-                        color: AppColors.ink2)),
-              ]),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(10, 0, 10, 6),
+              child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const Text('生成分辨率',
+                        style: TextStyle(
+                            fontSize: 12,
+                            fontWeight: FontWeight.w600,
+                            letterSpacing: 0.6,
+                            color: AppColors.ink2)),
+                    const SizedBox(height: 2),
+                    Text(
+                      widget.imageWidth == null
+                          ? '当前无图 · 生成设置 ${widget.width}×${widget.height}'
+                          : (widget.imageWidth == widget.width &&
+                                  widget.imageHeight == widget.height)
+                              ? '当前图 ${widget.imageWidth}×${widget.imageHeight} · 与生成设置一致'
+                              : '当前图 ${widget.imageWidth}×${widget.imageHeight} · 生成设置 ${widget.width}×${widget.height}',
+                      style: const TextStyle(
+                          fontSize: 10.5,
+                          color: AppColors.ink3,
+                          fontFeatures: [FontFeature.tabularFigures()]),
+                    ),
+                  ]),
             ),
             GestureDetector(
               onLongPressStart: _onLongPressStart,
@@ -562,6 +583,19 @@ class _SizePickerPanelState extends State<_SizePickerPanel> {
                       fontFeatures: [FontFeature.tabularFigures()])),
             ]),
           ),
+          if (widget.imageWidth == s.width &&
+              widget.imageHeight == s.height) ...[
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
+              decoration: BoxDecoration(
+                color: AppColors.fill,
+                borderRadius: BorderRadius.circular(99),
+              ),
+              child: const Text('当前图',
+                  style: TextStyle(fontSize: 9.5, color: AppColors.ink2)),
+            ),
+            const SizedBox(width: 6),
+          ],
           Text(s.note,
               style: TextStyle(
                   fontSize: 11,
@@ -1768,12 +1802,36 @@ class _HomePageState extends State<HomePage> {
                 borderRadius: BorderRadius.circular(99),
               ),
               child: Row(mainAxisSize: MainAxisSize.min, children: [
-                Text('$_width×$_height',
+                // 主显当前效果图实际分辨率；无图时显示生成设置
+                Text(
+                    _currentImage == null
+                        ? '$_width×$_height'
+                        : '${_currentImage!.width}×${_currentImage!.height}',
                     style: const TextStyle(
                         fontSize: 11,
                         fontWeight: FontWeight.w600,
                         color: kInk,
                         fontFeatures: [FontFeature.tabularFigures()])),
+                // 生成设置与当前图不一致时旁注区分
+                if (_currentImage != null &&
+                    (_currentImage!.width != _width ||
+                        _currentImage!.height != _height)) ...[
+                  const SizedBox(width: 5),
+                  Container(
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
+                    decoration: BoxDecoration(
+                      color: AppColors.blue.withOpacity(0.12),
+                      borderRadius: BorderRadius.circular(99),
+                    ),
+                    child: Text('生成 $_width×$_height',
+                        style: const TextStyle(
+                            fontSize: 9.5,
+                            fontWeight: FontWeight.w600,
+                            color: AppColors.blueDeep,
+                            fontFeatures: [FontFeature.tabularFigures()])),
+                  ),
+                ],
                 const Icon(Icons.unfold_more_rounded,
                     size: 13, color: AppColors.ink3),
               ]),
@@ -1802,7 +1860,7 @@ class _HomePageState extends State<HomePage> {
               final box = context.findRenderObject() as RenderBox?;
               if (box == null) return;
               final count = end - start;
-              final rowWidth = count * 16.0 + 56;
+              final rowWidth = count * 16.0 + 66; // 圆点组 + 12 间距 + 54 计数
               final left = (box.size.width - rowWidth) / 2;
               final idx = start +
                   ((d.localPosition.dx - left) / 16)
@@ -1872,8 +1930,10 @@ class _HomePageState extends State<HomePage> {
                         ),
                       ),
                     ),
+                  // 计数与圆点组留足间距（当前胶囊 18 宽会溢出 16 槽位），固定宽度防跳动
+                  const SizedBox(width: 12),
                   SizedBox(
-                    width: 48,
+                    width: 54,
                     child: Text('${_current + 1} / ${_images.length}',
                         style: TextStyle(
                             fontSize: 10.5,
@@ -2924,7 +2984,11 @@ class _HomePageState extends State<HomePage> {
           left: left,
           bottom: bottom,
           width: panelW,
-          child: _SizePickerPanel(width: _width, height: _height),
+          child: _SizePickerPanel(
+              width: _width,
+              height: _height,
+              imageWidth: _currentImage?.width,
+              imageHeight: _currentImage?.height),
         ),
       ]),
     );
@@ -2936,7 +3000,7 @@ class _HomePageState extends State<HomePage> {
         _height = picked.height;
       });
       HapticFeedback.selectionClick();
-      _toast('分辨率 ${picked.label} ${picked.dims}');
+      _toast('生成分辨率 ${picked.label} ${picked.dims}');
     }
   }
 
