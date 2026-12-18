@@ -87,6 +87,12 @@ class AppSettings {
   /// JPG/WebP 导出质量（50-100）。
   int exportQuality;
 
+  /// 灵感图库默认来源：danbooru / gelbooru。
+  String exploreSource;
+
+  /// 灵感图库默认分级：g / s / q / e。
+  String exploreRating;
+
   AppSettings({
     this.cancelMode = CancelMode.tap,
     this.autoCollapseSheet = false,
@@ -106,6 +112,8 @@ class AppSettings {
     this.ambientTint = true,
     this.exportFormat = 'png',
     this.exportQuality = 92,
+    this.exploreSource = 'danbooru',
+    this.exploreRating = 'g',
   });
 
   AppSettings copyWith({
@@ -127,6 +135,8 @@ class AppSettings {
     bool? ambientTint,
     String? exportFormat,
     int? exportQuality,
+    String? exploreSource,
+    String? exploreRating,
   }) {
     return AppSettings(
       cancelMode: cancelMode ?? this.cancelMode,
@@ -147,6 +157,8 @@ class AppSettings {
       ambientTint: ambientTint ?? this.ambientTint,
       exportFormat: exportFormat ?? this.exportFormat,
       exportQuality: exportQuality ?? this.exportQuality,
+      exploreSource: exploreSource ?? this.exploreSource,
+      exploreRating: exploreRating ?? this.exploreRating,
     );
   }
 
@@ -169,6 +181,8 @@ class AppSettings {
         'ambientTint': ambientTint,
         'exportFormat': exportFormat,
         'exportQuality': exportQuality,
+        'exploreSource': exploreSource,
+        'exploreRating': exploreRating,
         'schemaVersion': SettingsStore.schemaVersion,
       };
 
@@ -182,8 +196,7 @@ class AppSettings {
           _parseBool(json['autoCollapseSheet']) ?? defaults.autoCollapseSheet,
       showQuota: _parseBool(json['showQuota']) ?? defaults.showQuota,
       defaultWidth: _parseInt(json['defaultWidth']) ?? defaults.defaultWidth,
-      defaultHeight:
-          _parseInt(json['defaultHeight']) ?? defaults.defaultHeight,
+      defaultHeight: _parseInt(json['defaultHeight']) ?? defaults.defaultHeight,
       defaultSteps: _parseInt(json['defaultSteps']) ?? defaults.defaultSteps,
       autoUpdateDict:
           _parseBool(json['autoUpdateDict']) ?? defaults.autoUpdateDict,
@@ -191,23 +204,30 @@ class AppSettings {
       showDots: _parseBool(json['showDots']) ?? defaults.showDots,
       completionEnabled:
           _parseBool(json['completionEnabled']) ?? defaults.completionEnabled,
-      suggestionCount: (_parseInt(json['suggestionCount']) ??
-              defaults.suggestionCount)
-          .clamp(4, 8).toInt(),
+      suggestionCount:
+          (_parseInt(json['suggestionCount']) ?? defaults.suggestionCount)
+              .clamp(4, 8)
+              .toInt(),
       showCnName: _parseBool(json['showCnName']) ?? defaults.showCnName,
       showHeat: _parseBool(json['showHeat']) ?? defaults.showHeat,
       codexEnabled: _parseBool(json['codexEnabled']) ?? defaults.codexEnabled,
       highRefreshRate:
           _parseBool(json['highRefreshRate']) ?? defaults.highRefreshRate,
-      ambientTint:
-          _parseBool(json['ambientTint']) ?? defaults.ambientTint,
+      ambientTint: _parseBool(json['ambientTint']) ?? defaults.ambientTint,
       exportFormat: const ['png', 'jpg', 'webp'].contains(json['exportFormat'])
           ? json['exportFormat'] as String
           : defaults.exportFormat,
-      exportQuality: (_parseInt(json['exportQuality']) ??
-              defaults.exportQuality)
-          .clamp(50, 100)
-          .toInt(),
+      exportQuality:
+          (_parseInt(json['exportQuality']) ?? defaults.exportQuality)
+              .clamp(50, 100)
+              .toInt(),
+      exploreSource:
+          const ['danbooru', 'gelbooru'].contains(json['exploreSource'])
+              ? json['exploreSource'] as String
+              : defaults.exploreSource,
+      exploreRating: const ['g', 's', 'q', 'e'].contains(json['exploreRating'])
+          ? json['exploreRating'] as String
+          : defaults.exploreRating,
     );
   }
 

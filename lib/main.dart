@@ -46,7 +46,7 @@ void main() {
   runZonedGuarded(() async {
     WidgetsFlutterBinding.ensureInitialized();
     await AppLog.instance.init();
-    AppLog.instance.info('启动', 'NovelAI 客户端 v0.8.11 启动');
+    AppLog.instance.info('启动', 'NovelAI 客户端 v0.8.12 启动');
     _startFrameMonitor();
     FlutterError.onError = (details) {
       AppLog.instance
@@ -3988,10 +3988,6 @@ class _SettingsPageState extends State<SettingsPage> {
   final _secure = const FlutterSecureStorage();
   double? _dictProgress;
   String? _dictStatus;
-  final _danLogin = TextEditingController();
-  final _danKey = TextEditingController();
-  final _gelUserId = TextEditingController();
-  final _gelKey = TextEditingController();
   final _codexUrl = TextEditingController();
   bool _danSaved = false;
   bool _gelSaved = false;
@@ -4008,24 +4004,19 @@ class _SettingsPageState extends State<SettingsPage> {
 
   Future<void> _loadBooruAccounts() async {
     final danLogin = await _secure.read(key: 'danbooru_login');
+    final danLogged = (danLogin?.isNotEmpty ?? false);
     final danKey = await _secure.read(key: 'danbooru_api_key');
     final gelId = await _secure.read(key: 'gelbooru_user_id');
     final gelKey = await _secure.read(key: 'gelbooru_api_key');
     if (!mounted) return;
     setState(() {
-      if (danLogin != null) _danLogin.text = danLogin;
-      _danSaved = (danKey?.isNotEmpty ?? false);
-      if (gelId != null) _gelUserId.text = gelId;
-      _gelSaved = (gelKey?.isNotEmpty ?? false);
+      _danSaved = danLogged && (danKey?.isNotEmpty ?? false);
+      _gelSaved = (gelId?.isNotEmpty ?? false) && (gelKey?.isNotEmpty ?? false);
     });
   }
 
   @override
   void dispose() {
-    _danLogin.dispose();
-    _danKey.dispose();
-    _gelUserId.dispose();
-    _gelKey.dispose();
     _codexUrl.dispose();
     super.dispose();
   }
@@ -4660,110 +4651,59 @@ class _SettingsPageState extends State<SettingsPage> {
               ]),
             ])),
           ]),
-          _section('灵感图库 · Danbooru 账号',
+          _section('灵感图库',
               innerPadding: const EdgeInsets.fromLTRB(16, 14, 16, 14),
               children: [
                 Row(children: [
-                  Icon(_danSaved ? Icons.check_circle : Icons.key_outlined,
-                      color: kBlue, size: 20),
+                  const Icon(Icons.explore_outlined, color: kBlue, size: 20),
                   const SizedBox(width: 8),
-                  Text(_danSaved ? '已登录，收藏可云同步' : '未登录（匿名可浏览）',
-                      style: const TextStyle(fontSize: 14)),
-                ]),
-                const SizedBox(height: 12),
-                _accountField(_danLogin, '用户名'),
-                _accountField(_danKey, 'API Key',
-                    obscure: true, hint: 'Danbooru 个人资料 → API Key 里生成'),
-                Row(children: [
-                  Expanded(
-                    child: FilledButton(
-                      style: FilledButton.styleFrom(backgroundColor: kBlue),
-                      onPressed: () async {
-                        if (_danLogin.text.trim().isEmpty ||
-                            _danKey.text.trim().isEmpty) {
-                          _snack('用户名和 API Key 都要填');
-                          return;
-                        }
-                        await _secure.write(
-                            key: 'danbooru_login',
-                            value: _danLogin.text.trim());
-                        await _secure.write(
-                            key: 'danbooru_api_key',
-                            value: _danKey.text.trim());
-                        _danKey.clear();
-                        setState(() => _danSaved = true);
-                        _snack('Danbooru 账号已保存');
-                      },
-                      child: const Text('保存并登录'),
-                    ),
+                  const Expanded(
+                    child: Text('账户登录与管理在灵感图库右上角头像',
+                        style: TextStyle(fontSize: 14, fontWeight: FontWeight.w500)),
                   ),
-                  if (_danSaved) ...[
-                    const SizedBox(width: 10),
-                    OutlinedButton(
-                      onPressed: () async {
-                        await _secure.delete(key: 'danbooru_login');
-                        await _secure.delete(key: 'danbooru_api_key');
-                        setState(() => _danSaved = false);
-                      },
-                      child: const Text('退出'),
-                    ),
-                  ],
-                ]),
-              ]),
-          _section('灵感图库 · Gelbooru 账号',
-              innerPadding: const EdgeInsets.fromLTRB(16, 14, 16, 14),
-              children: [
-                Row(children: [
-                  Icon(_gelSaved ? Icons.check_circle : Icons.key_outlined,
-                      color: kBlue, size: 20),
-                  const SizedBox(width: 8),
-                  Text(_gelSaved ? '已登录，收藏可云同步' : '未登录（Gelbooru 浏览也需登录）',
-                      style: const TextStyle(fontSize: 14)),
-                ]),
-                const SizedBox(height: 12),
-                _accountField(_gelUserId, 'User ID',
-                    hint: 'Gelbooru 账号设置里的数字 ID'),
-                _accountField(_gelKey, 'API Key',
-                    obscure: true,
-                    hint: 'Gelbooru Options → API Access Credentials'),
-                Row(children: [
-                  Expanded(
-                    child: FilledButton(
-                      style: FilledButton.styleFrom(backgroundColor: kBlue),
-                      onPressed: () async {
-                        if (_gelUserId.text.trim().isEmpty ||
-                            _gelKey.text.trim().isEmpty) {
-                          _snack('User ID 和 API Key 都要填');
-                          return;
-                        }
-                        await _secure.write(
-                            key: 'gelbooru_user_id',
-                            value: _gelUserId.text.trim());
-                        await _secure.write(
-                            key: 'gelbooru_api_key',
-                            value: _gelKey.text.trim());
-                        _gelKey.clear();
-                        setState(() => _gelSaved = true);
-                        _snack('Gelbooru 账号已保存');
-                      },
-                      child: const Text('保存并登录'),
-                    ),
-                  ),
-                  if (_gelSaved) ...[
-                    const SizedBox(width: 10),
-                    OutlinedButton(
-                      onPressed: () async {
-                        await _secure.delete(key: 'gelbooru_user_id');
-                        await _secure.delete(key: 'gelbooru_api_key');
-                        setState(() => _gelSaved = false);
-                      },
-                      child: const Text('退出'),
-                    ),
-                  ],
                 ]),
                 const SizedBox(height: 8),
-                const Text('API Key 只保存在本机安全存储，界面不回显。默认分级 Safe，可在图库页切换。',
-                    style: TextStyle(fontSize: 12, color: kGray)),
+                Text(
+                    'Danbooru ${_danSaved ? '已登录' : '未登录'} · Gelbooru ${_gelSaved ? '已登录' : '未登录'}。点头像可登录、同步收藏、退出；API Key 只存本机安全存储。',
+                    style: const TextStyle(fontSize: 12, height: 1.5, color: kGray)),
+                const SizedBox(height: 14),
+                const Align(
+                  alignment: Alignment.centerLeft,
+                  child: Text('默认来源', style: TextStyle(fontSize: 15)),
+                ),
+                const SizedBox(height: 8),
+                DragSegmented<String>(
+                  items: const [
+                    ('danbooru', 'Danbooru'),
+                    ('gelbooru', 'Gelbooru'),
+                  ],
+                  selected: _settings.exploreSource,
+                  onChanged: (v) {
+                    _settings.exploreSource = v;
+                    _saveSettings();
+                    setState(() {});
+                  },
+                ),
+                const SizedBox(height: 14),
+                const Align(
+                  alignment: Alignment.centerLeft,
+                  child: Text('默认分级', style: TextStyle(fontSize: 15)),
+                ),
+                const SizedBox(height: 8),
+                DragSegmented<String>(
+                  items: const [
+                    ('g', '安全'),
+                    ('s', '敏感'),
+                    ('q', '擦边'),
+                    ('e', '露骨'),
+                  ],
+                  selected: _settings.exploreRating,
+                  onChanged: (v) {
+                    _settings.exploreRating = v;
+                    _saveSettings();
+                    setState(() {});
+                  },
+                ),
               ]),
           _section('日志',
               innerPadding: const EdgeInsets.fromLTRB(16, 14, 16, 14),
@@ -4786,7 +4726,7 @@ class _SettingsPageState extends State<SettingsPage> {
               children: [
                 const ListTile(
                   contentPadding: EdgeInsets.zero,
-                  title: Text('NovelAI 客户端 v0.8.10'),
+                  title: Text('NovelAI 客户端 v0.8.12'),
                   subtitle: Text(
                       '仓库：github.com/whjwwo/novelai-client\n数据源致谢：ffdkj Danbooru 中英对照表（MIT）、AgIzT NovelAI-Tag 法典（用户自行下载）、Danbooru、Gelbooru'),
                 ),

@@ -7,6 +7,8 @@ import 'package:flutter/services.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:path_provider/path_provider.dart';
 
+import 'app_log.dart';
+import 'app_settings.dart';
 import 'booru.dart';
 import 'drag_select.dart';
 import 'dict.dart';
@@ -55,6 +57,47 @@ class _ExplorePageState extends State<ExplorePage> {
   String? _danLogin, _danKey, _gelUserId, _gelKey;
   List<BooruPost> _favorites = [];
   List<Map<String, dynamic>> _pendingSync = [];
+  Map<String, String> _lastSync = {};
+  bool _syncing = false;
+
+  bool _loggedInFor(String source) => source == 'danbooru'
+      ? (_danLogin?.isNotEmpty ?? false) && (_danKey?.isNotEmpty ?? false)
+      : (_gelUserId?.isNotEmpty ?? false) && (_gelKey?.isNotEmpty ?? false);
+
+  String _accountName(String source) {
+    if (!_loggedInFor(source)) return '未登录';
+    return source == 'danbooru' ? _danLogin! : 'ID $_gelUserId';
+  }
+
+  int _favCount(String source) =>
+      _favorites.where((e) => e.source == source).length;
+
+  int _pendingCount(String source) =>
+      _pendingSync.where((e) => e['source'] == source).length;
+
+  String _keyTail(String source) {
+    final k = source == 'danbooru' ? _danKey : _gelKey;
+    if (k == null || k.length < 4) return '••••';
+    return '••••${k.substring(k.length - 4)}';
+  }
+
+  String _syncText(String source) {
+    if (!_loggedInFor(source)) return '未登录 · 收藏仅存本地';
+    final pending = _pendingCount(source);
+    if (pending > 0) return '$pending 条待同步';
+    final t = _lastSync[source];
+    if (t == null) return '已登录 · 尚未同步';
+    final dt = DateTime.tryParse(t);
+    if (dt == null) return '已同步';
+    final now = DateTime.now();
+    final hh = dt.hour.toString().padLeft(2, '0');
+    final mm = dt.minute.toString().padLeft(2, '0');
+    final day =
+        dt.year == now.year && dt.month == now.month && dt.day == now.day
+            ? '今天'
+            : '${dt.month}月${dt.day}日';
+    return '已同步 · $day $hh:$mm';
+  }
 
   bool get _loggedIn => _source == 'danbooru'
       ? (_danLogin?.isNotEmpty ?? false) && (_danKey?.isNotEmpty ?? false)
@@ -63,6 +106,8 @@ class _ExplorePageState extends State<ExplorePage> {
   @override
   void initState() {
     super.initState();
+    _source = SettingsStore.instance.settings.exploreSource;
+    _ratingMax = SettingsStore.instance.settings.exploreRating;
     _scroll.addListener(() {
       if (_scroll.position.pixels > _scroll.position.maxScrollExtent - 600 &&
           !_loadingMore &&
@@ -100,6 +145,8 @@ class _ExplorePageState extends State<ExplorePage> {
         _pendingSync = ((j['pending'] as List?) ?? const [])
             .map((e) => e as Map<String, dynamic>)
             .toList();
+        _lastSync = ((j['lastSync'] as Map?) ?? const {})
+            .map((k, v) => MapEntry('$k', '$v'));
       }
     } catch (_) {}
     if (mounted) setState(() {});
@@ -112,6 +159,7 @@ class _ExplorePageState extends State<ExplorePage> {
     await f.writeAsString(jsonEncode({
       'favorites': _favorites.map((e) => e.toJson()).toList(),
       'pending': _pendingSync,
+      'lastSync': _lastSync,
     }));
   }
 
@@ -129,7 +177,7 @@ class _ExplorePageState extends State<ExplorePage> {
     });
     await _saveFavorites();
     if (!_loggedIn) {
-      _toast(nowFav ? '已收藏到本地（设置里登录后可云同步）' : '已取消本地收藏');
+      _toast(nowFav ? '已收藏到本地（点头像登录后可云同步）' : '已取消本地收藏');
       return;
     }
     try {
@@ -143,8 +191,7 @@ class _ExplorePageState extends State<ExplorePage> {
       );
       _toast(nowFav ? '已收藏并同步到云端' : '已取消并同步');
     } catch (e) {
-      _pendingSync.add(
-          {'source': p.source, 'id': p.id, 'favorite': nowFav});
+      _pendingSync.add({'source': p.source, 'id': p.id, 'favorite': nowFav});
       await _saveFavorites();
       _toast('已存本地，云同步失败已排队稍后重试');
     }
@@ -168,8 +215,474 @@ class _ExplorePageState extends State<ExplorePage> {
       }
     }
     _pendingSync = remaining;
+    if (remaining.isEmpty) {
+      _lastSync[_source] = DateTime.now().toIso8601String();
+    }
     await _saveFavorites();
     if (remaining.isEmpty && mounted) _toast('收藏云同步已补齐');
+  }
+
+  /// 手动同步：先补推待同步收藏，Danbooru 再拉云端收藏合并到本地。
+  Future<void> _manualSync(String source) async {
+    if (_syncing) return;
+    if (!_loggedInFor(source)) {
+      _toast('先登录${source == 'danbooru' ? ' Danbooru' : ' Gelbooru'} 才能同步');
+      return;
+    }
+    setState(() => _syncing = true);
+    try {
+      await _retryPending();
+      var added = 0;
+      if (source == 'danbooru') {
+        final cloud = await _api.fetchDanbooruFavorites(
+            login: _danLogin!, apiKey: _danKey!);
+        for (final post in cloud) {
+          if (!_isFav(post)) {
+            _favorites.add(post);
+            added++;
+          }
+        }
+      }
+      _lastSync[source] = DateTime.now().toIso8601String();
+      await _saveFavorites();
+      AppLog.instance.info(
+          '灵感图库', '$source 手动同步完成 云端新增=$added 待同步=${_pendingCount(source)}');
+      _toast(added > 0 ? '同步完成，云端收藏新增 $added 张' : '同步完成，已是最新');
+    } catch (e) {
+      _toast('同步失败：$e');
+    } finally {
+      if (mounted) setState(() => _syncing = false);
+    }
+  }
+
+  Future<bool> _login(String source, String id, String key) async {
+    try {
+      await _api.verifyCredentials(
+        source: source,
+        login: source == 'danbooru' ? id : null,
+        apiKey: key,
+        userId: source == 'gelbooru' ? id : null,
+      );
+    } catch (e) {
+      _toast('登录验证失败，请检查账号与 API Key');
+      return false;
+    }
+    if (source == 'danbooru') {
+      await _secure.write(key: 'danbooru_login', value: id);
+      await _secure.write(key: 'danbooru_api_key', value: key);
+      _danLogin = id;
+      _danKey = key;
+    } else {
+      await _secure.write(key: 'gelbooru_user_id', value: id);
+      await _secure.write(key: 'gelbooru_api_key', value: key);
+      _gelUserId = id;
+      _gelKey = key;
+    }
+    AppLog.instance.info('灵感图库', '$source 登录成功');
+    if (mounted) setState(() {});
+    _toast('${source == 'danbooru' ? 'Danbooru' : 'Gelbooru'} 登录成功');
+    if (_source == source) _refresh();
+    _retryPending();
+    return true;
+  }
+
+  Future<void> _logout(String source) async {
+    if (source == 'danbooru') {
+      await _secure.delete(key: 'danbooru_login');
+      await _secure.delete(key: 'danbooru_api_key');
+      _danLogin = null;
+      _danKey = null;
+    } else {
+      await _secure.delete(key: 'gelbooru_user_id');
+      await _secure.delete(key: 'gelbooru_api_key');
+      _gelUserId = null;
+      _gelKey = null;
+    }
+    AppLog.instance.info('灵感图库', '$source 已退出登录（本地收藏保留）');
+    if (mounted) setState(() {});
+    _toast('已退出登录，本地收藏保留');
+    if (_source == source) _refresh();
+  }
+
+  Color _siteColor(String source) =>
+      source == 'danbooru' ? _kBlue : const Color(0xFF7A5AF8);
+
+  Widget _avatar(String source, double size) {
+    final logged = _loggedInFor(source);
+    final name = _accountName(source);
+    return Container(
+      width: size,
+      height: size,
+      alignment: Alignment.center,
+      decoration: BoxDecoration(
+        shape: BoxShape.circle,
+        gradient: logged
+            ? LinearGradient(
+                begin: Alignment.topLeft,
+                end: Alignment.bottomRight,
+                colors: [
+                  _siteColor(source),
+                  _siteColor(source).withOpacity(0.65)
+                ],
+              )
+            : null,
+        color: logged ? null : AppColors.fillSolid,
+        border: Border.all(color: Colors.white, width: 1.5),
+        boxShadow: const [
+          BoxShadow(
+              color: Color(0x14000000), blurRadius: 6, offset: Offset(0, 2))
+        ],
+      ),
+      child: logged
+          ? Text(name.substring(0, 1).toUpperCase(),
+              style: TextStyle(
+                  fontSize: size * 0.42,
+                  fontWeight: FontWeight.w700,
+                  color: Colors.white))
+          : Icon(Icons.person_outline, size: size * 0.52, color: _kGray),
+    );
+  }
+
+  /// 顶部账户胶囊：头像 + 用户名/收藏数，未登录引导登录。
+  Widget _accountCapsule() {
+    final logged = _loggedInFor(_source);
+    return Pressable(
+      onTap: _openAccountPanel,
+      child: Container(
+        height: 38,
+        padding: const EdgeInsets.fromLTRB(4, 0, 10, 0),
+        decoration: BoxDecoration(
+          color: Colors.white.withOpacity(0.92),
+          borderRadius: BorderRadius.circular(99),
+          border: Border.all(color: AppColors.line),
+          boxShadow: const [
+            BoxShadow(
+                color: Color(0x0D000000), blurRadius: 6, offset: Offset(0, 2))
+          ],
+        ),
+        child: Row(mainAxisSize: MainAxisSize.min, children: [
+          _avatar(_source, 30),
+          const SizedBox(width: 7),
+          Column(
+            mainAxisAlignment: MainAxisAlignment.center,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(logged ? _accountName(_source) : '未登录',
+                  style: const TextStyle(
+                      fontSize: 12.5,
+                      fontWeight: FontWeight.w600,
+                      color: _kInk,
+                      height: 1.1)),
+              Text(
+                  logged
+                      ? '收藏 ${_favCount(_source)} · ${_syncText(_source).split(' · ').first}'
+                      : '点此登录',
+                  style: const TextStyle(
+                      fontSize: 10, color: _kGray, height: 1.1)),
+            ],
+          ),
+        ]),
+      ),
+    );
+  }
+
+  void _openAccountPanel() {
+    var tab = _source;
+    final idC = TextEditingController();
+    final keyC = TextEditingController();
+    var busy = false;
+    showGeneralDialog<void>(
+      context: context,
+      barrierDismissible: true,
+      barrierLabel: '账户',
+      barrierColor: Colors.black.withOpacity(0.18),
+      transitionDuration: const Duration(milliseconds: 320),
+      transitionBuilder: (context, anim, _, child) {
+        final curved =
+            CurvedAnimation(parent: anim, curve: AppMotion.fluidSpring);
+        return FadeTransition(
+          opacity: anim,
+          child: ScaleTransition(
+            scale: Tween(begin: 0.86, end: 1.0).animate(curved),
+            alignment: Alignment.topRight,
+            child: child,
+          ),
+        );
+      },
+      pageBuilder: (dialogContext, _, __) {
+        return StatefulBuilder(builder: (context, setLocal) {
+          final logged = _loggedInFor(tab);
+          final siteName = tab == 'danbooru' ? 'Danbooru' : 'Gelbooru';
+          return Align(
+            alignment: Alignment.topRight,
+            child: Padding(
+              padding: EdgeInsets.fromLTRB(
+                  16, MediaQuery.of(context).padding.top + 58, 16, 16),
+              child: Material(
+                color: Colors.transparent,
+                child: Container(
+                  width: 340,
+                  constraints: BoxConstraints(
+                      maxHeight: MediaQuery.of(context).size.height * 0.78),
+                  decoration: BoxDecoration(
+                    color: Colors.white.withOpacity(0.97),
+                    borderRadius: BorderRadius.circular(28),
+                    border: Border.all(color: Colors.white),
+                    boxShadow: AppShadow.lg,
+                  ),
+                  child: SingleChildScrollView(
+                    padding: const EdgeInsets.fromLTRB(18, 16, 18, 18),
+                    child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Row(children: [
+                            const Text('图库账户',
+                                style: TextStyle(
+                                    fontSize: 17,
+                                    fontWeight: FontWeight.w700,
+                                    color: _kInk)),
+                            const Spacer(),
+                            GestureDetector(
+                              onTap: () => Navigator.pop(dialogContext),
+                              child: Container(
+                                width: 30,
+                                height: 30,
+                                decoration: const BoxDecoration(
+                                    color: AppColors.fillSolid,
+                                    shape: BoxShape.circle),
+                                child: const Icon(Icons.close,
+                                    size: 16, color: _kGray),
+                              ),
+                            ),
+                          ]),
+                          const SizedBox(height: 12),
+                          DragSegmented<String>(
+                            items: const [
+                              ('danbooru', 'Danbooru'),
+                              ('gelbooru', 'Gelbooru')
+                            ],
+                            selected: tab,
+                            onChanged: (v) => setLocal(() {
+                              tab = v;
+                              idC.clear();
+                              keyC.clear();
+                            }),
+                          ),
+                          const SizedBox(height: 16),
+                          Row(children: [
+                            _avatar(tab, 46),
+                            const SizedBox(width: 12),
+                            Expanded(
+                              child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Text(
+                                        logged
+                                            ? _accountName(tab)
+                                            : '$siteName 未登录',
+                                        style: const TextStyle(
+                                            fontSize: 16,
+                                            fontWeight: FontWeight.w600,
+                                            color: _kInk)),
+                                    const SizedBox(height: 2),
+                                    Text(
+                                        logged
+                                            ? 'API Key ${_keyTail(tab)} · 收藏 ${_favCount(tab)} 张'
+                                            : (tab == 'danbooru'
+                                                ? '匿名可浏览，登录后收藏云同步'
+                                                : 'Gelbooru 浏览与收藏都需登录'),
+                                        style: const TextStyle(
+                                            fontSize: 12, color: _kGray)),
+                                  ]),
+                            ),
+                            if (logged)
+                              Container(
+                                padding: const EdgeInsets.symmetric(
+                                    horizontal: 8, vertical: 3),
+                                decoration: BoxDecoration(
+                                  color: _kBlue.withOpacity(0.10),
+                                  borderRadius: BorderRadius.circular(99),
+                                ),
+                                child: const Text('已登录',
+                                    style: TextStyle(
+                                        fontSize: 11,
+                                        fontWeight: FontWeight.w600,
+                                        color: _kBlue)),
+                              ),
+                          ]),
+                          const SizedBox(height: 14),
+                          if (logged) ...[
+                            Container(
+                              padding: const EdgeInsets.symmetric(
+                                  horizontal: 12, vertical: 10),
+                              decoration: BoxDecoration(
+                                color: AppColors.fillSolid.withOpacity(0.6),
+                                borderRadius: BorderRadius.circular(14),
+                              ),
+                              child: Row(children: [
+                                Icon(
+                                    _pendingCount(tab) > 0
+                                        ? Icons.sync_problem
+                                        : Icons.cloud_done_outlined,
+                                    size: 17,
+                                    color: _kBlue),
+                                const SizedBox(width: 8),
+                                Expanded(
+                                  child: Text(_syncText(tab),
+                                      style: const TextStyle(
+                                          fontSize: 12.5, color: _kInk)),
+                                ),
+                                TextButton(
+                                  onPressed: _syncing
+                                      ? null
+                                      : () async {
+                                          await _manualSync(tab);
+                                          setLocal(() {});
+                                        },
+                                  child: Text(_syncing ? '同步中…' : '手动同步'),
+                                ),
+                              ]),
+                            ),
+                            const SizedBox(height: 12),
+                            Row(children: [
+                              Expanded(
+                                child: FilledButton(
+                                  style: FilledButton.styleFrom(
+                                      backgroundColor: _kBlue,
+                                      minimumSize: const Size.fromHeight(44),
+                                      shape: RoundedRectangleBorder(
+                                          borderRadius:
+                                              BorderRadius.circular(14))),
+                                  onPressed: () {
+                                    Navigator.pop(dialogContext);
+                                    setState(() {
+                                      _source = tab;
+                                      _favOnly = true;
+                                    });
+                                  },
+                                  child: const Text('我的收藏'),
+                                ),
+                              ),
+                              const SizedBox(width: 10),
+                              OutlinedButton(
+                                style: OutlinedButton.styleFrom(
+                                    minimumSize: const Size(88, 44),
+                                    shape: RoundedRectangleBorder(
+                                        borderRadius:
+                                            BorderRadius.circular(14))),
+                                onPressed: () async {
+                                  final ok = await showDialog<bool>(
+                                    context: dialogContext,
+                                    builder: (c) => AlertDialog(
+                                      title: Text('退出 $siteName？'),
+                                      content: const Text(
+                                          '本地收藏会保留，云同步暂停。重新登录后可继续同步。'),
+                                      actions: [
+                                        TextButton(
+                                            onPressed: () =>
+                                                Navigator.pop(c, false),
+                                            child: const Text('取消')),
+                                        TextButton(
+                                            onPressed: () =>
+                                                Navigator.pop(c, true),
+                                            child: const Text('退出登录')),
+                                      ],
+                                    ),
+                                  );
+                                  if (ok == true) {
+                                    await _logout(tab);
+                                    setLocal(() {});
+                                  }
+                                },
+                                child: const Text('退出登录'),
+                              ),
+                            ]),
+                          ] else ...[
+                            _loginField(
+                                idC,
+                                tab == 'danbooru' ? '用户名' : 'User ID（数字）',
+                                tab == 'danbooru'
+                                    ? 'Danbooru 注册用户名'
+                                    : 'Gelbooru 账号设置里的数字 ID'),
+                            const SizedBox(height: 10),
+                            _loginField(
+                                keyC,
+                                'API Key',
+                                tab == 'danbooru'
+                                    ? '个人资料 → API Key 里生成'
+                                    : 'Options → API Access Credentials',
+                                obscure: true),
+                            const SizedBox(height: 8),
+                            Text(
+                                tab == 'danbooru'
+                                    ? '获取 Key：登录 danbooru.donmai.us → 头像菜单 Profile → API Key → 新建并复制。'
+                                    : '获取 Key：登录 gelbooru.com → My Account → Options → API Access Credentials，User ID 与 Key 一起复制。',
+                                style: const TextStyle(
+                                    fontSize: 11.5,
+                                    height: 1.5,
+                                    color: _kGray)),
+                            const SizedBox(height: 12),
+                            FilledButton(
+                              style: FilledButton.styleFrom(
+                                  backgroundColor: _kBlue,
+                                  minimumSize: const Size.fromHeight(46),
+                                  shape: RoundedRectangleBorder(
+                                      borderRadius: BorderRadius.circular(14))),
+                              onPressed: busy
+                                  ? null
+                                  : () async {
+                                      if (idC.text.trim().isEmpty ||
+                                          keyC.text.trim().isEmpty) {
+                                        _toast(tab == 'danbooru'
+                                            ? '用户名和 API Key 都要填'
+                                            : 'User ID 和 API Key 都要填');
+                                        return;
+                                      }
+                                      setLocal(() => busy = true);
+                                      final ok = await _login(tab,
+                                          idC.text.trim(), keyC.text.trim());
+                                      if (ok) keyC.clear();
+                                      setLocal(() => busy = false);
+                                    },
+                              child: Text(busy ? '验证中…' : '登录并验证'),
+                            ),
+                          ],
+                          const SizedBox(height: 10),
+                          const Text('API Key 只保存在本机安全存储，界面仅显示尾 4 位，日志不记录。',
+                              style: TextStyle(fontSize: 11, color: _kGray)),
+                        ]),
+                  ),
+                ),
+              ),
+            ),
+          );
+        });
+      },
+    );
+  }
+
+  Widget _loginField(TextEditingController c, String label, String hint,
+      {bool obscure = false}) {
+    return TextField(
+      controller: c,
+      obscureText: obscure,
+      autocorrect: false,
+      decoration: InputDecoration(
+        labelText: label,
+        hintText: hint,
+        hintStyle: const TextStyle(fontSize: 12, color: AppColors.ink3),
+        filled: true,
+        fillColor: AppColors.fill,
+        contentPadding:
+            const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+        border: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(14),
+          borderSide: BorderSide.none,
+        ),
+        isDense: true,
+      ),
+    );
   }
 
   void _toast(String msg) {
@@ -191,6 +704,14 @@ class _ExplorePageState extends State<ExplorePage> {
   }
 
   Future<void> _refresh() async {
+    if (_source == 'gelbooru' && !_loggedInFor('gelbooru')) {
+      setState(() {
+        _loading = false;
+        _error = null;
+        _posts = [];
+      });
+      return;
+    }
     setState(() {
       _loading = true;
       _error = null;
@@ -271,12 +792,35 @@ class _ExplorePageState extends State<ExplorePage> {
         elevation: 0,
         foregroundColor: _kInk,
         actions: [
-          IconButton(
-            tooltip: '我的收藏',
-            onPressed: () => setState(() => _favOnly = !_favOnly),
-            icon: Icon(_favOnly ? Icons.favorite : Icons.favorite_border,
-                color: _favOnly ? _kBlue : _kGray),
-          ),
+          _accountCapsule(),
+          const SizedBox(width: 4),
+          Stack(clipBehavior: Clip.none, children: [
+            IconButton(
+              tooltip: '我的收藏',
+              onPressed: () => setState(() => _favOnly = !_favOnly),
+              icon: Icon(_favOnly ? Icons.favorite : Icons.favorite_border,
+                  color: _favOnly ? _kBlue : _kGray),
+            ),
+            if (_favCount(_source) > 0)
+              Positioned(
+                right: 2,
+                top: 4,
+                child: Container(
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
+                  decoration: BoxDecoration(
+                    color: _kBlue,
+                    borderRadius: BorderRadius.circular(99),
+                  ),
+                  child: Text('${_favCount(_source)}',
+                      style: const TextStyle(
+                          fontSize: 9.5,
+                          fontWeight: FontWeight.w700,
+                          color: Colors.white)),
+                ),
+              ),
+          ]),
+          const SizedBox(width: 6),
         ],
       ),
       body: Column(children: [
@@ -288,7 +832,8 @@ class _ExplorePageState extends State<ExplorePage> {
             onChanged: (v) {
               if (v == _source) return;
               setState(() => _source = v);
-              _refresh();
+              SettingsStore.instance.update((s) => s.exploreSource = v);
+              if (!_favOnly) _refresh();
             },
           ),
         ),
@@ -350,8 +895,8 @@ class _ExplorePageState extends State<ExplorePage> {
                     final parts = _search.text.split(RegExp(r'[, ]'));
                     parts[parts.length - 1] = t.en.replaceAll(' ', '_');
                     _search.text = '${parts.join(' ')} ';
-                    _search.selection = TextSelection.collapsed(
-                        offset: _search.text.length);
+                    _search.selection =
+                        TextSelection.collapsed(offset: _search.text.length);
                     setState(() => _suggestions = []);
                   },
                   child: Padding(
@@ -361,14 +906,18 @@ class _ExplorePageState extends State<ExplorePage> {
                       Expanded(
                           child: Text(t.en,
                               style: const TextStyle(
-                                  fontSize: 12.5, fontWeight: FontWeight.w600, letterSpacing: -0.25, color: _kInk))),
+                                  fontSize: 12.5,
+                                  fontWeight: FontWeight.w600,
+                                  letterSpacing: -0.25,
+                                  color: _kInk))),
                       Text(t.cn,
-                          style:
-                              const TextStyle(fontSize: 12, color: _kGray)),
+                          style: const TextStyle(fontSize: 12, color: _kGray)),
                       const SizedBox(width: 8),
                       Text(categoryName(t.category),
-                          style:
-                              const TextStyle(fontSize: 10, fontWeight: FontWeight.w700, color: _kGray)),
+                          style: const TextStyle(
+                              fontSize: 10,
+                              fontWeight: FontWeight.w700,
+                              color: _kGray)),
                     ]),
                   ),
                 ),
@@ -377,45 +926,99 @@ class _ExplorePageState extends State<ExplorePage> {
         Padding(
           padding: const EdgeInsets.fromLTRB(16, 10, 16, 4),
           child: Row(children: [
-            _chip('Safe', _ratingMax == 'g',
+            _chip('安全', _ratingMax == 'g',
                 () => setState(() => _ratingMax = 'g')),
             const SizedBox(width: 7),
-            _chip('Sensitive', _ratingMax == 's',
+            _chip('敏感', _ratingMax == 's',
                 () => setState(() => _ratingMax = 's')),
             const SizedBox(width: 7),
-            _chip('Questionable', _ratingMax == 'q',
+            _chip('擦边', _ratingMax == 'q',
                 () => setState(() => _ratingMax = 'q')),
             const SizedBox(width: 7),
-            _chip('Explicit', _ratingMax == 'e',
+            _chip('露骨', _ratingMax == 'e',
                 () => setState(() => _ratingMax = 'e')),
             const Spacer(),
-            DropdownButton<String>(
-              value: _sort,
-              underline: const SizedBox(),
-              items: const [
-                DropdownMenuItem(value: 'new', child: Text('最新')),
-                DropdownMenuItem(value: 'score', child: Text('评分')),
-                DropdownMenuItem(value: 'fav', child: Text('收藏数')),
-              ],
-              onChanged: (v) {
-                if (v != null) {
-                  setState(() => _sort = v);
-                  _refresh();
-                }
+            PopupMenuButton<String>(
+              tooltip: '排序',
+              shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(16)),
+              onSelected: (v) {
+                setState(() => _sort = v);
+                _refresh();
               },
+              itemBuilder: (_) => const [
+                PopupMenuItem(value: 'new', child: Text('最新优先')),
+                PopupMenuItem(value: 'score', child: Text('评分优先')),
+                PopupMenuItem(value: 'fav', child: Text('收藏数优先')),
+              ],
+              child: Container(
+                height: 30,
+                padding: const EdgeInsets.symmetric(horizontal: 10),
+                decoration: BoxDecoration(
+                  color: Colors.white,
+                  borderRadius: BorderRadius.circular(99),
+                  border: Border.all(color: AppColors.line),
+                ),
+                child: Row(mainAxisSize: MainAxisSize.min, children: [
+                  const Icon(Icons.swap_vert, size: 14, color: _kGray),
+                  const SizedBox(width: 3),
+                  Text(
+                      _sort == 'new'
+                          ? '最新'
+                          : _sort == 'score'
+                              ? '评分'
+                              : '收藏数',
+                      style: const TextStyle(
+                          fontSize: 12.5,
+                          fontWeight: FontWeight.w500,
+                          color: _kInk)),
+                  const Icon(Icons.expand_more, size: 14, color: _kGray),
+                ]),
+              ),
             ),
           ]),
         ),
-        if (_pendingSync.isNotEmpty)
+        if (_favOnly || _pendingCount(_source) > 0)
           Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 2),
-            child: Row(children: [
-              const Icon(Icons.sync_problem, size: 15, color: _kGray),
-              const SizedBox(width: 6),
-              Text('${_pendingSync.length} 条收藏待同步',
-                  style: const TextStyle(fontSize: 12, color: _kGray)),
-              TextButton(onPressed: _retryPending, child: const Text('重试')),
-            ]),
+            padding: const EdgeInsets.fromLTRB(16, 4, 16, 2),
+            child: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
+              decoration: BoxDecoration(
+                color: Colors.white.withOpacity(0.85),
+                borderRadius: BorderRadius.circular(14),
+                border: Border.all(color: AppColors.line),
+              ),
+              child: Row(children: [
+                Icon(_favOnly ? Icons.favorite : Icons.sync_problem,
+                    size: 15, color: _kBlue),
+                const SizedBox(width: 7),
+                Expanded(
+                  child: Text(
+                      _favOnly
+                          ? '我的收藏 ${_favCount(_source)} 张 · ${_syncText(_source)}'
+                          : '${_pendingCount(_source)} 条收藏待同步',
+                      style: const TextStyle(fontSize: 12.5, color: _kInk)),
+                ),
+                if (_loggedInFor(_source))
+                  GestureDetector(
+                    onTap: _syncing ? null : () => _manualSync(_source),
+                    child: Text(_syncing ? '同步中…' : '同步',
+                        style: const TextStyle(
+                            fontSize: 12.5,
+                            fontWeight: FontWeight.w600,
+                            color: _kBlue)),
+                  )
+                else
+                  GestureDetector(
+                    onTap: _openAccountPanel,
+                    child: const Text('登录同步',
+                        style: TextStyle(
+                            fontSize: 12.5,
+                            fontWeight: FontWeight.w600,
+                            color: _kBlue)),
+                  ),
+              ]),
+            ),
           ),
         Expanded(child: _body(shown)),
       ]),
@@ -426,6 +1029,7 @@ class _ExplorePageState extends State<ExplorePage> {
     return GestureDetector(
       onTap: () {
         onTap();
+        SettingsStore.instance.update((s) => s.exploreRating = _ratingMax);
         _favOnly = false;
         _refresh();
       },
@@ -440,9 +1044,7 @@ class _ExplorePageState extends State<ExplorePage> {
               color: active ? _kBlue.withOpacity(0.30) : AppColors.line),
           boxShadow: const [
             BoxShadow(
-                color: Color(0x0D000000),
-                blurRadius: 3,
-                offset: Offset(0, 1))
+                color: Color(0x0D000000), blurRadius: 3, offset: Offset(0, 1))
           ],
         ),
         child: Text(label,
@@ -454,36 +1056,81 @@ class _ExplorePageState extends State<ExplorePage> {
     );
   }
 
+  Widget _emptyState(IconData icon, String title, String sub,
+      {String? action, VoidCallback? onAction}) {
+    return Center(
+      child: Padding(
+        padding: const EdgeInsets.all(32),
+        child: Column(mainAxisSize: MainAxisSize.min, children: [
+          Container(
+            width: 64,
+            height: 64,
+            decoration: const BoxDecoration(
+                color: Colors.white, shape: BoxShape.circle),
+            child: Icon(icon, size: 28, color: _kBlue),
+          ),
+          const SizedBox(height: 14),
+          Text(title,
+              style: const TextStyle(
+                  fontSize: 16, fontWeight: FontWeight.w600, color: _kInk)),
+          const SizedBox(height: 6),
+          Text(sub,
+              textAlign: TextAlign.center,
+              style:
+                  const TextStyle(fontSize: 12.5, color: _kGray, height: 1.6)),
+          if (action != null) ...[
+            const SizedBox(height: 16),
+            FilledButton(
+              style: FilledButton.styleFrom(
+                  backgroundColor: _kBlue,
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 22, vertical: 12),
+                  shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(99))),
+              onPressed: onAction,
+              child: Text(action),
+            ),
+          ],
+        ]),
+      ),
+    );
+  }
+
   Widget _body(List<BooruPost> shown) {
+    if (!_favOnly && _source == 'gelbooru' && !_loggedInFor('gelbooru')) {
+      return _emptyState(Icons.lock_outline, 'Gelbooru 需要登录',
+          '该站浏览与收藏都需账号凭据\n点右上角头像，用 User ID + API Key 登录',
+          action: '去登录', onAction: _openAccountPanel);
+    }
     if (_loading) {
-      return const Center(child: CircularProgressIndicator(color: _kBlue));
+      return const Center(
+        child: Column(mainAxisSize: MainAxisSize.min, children: [
+          CircularProgressIndicator(color: _kBlue),
+          SizedBox(height: 12),
+          Text('正在加载灵感…', style: TextStyle(fontSize: 12.5, color: _kGray)),
+        ]),
+      );
     }
     if (_error != null && !_favOnly) {
-      return Center(
-        child: Padding(
-          padding: const EdgeInsets.all(32),
-          child: Column(mainAxisSize: MainAxisSize.min, children: [
-            Text(_error!,
-                textAlign: TextAlign.center,
-                style: const TextStyle(color: _kGray, height: 1.6)),
-            const SizedBox(height: 14),
-            FilledButton(
-              style: FilledButton.styleFrom(backgroundColor: _kBlue),
-              onPressed: _refresh,
-              child: const Text('重试'),
-            ),
-          ]),
-        ),
-      );
+      final needLogin = _error!.contains('登录');
+      return _emptyState(
+          needLogin ? Icons.lock_outline : Icons.cloud_off_outlined,
+          needLogin ? '需要登录' : '加载失败',
+          _error!,
+          action: needLogin ? '去登录' : '重试',
+          onAction: needLogin ? _openAccountPanel : _refresh);
     }
     if (shown.isEmpty) {
-      return Center(
-        child: Text(
-          _favOnly ? '还没有收藏\n点图片详情里的爱心收藏' : '没有结果，换个 tag 试试',
-          textAlign: TextAlign.center,
-          style: const TextStyle(color: _kGray, height: 1.6),
-        ),
-      );
+      return _favOnly
+          ? _emptyState(
+              Icons.favorite_border,
+              '还没有收藏',
+              _loggedInFor(_source)
+                  ? '点卡片或详情里的爱心收藏，云端收藏点「同步」拉取'
+                  : '点卡片或详情里的爱心收藏到本地\n点头像登录后可云同步',
+              action: _loggedInFor(_source) ? '同步云端收藏' : null,
+              onAction: () => _manualSync(_source))
+          : _emptyState(Icons.search_off, '没有结果', '换个 tag，或放宽分级再试试');
     }
     // 两列瀑布流（按预估高度分配）
     final cols = <List<BooruPost>>[[], []];
@@ -539,29 +1186,76 @@ class _ExplorePageState extends State<ExplorePage> {
                           color: _kGray),
                     ),
                     loadingBuilder: (context, child, progress) =>
-                        progress == null
-                            ? child
-                            : Container(color: _kCard),
+                        progress == null ? child : Container(color: _kCard),
                   ),
                 ),
               ),
-              if (_isFav(p))
-                Positioned(
-                  top: 6,
-                  right: 6,
+              Positioned(
+                top: 6,
+                right: 6,
+                child: GestureDetector(
+                  onTap: () => _toggleFavorite(p),
                   child: Container(
-                    padding: const EdgeInsets.all(4),
+                    width: 30,
+                    height: 30,
                     decoration: BoxDecoration(
-                      color: Colors.white.withOpacity(0.88),
+                      color: Colors.white.withOpacity(0.9),
                       shape: BoxShape.circle,
+                      boxShadow: const [
+                        BoxShadow(
+                            color: Color(0x1A000000),
+                            blurRadius: 6,
+                            offset: Offset(0, 2))
+                      ],
                     ),
-                    child: const Icon(Icons.favorite, size: 14, color: _kBlue),
+                    child: Icon(
+                        _isFav(p) ? Icons.favorite : Icons.favorite_border,
+                        size: 16,
+                        color: _isFav(p) ? _kBlue : _kGray),
                   ),
                 ),
+              ),
+              Positioned(
+                left: 6,
+                bottom: 6,
+                child: Container(
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+                  decoration: BoxDecoration(
+                    color: Colors.black.withOpacity(0.42),
+                    borderRadius: BorderRadius.circular(99),
+                  ),
+                  child: Text(
+                      '${_ratingLabel(p.rating)}${p.score > 0 ? ' · ★${p.score}' : ''}',
+                      style: const TextStyle(
+                          fontSize: 10,
+                          fontWeight: FontWeight.w600,
+                          color: Colors.white)),
+                ),
+              ),
             ]),
           ),
         ),
     ]);
+  }
+
+  String _ratingLabel(String r) {
+    switch (r.toLowerCase()) {
+      case 'g':
+      case 'general':
+        return '安全';
+      case 's':
+      case 'sensitive':
+        return '敏感';
+      case 'q':
+      case 'questionable':
+        return '擦边';
+      case 'e':
+      case 'explicit':
+        return '露骨';
+      default:
+        return r;
+    }
   }
 
   void _openDetail(BooruPost p) {
@@ -620,15 +1314,13 @@ class _BooruDetailPageState extends State<_BooruDetailPage> {
   void initState() {
     super.initState();
     final p = widget.post;
-    DictManager.instance
-        .translate([
-          ...p.artistTags,
-          ...p.copyrightTags,
-          ...p.characterTags,
-          ...p.generalTags,
-          ...p.metaTags,
-        ])
-        .then((m) {
+    DictManager.instance.translate([
+      ...p.artistTags,
+      ...p.copyrightTags,
+      ...p.characterTags,
+      ...p.generalTags,
+      ...p.metaTags,
+    ]).then((m) {
       if (mounted) setState(() => _cn = m);
     });
   }
@@ -684,7 +1376,8 @@ class _BooruDetailPageState extends State<_BooruDetailPage> {
         backgroundColor: _kBg,
         elevation: 0,
         foregroundColor: _kInk,
-        title: Text('${p.source == 'danbooru' ? 'Danbooru' : 'Gelbooru'} #${p.id}',
+        title: Text(
+            '${p.source == 'danbooru' ? 'Danbooru' : 'Gelbooru'} #${p.id}',
             style: const TextStyle(fontSize: 16)),
         actions: [
           IconButton(
@@ -710,16 +1403,18 @@ class _BooruDetailPageState extends State<_BooruDetailPage> {
               errorBuilder: (_, __, ___) => Container(
                 height: 240,
                 color: _kCard,
-                child:
-                    const Icon(Icons.broken_image_outlined, color: _kGray),
+                child: const Icon(Icons.broken_image_outlined, color: _kGray),
               ),
             ),
           ),
           const SizedBox(height: 12),
-          Text(
-            '${p.width}×${p.height} · 评分 ${p.score} · 收藏 ${p.favCount} · ${p.rating}',
-            style: const TextStyle(color: _kGray, fontSize: 12.5),
-          ),
+          Wrap(spacing: 7, runSpacing: 7, children: [
+            _infoChip(Icons.photo_size_select_large_outlined,
+                '${p.width}×${p.height}'),
+            _infoChip(Icons.star_border, '评分 ${p.score}'),
+            _infoChip(Icons.favorite_border, '收藏 ${p.favCount}'),
+            _infoChip(Icons.shield_outlined, _ratingText(p.rating)),
+          ]),
           const SizedBox(height: 4),
           GestureDetector(
             onTap: () {
@@ -730,6 +1425,9 @@ class _BooruDetailPageState extends State<_BooruDetailPage> {
                 style: const TextStyle(color: _kBlueDark, fontSize: 12.5)),
           ),
           const SizedBox(height: 16),
+          const Text('标签长按复制 · 下方选择复制范围',
+              style: TextStyle(fontSize: 11.5, color: _kGray)),
+          const SizedBox(height: 10),
           _group('角色', p.characterTags, AppColors.catCharacter),
           _group('版权', p.copyrightTags, AppColors.catCopyright),
           _group('画师', p.artistTags, AppColors.catArtist),
@@ -737,18 +1435,20 @@ class _BooruDetailPageState extends State<_BooruDetailPage> {
           _group('元数据', p.metaTags, AppColors.catMeta),
           const SizedBox(height: 8),
           Wrap(spacing: 8, children: [
-            _switchChip('包含画师', _inclArtist,
-                (v) => setState(() => _inclArtist = v)),
+            _switchChip(
+                '包含画师', _inclArtist, (v) => setState(() => _inclArtist = v)),
             _switchChip('包含版权', _inclCopyright,
                 (v) => setState(() => _inclCopyright = v)),
-            _switchChip('包含元数据', _inclMeta,
-                (v) => setState(() => _inclMeta = v)),
+            _switchChip(
+                '包含元数据', _inclMeta, (v) => setState(() => _inclMeta = v)),
           ]),
           const SizedBox(height: 16),
           FilledButton(
             style: FilledButton.styleFrom(
                 backgroundColor: _kBlue,
-                minimumSize: const Size.fromHeight(48)),
+                minimumSize: const Size.fromHeight(48),
+                shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(16))),
             onPressed: () {
               widget.onUsePrompt(_assemble());
               Navigator.pop(context);
@@ -793,6 +1493,41 @@ class _BooruDetailPageState extends State<_BooruDetailPage> {
     );
   }
 
+  String _ratingText(String r) {
+    switch (r.toLowerCase()) {
+      case 'g':
+      case 'general':
+        return '安全';
+      case 's':
+      case 'sensitive':
+        return '敏感';
+      case 'q':
+      case 'questionable':
+        return '擦边';
+      case 'e':
+      case 'explicit':
+        return '露骨';
+      default:
+        return r;
+    }
+  }
+
+  Widget _infoChip(IconData icon, String text) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 5),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(99),
+        border: Border.all(color: AppColors.line),
+      ),
+      child: Row(mainAxisSize: MainAxisSize.min, children: [
+        Icon(icon, size: 13, color: _kGray),
+        const SizedBox(width: 4),
+        Text(text, style: const TextStyle(fontSize: 11.5, color: _kInk)),
+      ]),
+    );
+  }
+
   Widget _switchChip(String label, bool value, ValueChanged<bool> onChanged) {
     return GestureDetector(
       onTap: () => onChanged(!value),
@@ -807,8 +1542,8 @@ class _BooruDetailPageState extends State<_BooruDetailPage> {
               size: 15, color: value ? _kBlue : _kGray),
           const SizedBox(width: 5),
           Text(label,
-              style: TextStyle(
-                  fontSize: 13, color: value ? _kBlueDark : _kInk)),
+              style:
+                  TextStyle(fontSize: 13, color: value ? _kBlueDark : _kInk)),
         ]),
       ),
     );

@@ -5,7 +5,7 @@ import 'dart:typed_data';
 
 /// Danbooru / Gelbooru 公开 API 客户端。
 /// Danbooru 匿名可浏览；Gelbooru 现需 api_key + user_id（匿名 401），
-/// 在设置里登录后带凭据请求。收藏云同步走官方 favorites 接口，
+/// 在灵感图库头像入口登录后带凭据请求。收藏云同步走官方 favorites 接口，
 /// 失败由上层排队本地重试。
 class BooruPost {
   final String source; // danbooru / gelbooru
@@ -90,7 +90,11 @@ class BooruPost {
 
 List<String> _splitTags(dynamic v) {
   if (v is! String || v.trim().isEmpty) return const [];
-  return v.trim().split(RegExp(r'\s+')).map((t) => t.replaceAll('_', ' ')).toList();
+  return v
+      .trim()
+      .split(RegExp(r'\s+'))
+      .map((t) => t.replaceAll('_', ' '))
+      .toList();
 }
 
 class BooruApi {
@@ -105,10 +109,11 @@ class BooruApi {
       final resp = await req.close().timeout(const Duration(seconds: 30));
       final body = await resp.transform(utf8.decoder).join();
       if (resp.statusCode == 401 || resp.statusCode == 403) {
-        throw Exception('需要登录：请在设置里填写账号 API Key');
+        throw Exception('需要登录：点灵感图库右上角头像登录');
       }
       if (resp.statusCode != 200) {
-        AppLog.instance.error('灵感图库', '请求失败 HTTP ${resp.statusCode} ${uri.host}${uri.path}');
+        AppLog.instance.error(
+            '灵感图库', '请求失败 HTTP ${resp.statusCode} ${uri.host}${uri.path}');
         throw Exception('请求失败 HTTP ${resp.statusCode}');
       }
       return jsonDecode(body);
@@ -219,6 +224,76 @@ class BooruApi {
     }
   }
 
+  /// 验证凭据：用凭据拉 1 条帖子，401/403 即凭据无效。
+  /// 不记录 Key（日志只记站点与结果）。
+  Future<void> verifyCredentials({
+    required String source,
+    String? login,
+    String? apiKey,
+    String? userId,
+  }) async {
+    final Uri uri;
+    if (source == 'danbooru') {
+      uri = Uri.https('danbooru.donmai.us', '/posts.json', {
+        'limit': '1',
+        'login': login ?? '',
+        'api_key': apiKey ?? '',
+      });
+    } else {
+      uri = Uri.https('gelbooru.com', '/index.php', {
+        'page': 'dapi',
+        's': 'post',
+        'q': 'index',
+        'json': '1',
+        'limit': '1',
+        'api_key': apiKey ?? '',
+        'user_id': userId ?? '',
+      });
+    }
+    try {
+      await _getJson(uri);
+      AppLog.instance.info('灵感图库', '$source 凭据验证通过');
+    } catch (e) {
+      AppLog.instance.warn('灵感图库', '$source 凭据验证失败');
+      rethrow;
+    }
+  }
+
+  /// 拉取 Danbooru 云端收藏（fav:用户名），用于手动同步合并到本地。
+  Future<List<BooruPost>> fetchDanbooruFavorites({
+    required String login,
+    required String apiKey,
+  }) async {
+    final data = await _getJson(Uri.https('danbooru.donmai.us', '/posts.json', {
+      'limit': '100',
+      'tags': 'fav:$login',
+      'login': login,
+      'api_key': apiKey,
+    }));
+    final list = data as List;
+    return list
+        .whereType<Map<String, dynamic>>()
+        .where((j) => j['preview_file_url'] != null)
+        .map((j) => BooruPost(
+              source: 'danbooru',
+              id: (j['id'] as num).toInt(),
+              previewUrl: (j['preview_file_url'] ?? '') as String,
+              sampleUrl: (j['large_file_url'] ?? j['file_url'] ?? '') as String,
+              fileUrl: (j['file_url'] ?? '') as String,
+              width: (j['image_width'] as num?)?.toInt() ?? 0,
+              height: (j['image_height'] as num?)?.toInt() ?? 0,
+              rating: (j['rating'] ?? 'g') as String,
+              score: (j['score'] as num?)?.toInt() ?? 0,
+              favCount: (j['fav_count'] as num?)?.toInt() ?? 0,
+              artistTags: _splitTags(j['tag_string_artist']),
+              copyrightTags: _splitTags(j['tag_string_copyright']),
+              characterTags: _splitTags(j['tag_string_character']),
+              generalTags: _splitTags(j['tag_string_general']),
+              metaTags: _splitTags(j['tag_string_meta']),
+            ))
+        .toList();
+  }
+
   Future<Uint8List> downloadImage(String url) async {
     final client = HttpClient();
     try {
@@ -250,7 +325,10 @@ class BooruApi {
     final client = HttpClient();
     try {
       if (source == 'danbooru') {
-        if (login == null || apiKey == null || login.isEmpty || apiKey.isEmpty) {
+        if (login == null ||
+            apiKey == null ||
+            login.isEmpty ||
+            apiKey.isEmpty) {
           throw Exception('Danbooru 未登录');
         }
         final uri = favorite
@@ -258,9 +336,8 @@ class BooruApi {
                 {'login': login, 'api_key': apiKey})
             : Uri.https('danbooru.donmai.us', '/favorites/$postId.json',
                 {'login': login, 'api_key': apiKey});
-        final req = favorite
-            ? await client.postUrl(uri)
-            : await client.deleteUrl(uri);
+        final req =
+            favorite ? await client.postUrl(uri) : await client.deleteUrl(uri);
         req.headers.set('User-Agent', _ua);
         if (favorite) {
           req.headers.set('Content-Type', 'application/x-www-form-urlencoded');
@@ -269,11 +346,15 @@ class BooruApi {
         final resp = await req.close().timeout(const Duration(seconds: 30));
         await resp.drain<void>();
         if (resp.statusCode >= 400) {
-          AppLog.instance.error('灵感图库', 'Danbooru 收藏同步失败 HTTP ${resp.statusCode}');
+          AppLog.instance
+              .error('灵感图库', 'Danbooru 收藏同步失败 HTTP ${resp.statusCode}');
           throw Exception('Danbooru 收藏同步失败 HTTP ${resp.statusCode}');
         }
       } else {
-        if (apiKey == null || userId == null || apiKey.isEmpty || userId.isEmpty) {
+        if (apiKey == null ||
+            userId == null ||
+            apiKey.isEmpty ||
+            userId.isEmpty) {
           throw Exception('Gelbooru 未登录');
         }
         // Gelbooru 收藏接口需登录态，api_key 方式尽力而为，失败上层排队提示
@@ -289,7 +370,8 @@ class BooruApi {
         final resp = await req.close().timeout(const Duration(seconds: 30));
         await resp.drain<void>();
         if (resp.statusCode >= 400) {
-          AppLog.instance.error('灵感图库', 'Gelbooru 收藏同步失败 HTTP ${resp.statusCode}');
+          AppLog.instance
+              .error('灵感图库', 'Gelbooru 收藏同步失败 HTTP ${resp.statusCode}');
           throw Exception('Gelbooru 收藏同步失败 HTTP ${resp.statusCode}');
         }
       }
