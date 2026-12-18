@@ -29,3 +29,5 @@ flutter:
     - assets/realsr/models-Real-ESRGAN-anime/
     - assets/realsr/models-Real-ESRGANv3-anime/
     - assets/realsr/models-RealeSR-general-v3/
+
+# v0.8.7 top bar + model picker
