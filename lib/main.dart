@@ -51,7 +51,7 @@ void main() {
   runZonedGuarded(() async {
     WidgetsFlutterBinding.ensureInitialized();
     await AppLog.instance.init();
-    AppLog.instance.info('启动', 'NovelAI 客户端 v0.8.30 启动');
+    AppLog.instance.info('启动', 'NovelAI 客户端 v0.8.31 启动');
     _startFrameMonitor();
     FlutterError.onError = (details) {
       AppLog.instance
@@ -826,11 +826,53 @@ class _HomePageState extends State<HomePage> {
   final TransformationController _zoomCtl = TransformationController();
   final ValueNotifier<bool> _zoomedN = ValueNotifier(false);
   Offset _doubleTapPos = Offset.zero;
+  Size _zoomViewport = Size.zero;
 
   void _resetZoom() {
     _zoomCtl.value = Matrix4.identity();
     _zoomedN.value = false;
   }
+
+  void _enterImmersive() {
+    _resetZoom();
+    AppLog.instance.info('沉浸', '进入沉浸模式');
+    setState(() => _immersive = true);
+  }
+
+  /// 保底退出：点按空白/关闭钮/系统返回键都走这里，放大态同样生效。
+  void _exitImmersive(String source) {
+    if (!_immersive) return;
+    AppLog.instance.info('沉浸', '退出沉浸模式（$source）');
+    _resetZoom();
+    if (mounted) setState(() => _immersive = false);
+  }
+
+  /// 变换矩阵钳制：缩放限 1–4、平移不超出视口+80 边距；
+  /// 出现 NaN/无穷等异常值直接复位并记日志，杜绝图被推出屏外找不回。
+  void _clampZoom() {
+    final m = _zoomCtl.value;
+    final scale = m.getMaxScaleOnAxis();
+    final t = m.getTranslation();
+    if (!scale.isFinite || !t.x.isFinite || !t.y.isFinite || scale <= 0) {
+      AppLog.instance.warn('沉浸', '缩放矩阵异常 scale=$scale t=(${t.x},${t.y})，已复位');
+      _resetZoom();
+      return;
+    }
+    final cs = scale.clamp(1.0, 4.0);
+    final w = _zoomViewport.width, h = _zoomViewport.height;
+    var tx = t.x, ty = t.y;
+    if (w > 0 && h > 0) {
+      tx = tx.clamp(w * (1 - cs) - 80, 80.0);
+      ty = ty.clamp(h * (1 - cs) - 80, 80.0);
+    }
+    if (cs != scale || tx != t.x || ty != t.y) {
+      _zoomCtl.value = Matrix4.identity()
+        ..translate(tx, ty)
+        ..scale(cs);
+    }
+    _zoomedN.value = cs > 1.02;
+  }
+
   Img2ImgConfig? _img2img;
   final List<PreciseRef> _preciseRefs = [];
   List<GenRecord> _records = [];
@@ -1554,241 +1596,339 @@ class _HomePageState extends State<HomePage> {
     _updateAmbient();
   }
 
-  /// 沉浸模式双指捏合缩放包裹：未放大时禁用平移，左右滑翻历史不被抢；
-  /// 放大后单指拖动平移看图，不翻页。非沉浸原样返回。
+  /// 沉浸模式双指捏合缩放包裹。
+  /// 关键修复：InteractiveViewer 不再随 _zoomedN 重建、panEnabled 不中途切换
+  /// （旧写法在手势进行中重建 viewer 会打断其手势状态，导致卡死动不了）；
+  /// 未放大时单指横滑在手势结束时按速度翻历史，放大后单指拖动平移。
   Widget _zoomWrap(Widget child) {
     if (!_immersive) return child;
-    return ValueListenableBuilder<bool>(
-      valueListenable: _zoomedN,
-      builder: (c, zoomed, _) => InteractiveViewer(
-        transformationController: _zoomCtl,
-        minScale: 1,
-        maxScale: 4,
-        panEnabled: zoomed,
-        scaleEnabled: true,
-        boundaryMargin: const EdgeInsets.all(80),
-        onInteractionUpdate: (_) {
-          final scale = _zoomCtl.value.getMaxScaleOnAxis();
-          final z = scale > 1.02;
-          if (z != _zoomedN.value) _zoomedN.value = z;
-        },
-        onInteractionEnd: (_) {
-          if (_zoomCtl.value.getMaxScaleOnAxis() <= 1.02) _resetZoom();
-        },
-        child: child,
-      ),
+    return InteractiveViewer(
+      transformationController: _zoomCtl,
+      minScale: 1,
+      maxScale: 4,
+      panEnabled: true,
+      scaleEnabled: true,
+      boundaryMargin: const EdgeInsets.all(80),
+      onInteractionUpdate: (_) {
+        // 只更新状态通知，不重建 viewer；异常矩阵立即复位
+        final scale = _zoomCtl.value.getMaxScaleOnAxis();
+        if (!scale.isFinite || scale <= 0) {
+          AppLog.instance.warn('沉浸', '缩放中矩阵异常 scale=$scale，已复位');
+          _resetZoom();
+          return;
+        }
+        final z = scale > 1.02;
+        if (z != _zoomedN.value) _zoomedN.value = z;
+      },
+      onInteractionEnd: (d) {
+        final scale = _zoomCtl.value.getMaxScaleOnAxis();
+        if (!scale.isFinite || scale <= 1.02) {
+          // 未放大：单指快速横滑翻历史，其余情况复位
+          final vx = d.velocity.pixelsPerSecond.dx;
+          _resetZoom();
+          if (d.pointerCount == 1 && vx < -500) {
+            _selectImage(_current + 1);
+          } else if (d.pointerCount == 1 && vx > 500) {
+            _selectImage(_current - 1);
+          }
+        } else {
+          _clampZoom();
+        }
+      },
+      child: child,
     );
   }
 
   @override
   Widget build(BuildContext context) {
     final img = _currentImage;
-    return Scaffold(
-      body: Stack(
-        children: [
-          // 氛围背景：当前图模糊放大
-          Positioned.fill(
-            child: img == null
-                ? Container(color: kCard)
-                : RepaintBoundary(
-                    child: ImageFiltered(
-                      imageFilter: ui.ImageFilter.blur(sigmaX: 14, sigmaY: 14),
-                      child: Image.file(File(img.path),
-                          fit: BoxFit.cover, cacheWidth: 360),
+    return PopScope(
+      // 沉浸模式下系统返回键先退出沉浸，永远有退路
+      canPop: !_immersive,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop) _exitImmersive('返回键');
+      },
+      child: Scaffold(
+        body: Stack(
+          children: [
+            // 氛围背景：当前图模糊放大
+            Positioned.fill(
+              child: img == null
+                  ? Container(color: kCard)
+                  : RepaintBoundary(
+                      child: ImageFiltered(
+                        imageFilter:
+                            ui.ImageFilter.blur(sigmaX: 14, sigmaY: 14),
+                        child: Image.file(File(img.path),
+                            fit: BoxFit.cover, cacheWidth: 360),
+                      ),
                     ),
-                  ),
-          ),
-          Positioned.fill(
-            child: ValueListenableBuilder<Color>(
-              valueListenable: _ambientN,
-              builder: (c, tone, _) => AnimatedContainer(
-                duration: const Duration(milliseconds: 600),
-                curve: AppMotion.ease,
-                color: AmbientTone.wash(tone),
-              ),
             ),
-          ),
-          SafeArea(
-            child: Column(
-              children: [
-                if (!_immersive)
-                  RepaintBoundary(
-                    child: ValueListenableBuilder<Color>(
-                      valueListenable: _ambientN,
-                      builder: (c, tone, _) => _topBar(tone),
-                    ),
-                  ),
-                Expanded(
-                  child: GestureDetector(
-                    onHorizontalDragEnd: (d) {
-                      final v = d.primaryVelocity ?? 0;
-                      if (v < -200) _selectImage(_current + 1);
-                      if (v > 200) _selectImage(_current - 1);
-                    },
-                    onTap: () {
-                      if (img != null) {
-                        if (_immersive) _resetZoom();
-                        setState(() => _immersive = !_immersive);
-                      }
-                    },
-                    // 双击放大/还原仅沉浸模式启用，非沉浸单击进沉浸不延迟
-                    onDoubleTapDown: _immersive
-                        ? (d) => _doubleTapPos = d.localPosition
-                        : null,
-                    onDoubleTap: _immersive
-                        ? () {
-                            if (_zoomedN.value) {
-                              _resetZoom();
-                            } else {
-                              const scale = 2.5;
-                              final t = _doubleTapPos;
-                              _zoomCtl.value = Matrix4.identity()
-                                ..translate(
-                                    -t.dx * (scale - 1), -t.dy * (scale - 1))
-                                ..scale(scale);
-                              _zoomedN.value = true;
-                            }
-                          }
-                        : null,
-                    onLongPress: () {
-                      if (img != null) _imageMenu(img);
-                    },
-                    child: Center(
-                      child: img == null && _generating
-                          ? _emptyCoalesce()
-                          : img == null
-                              ? const Padding(
-                                  padding: EdgeInsets.all(32),
-                                  child: Text(
-                                    '还没有图片\n在设置里录入 Token 后点生成',
-                                    textAlign: TextAlign.center,
-                                    style:
-                                        TextStyle(color: kGray, fontSize: 15),
-                                  ),
-                                )
-                              : _zoomWrap(Padding(
-                                  padding: const EdgeInsets.symmetric(
-                                      horizontal: 16, vertical: 8),
-                                  child: Container(
-                                    decoration: BoxDecoration(
-                                      borderRadius: BorderRadius.circular(20),
-                                      boxShadow: const [
-                                        BoxShadow(
-                                            color: Color(0x24000000),
-                                            blurRadius: 28,
-                                            offset: Offset(0, 12)),
-                                      ],
-                                    ),
-                                    child: RepaintBoundary(
-                                      child: ClipRRect(
-                                        borderRadius: BorderRadius.circular(20),
-                                        child: _coalesceImage(img),
-                                      ),
-                                    ),
-                                  ),
-                                )),
-                    ),
-                  ),
-                ),
-                if (!_immersive) _infoRow(),
-                if (!_immersive && _settings.showDots)
-                  ValueListenableBuilder<double>(
-                    valueListenable: _scrubPosN,
-                    builder: (c, _, __) => _dots(),
-                  ),
-                if (!_immersive)
-                  RepaintBoundary(
-                    child: ValueListenableBuilder<Color>(
-                      valueListenable: _ambientN,
-                      builder: (c, tone, _) => _bottomBar(tone),
-                    ),
-                  ),
-              ],
-            ),
-          ),
-          // 生图分辨率小胶囊：悬浮在左上模型胶囊正下方，不占布局不挤主图
-          if (!_immersive)
-            Positioned(
-              left: 16,
-              top: MediaQuery.of(context).padding.top + 58,
+            Positioned.fill(
               child: ValueListenableBuilder<Color>(
                 valueListenable: _ambientN,
-                builder: (c, tone, _) => Pressable(
-                  key: _resolutionKey,
-                  onTap: _pickSize,
-                  child: Frosted(
-                    blur: 8,
-                    color: AmbientTone.capsule(tone),
-                    borderRadius: BorderRadius.circular(99),
-                    border:
-                        Border.all(color: const Color(0x8CFFFFFF), width: 0.5),
-                    shadows: _capsuleShadow,
-                    child: Container(
-                      height: 24,
-                      padding: const EdgeInsets.fromLTRB(9, 0, 5, 0),
-                      child: Row(mainAxisSize: MainAxisSize.min, children: [
-                        const Text('生成',
-                            style: TextStyle(
-                                fontSize: 10.5,
-                                fontWeight: FontWeight.w600,
-                                letterSpacing: 0.4,
-                                color: AppColors.ink2)),
-                        const SizedBox(width: 5),
-                        Text('$_width×$_height',
-                            style: const TextStyle(
-                                fontSize: 11.5,
-                                fontWeight: FontWeight.w600,
-                                color: AppColors.ink,
-                                fontFeatures: [FontFeature.tabularFigures()])),
-                        const Icon(Icons.unfold_more_rounded,
-                            size: 13, color: AppColors.ink3),
-                      ]),
+                builder: (c, tone, _) => AnimatedContainer(
+                  duration: const Duration(milliseconds: 600),
+                  curve: AppMotion.ease,
+                  color: AmbientTone.wash(tone),
+                ),
+              ),
+            ),
+            SafeArea(
+              child: Column(
+                children: [
+                  if (!_immersive)
+                    RepaintBoundary(
+                      child: ValueListenableBuilder<Color>(
+                        valueListenable: _ambientN,
+                        builder: (c, tone, _) => _topBar(tone),
+                      ),
+                    ),
+                  Expanded(
+                    child: LayoutBuilder(builder: (c, cons) {
+                      _zoomViewport = cons.biggest;
+                      return GestureDetector(
+                        // opaque：空白区域点按也能命中退出（旧 deferToChild 在图被
+                        // 平移走后空白处点按不命中，是退不出去的原因之一）
+                        behavior: HitTestBehavior.opaque,
+                        // 沉浸时不注册横拖/长按，避免与缩放平移抢手势竞技场；
+                        // 翻历史改由 InteractiveViewer 手势结束速度判定
+                        onHorizontalDragEnd: _immersive
+                            ? null
+                            : (d) {
+                                final v = d.primaryVelocity ?? 0;
+                                if (v < -200) _selectImage(_current + 1);
+                                if (v > 200) _selectImage(_current - 1);
+                              },
+                        onTap: () {
+                          if (img == null) return;
+                          if (_immersive) {
+                            _exitImmersive('点按');
+                          } else {
+                            _enterImmersive();
+                          }
+                        },
+                        // 双击放大/还原仅沉浸模式启用，非沉浸单击进沉浸不延迟
+                        onDoubleTapDown: _immersive
+                            ? (d) => _doubleTapPos = d.localPosition
+                            : null,
+                        onDoubleTap: _immersive
+                            ? () {
+                                if (_zoomedN.value) {
+                                  _resetZoom();
+                                } else {
+                                  const scale = 2.5;
+                                  final t = _doubleTapPos;
+                                  _zoomCtl.value = Matrix4.identity()
+                                    ..translate(-t.dx * (scale - 1),
+                                        -t.dy * (scale - 1))
+                                    ..scale(scale);
+                                  _clampZoom(); // 钳制平移，图不被推出屏外
+                                  AppLog.instance.info('沉浸', '双击放大 2.5 倍');
+                                }
+                              }
+                            : null,
+                        onLongPress: _immersive
+                            ? null
+                            : () {
+                                if (img != null) _imageMenu(img);
+                              },
+                        child: Center(
+                          child: img == null && _generating
+                              ? _emptyCoalesce()
+                              : img == null
+                                  ? const Padding(
+                                      padding: EdgeInsets.all(32),
+                                      child: Text(
+                                        '还没有图片\n在设置里录入 Token 后点生成',
+                                        textAlign: TextAlign.center,
+                                        style: TextStyle(
+                                            color: kGray, fontSize: 15),
+                                      ),
+                                    )
+                                  : _zoomWrap(Padding(
+                                      padding: const EdgeInsets.symmetric(
+                                          horizontal: 16, vertical: 8),
+                                      child: Container(
+                                        decoration: BoxDecoration(
+                                          borderRadius:
+                                              BorderRadius.circular(20),
+                                          boxShadow: const [
+                                            BoxShadow(
+                                                color: Color(0x24000000),
+                                                blurRadius: 28,
+                                                offset: Offset(0, 12)),
+                                          ],
+                                        ),
+                                        child: RepaintBoundary(
+                                          child: ClipRRect(
+                                            borderRadius:
+                                                BorderRadius.circular(20),
+                                            child: _coalesceImage(img),
+                                          ),
+                                        ),
+                                      ),
+                                    )),
+                        ),
+                      );
+                    }),
+                  ),
+                  if (!_immersive) _infoRow(),
+                  if (!_immersive && _settings.showDots)
+                    ValueListenableBuilder<double>(
+                      valueListenable: _scrubPosN,
+                      builder: (c, _, __) => _dots(),
+                    ),
+                  if (!_immersive)
+                    RepaintBoundary(
+                      child: ValueListenableBuilder<Color>(
+                        valueListenable: _ambientN,
+                        builder: (c, tone, _) => _bottomBar(tone),
+                      ),
+                    ),
+                ],
+              ),
+            ),
+            // 生图分辨率小胶囊：悬浮在左上模型胶囊正下方，不占布局不挤主图
+            if (!_immersive)
+              Positioned(
+                left: 16,
+                top: MediaQuery.of(context).padding.top + 58,
+                child: ValueListenableBuilder<Color>(
+                  valueListenable: _ambientN,
+                  builder: (c, tone, _) => Pressable(
+                    key: _resolutionKey,
+                    onTap: _pickSize,
+                    child: Frosted(
+                      blur: 8,
+                      color: AmbientTone.capsule(tone),
+                      borderRadius: BorderRadius.circular(99),
+                      border: Border.all(
+                          color: const Color(0x8CFFFFFF), width: 0.5),
+                      shadows: _capsuleShadow,
+                      child: Container(
+                        height: 24,
+                        padding: const EdgeInsets.fromLTRB(9, 0, 5, 0),
+                        child: Row(mainAxisSize: MainAxisSize.min, children: [
+                          const Text('生成',
+                              style: TextStyle(
+                                  fontSize: 10.5,
+                                  fontWeight: FontWeight.w600,
+                                  letterSpacing: 0.4,
+                                  color: AppColors.ink2)),
+                          const SizedBox(width: 5),
+                          Text('$_width×$_height',
+                              style: const TextStyle(
+                                  fontSize: 11.5,
+                                  fontWeight: FontWeight.w600,
+                                  color: AppColors.ink,
+                                  fontFeatures: [
+                                    FontFeature.tabularFigures()
+                                  ])),
+                          const Icon(Icons.unfold_more_rounded,
+                              size: 13, color: AppColors.ink3),
+                        ]),
+                      ),
                     ),
                   ),
                 ),
               ),
-            ),
-          if (!_immersive && _exploreReturn != null && !_funcOpen)
-            Positioned(
-              right: 16,
-              bottom: 96,
-              child: Frosted(
-                blur: 8,
-                color: const Color(0xE6FFFFFF),
-                borderRadius: BorderRadius.circular(99),
-                shadows: AppShadow.md,
-                child: Row(mainAxisSize: MainAxisSize.min, children: [
-                  GestureDetector(
-                    onTap: () {
-                      final sess = _exploreReturn;
-                      setState(() => _exploreReturn = null);
-                      _openExplore(restore: sess);
-                    },
-                    child: const Padding(
-                      padding: EdgeInsets.fromLTRB(13, 9, 4, 9),
-                      child: Row(mainAxisSize: MainAxisSize.min, children: [
-                        Icon(Icons.explore_outlined, size: 16, color: kBlue),
-                        SizedBox(width: 6),
-                        Text('返回图库继续看',
-                            style: TextStyle(
-                                fontSize: 12.5,
-                                fontWeight: FontWeight.w600,
-                                color: kInk)),
-                      ]),
+            if (!_immersive && _exploreReturn != null && !_funcOpen)
+              Positioned(
+                right: 16,
+                bottom: 96,
+                child: Frosted(
+                  blur: 8,
+                  color: const Color(0xE6FFFFFF),
+                  borderRadius: BorderRadius.circular(99),
+                  shadows: AppShadow.md,
+                  child: Row(mainAxisSize: MainAxisSize.min, children: [
+                    GestureDetector(
+                      onTap: () {
+                        final sess = _exploreReturn;
+                        setState(() => _exploreReturn = null);
+                        _openExplore(restore: sess);
+                      },
+                      child: const Padding(
+                        padding: EdgeInsets.fromLTRB(13, 9, 4, 9),
+                        child: Row(mainAxisSize: MainAxisSize.min, children: [
+                          Icon(Icons.explore_outlined, size: 16, color: kBlue),
+                          SizedBox(width: 6),
+                          Text('返回图库继续看',
+                              style: TextStyle(
+                                  fontSize: 12.5,
+                                  fontWeight: FontWeight.w600,
+                                  color: kInk)),
+                        ]),
+                      ),
                     ),
+                    GestureDetector(
+                      onTap: () => setState(() => _exploreReturn = null),
+                      child: const Padding(
+                        padding: EdgeInsets.fromLTRB(2, 9, 10, 9),
+                        child: Icon(Icons.close, size: 14, color: kGray),
+                      ),
+                    ),
+                  ]),
+                ),
+              ),
+            if (_funcOpen) _funcOverlay(),
+            // 沉浸模式保底关闭钮：放大态也常驻可见可点
+            if (_immersive)
+              Positioned(
+                right: 16,
+                top: MediaQuery.of(context).padding.top + 12,
+                child: Row(mainAxisSize: MainAxisSize.min, children: [
+                  ValueListenableBuilder<bool>(
+                    valueListenable: _zoomedN,
+                    builder: (c, zoomed, _) => zoomed
+                        ? Padding(
+                            padding: const EdgeInsets.only(right: 10),
+                            child: GestureDetector(
+                              behavior: HitTestBehavior.opaque,
+                              onTap: () {
+                                AppLog.instance.info('沉浸', '点按还原钮复位缩放');
+                                _resetZoom();
+                              },
+                              child: Container(
+                                height: 38,
+                                padding:
+                                    const EdgeInsets.symmetric(horizontal: 14),
+                                alignment: Alignment.center,
+                                decoration: BoxDecoration(
+                                  color: const Color(0xD9FFFFFF),
+                                  borderRadius: BorderRadius.circular(99),
+                                  boxShadow: AppShadow.md,
+                                ),
+                                child: const Text('还原',
+                                    style: TextStyle(
+                                        fontSize: 13,
+                                        fontWeight: FontWeight.w600,
+                                        color: kInk)),
+                              ),
+                            ),
+                          )
+                        : const SizedBox.shrink(),
                   ),
                   GestureDetector(
-                    onTap: () => setState(() => _exploreReturn = null),
-                    child: const Padding(
-                      padding: EdgeInsets.fromLTRB(2, 9, 10, 9),
-                      child: Icon(Icons.close, size: 14, color: kGray),
+                    behavior: HitTestBehavior.opaque,
+                    onTap: () => _exitImmersive('关闭钮'),
+                    child: Container(
+                      width: 38,
+                      height: 38,
+                      alignment: Alignment.center,
+                      decoration: BoxDecoration(
+                        color: const Color(0xD9FFFFFF),
+                        shape: BoxShape.circle,
+                        boxShadow: AppShadow.md,
+                      ),
+                      child: const Icon(Icons.close, size: 19, color: kInk),
                     ),
                   ),
                 ]),
               ),
-            ),
-          if (_funcOpen) _funcOverlay(),
-        ],
+          ],
+        ),
       ),
     );
   }
