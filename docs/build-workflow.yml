@@ -39,6 +39,13 @@ jobs:
           python3 tools/decode_native_blobs.py build_app
           echo '--- 还原的二进制与模型 ---'
           find build_app/android/app/src/main/jniLibs build_app/assets -type f -exec ls -l {} + | sort -k9
+      - name: Restore release signing keystore
+        env:
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+        run: |
+          mkdir -p build_app/android/app
+          base64 -d signing/keystore.enc | openssl enc -d -aes-256-cbc -pbkdf2 -iter 200000 -out build_app/android/app/release.keystore -pass env:ANDROID_KEYSTORE_PASSWORD
+          test -s build_app/android/app/release.keystore
       - name: Patch AndroidManifest / Gradle / pubspec
         run: |
           python3 - <<'PY'
@@ -117,6 +124,40 @@ jobs:
                   sys.exit('build.gradle 中找不到 defaultConfig { 块，无法注入 abiFilters')
           elif 'arm64-v8a' not in g:
               print('警告：已有 abiFilters 但不含 arm64-v8a，与 RealSR 引擎冲突，请人工处理')
+          # ---------- Gradle：固定 release 签名（Secrets 注入，密码不落仓库） ----------
+          if 'signingConfigs' not in g:
+              if is_kts:
+                  signing = (
+                      '    signingConfigs {\n'
+                      '        create("release") {\n'
+                      '            storeFile = file("release.keystore")\n'
+                      '            storePassword = System.getenv("ANDROID_KEYSTORE_PASSWORD")\n'
+                      '            keyAlias = "novelai-client"\n'
+                      '            keyPassword = System.getenv("ANDROID_KEYSTORE_PASSWORD")\n'
+                      '        }\n'
+                      '    }\n'
+                  )
+              else:
+                  signing = (
+                      '    signingConfigs {\n'
+                      '        release {\n'
+                      '            storeFile file("release.keystore")\n'
+                      '            storePassword System.getenv("ANDROID_KEYSTORE_PASSWORD")\n'
+                      '            keyAlias "novelai-client"\n'
+                      '            keyPassword System.getenv("ANDROID_KEYSTORE_PASSWORD")\n'
+                      '        }\n'
+                      '    }\n'
+                  )
+              g, n = re.subn(r'(?m)^(android\s*\{\s*)$', r'\1\n' + signing.rstrip('\n'), g, count=1)
+              if n == 0:
+                  sys.exit('build.gradle 中找不到 android { 块，无法注入 signingConfigs')
+          # release buildType 改用固定签名（模板默认 debug）
+          g = g.replace('signingConfig = signingConfigs.getByName("debug")',
+                        'signingConfig = signingConfigs.getByName("release")')
+          g = g.replace('signingConfig signingConfigs.debug',
+                        'signingConfig signingConfigs.release')
+          if 'getByName("release")' not in g and 'signingConfigs.release' not in g:
+              sys.exit('release buildType 未切换到固定签名，停止构建')
           gradle.write_text(g)
           print(gradle.read_text())
           PY
@@ -127,6 +168,8 @@ jobs:
           flutter analyze --no-fatal-infos --no-fatal-warnings || true
       - name: Build APK
         working-directory: build_app
+        env:
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
         run: flutter build apk --release
       - uses: actions/upload-artifact@v4
         with:
