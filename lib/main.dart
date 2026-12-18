@@ -24,6 +24,8 @@ import 'presets.dart';
 import 'drag_select.dart';
 import 'inpaint.dart';
 import 'upscale.dart';
+import 'compare.dart';
+import 'save_export.dart';
 import 'dict.dart';
 import 'display_mode.dart';
 import 'explore.dart';
@@ -44,7 +46,7 @@ void main() {
   runZonedGuarded(() async {
     WidgetsFlutterBinding.ensureInitialized();
     await AppLog.instance.init();
-    AppLog.instance.info('启动', 'NovelAI 客户端 v0.8.10 启动');
+    AppLog.instance.info('启动', 'NovelAI 客户端 v0.8.11 启动');
     _startFrameMonitor();
     FlutterError.onError = (details) {
       AppLog.instance
@@ -1429,7 +1431,7 @@ class _HomePageState extends State<HomePage> {
             ),
           ),
           GestureDetector(
-            onTap: _editSeed,
+            onLongPress: _editSeed,
             child: Text('种子 $_seed',
                 style: TextStyle(
                     fontSize: 11,
@@ -1438,13 +1440,18 @@ class _HomePageState extends State<HomePage> {
           ),
           const SizedBox(width: 4),
           GestureDetector(
+            behavior: HitTestBehavior.opaque,
             onTap: () {
               setState(() => _seedLocked = !_seedLocked);
               _saveIndex();
               _toast(_seedLocked ? '种子已锁定' : '种子已解锁');
             },
-            child: Icon(_seedLocked ? Icons.lock : Icons.lock_open,
-                size: 14, color: _seedLocked ? kBlue : AppColors.ink3),
+            onLongPress: _editSeed,
+            child: Padding(
+              padding: const EdgeInsets.all(4),
+              child: Icon(_seedLocked ? Icons.lock : Icons.lock_open,
+                  size: 14, color: _seedLocked ? kBlue : AppColors.ink3),
+            ),
           ),
           const SizedBox(width: 12),
           Text('$_width×$_height',
@@ -1835,7 +1842,7 @@ class _HomePageState extends State<HomePage> {
                                   child: child)),
                         ),
                         child: Padding(
-                          padding: const EdgeInsets.only(bottom: 10),
+                          padding: const EdgeInsets.only(bottom: 8),
                           child: GestureDetector(
                             onTap: () {
                               setState(() => _funcOpen = false);
@@ -1848,25 +1855,25 @@ class _HomePageState extends State<HomePage> {
                               shadows: AppShadow.md,
                               child: Container(
                                 constraints:
-                                    const BoxConstraints(minHeight: 52),
-                                padding: const EdgeInsets.fromLTRB(8, 7, 16, 7),
+                                    const BoxConstraints(minHeight: 44),
+                                padding: const EdgeInsets.fromLTRB(6, 5, 13, 5),
                                 child: Row(
                                     mainAxisSize: MainAxisSize.min,
                                     children: [
                                       Container(
-                                        width: 38,
-                                        height: 38,
+                                        width: 32,
+                                        height: 32,
                                         decoration: BoxDecoration(
                                           color: kBlue.withOpacity(0.11),
                                           shape: BoxShape.circle,
                                         ),
                                         child: Icon(items[i].$1,
-                                            size: 21, color: kBlue),
+                                            size: 18, color: kBlue),
                                       ),
-                                      const SizedBox(width: 11),
+                                      const SizedBox(width: 9),
                                       Text(items[i].$2,
                                           style: const TextStyle(
-                                              fontSize: 15,
+                                              fontSize: 13.5,
                                               fontWeight: FontWeight.w600,
                                               letterSpacing: -0.15,
                                               color: kInk)),
@@ -2565,6 +2572,13 @@ class _HomePageState extends State<HomePage> {
           decoration: const InputDecoration(labelText: '种子数值'),
         ),
         actions: [
+          TextButton(
+            onPressed: () {
+              Clipboard.setData(ClipboardData(text: controller.text.trim()));
+              showTopToast(context, '种子已复制');
+            },
+            child: const Text('复制'),
+          ),
           TextButton(
             onPressed: () =>
                 Navigator.pop(context, _random.nextInt(4294967295)),
@@ -5349,6 +5363,42 @@ class _GalleryPageState extends State<GalleryPage> {
                     onPressed: _selected.isEmpty
                         ? null
                         : () async {
+                            final paths = _selected
+                                .where((path) => File(path).existsSync())
+                                .toList();
+                            final ok =
+                                await SaveExport.saveAllToGallery(paths);
+                            if (mounted) {
+                              showTopToast(context, '已保存 $ok 张到相册');
+                            }
+                          },
+                    child: const Text('保存'),
+                  ),
+                  TextButton(
+                    onPressed: _selected.isEmpty
+                        ? null
+                        : () async {
+                            final paths = _selected
+                                .where((path) => File(path).existsSync())
+                                .toList();
+                            try {
+                              final done = await SaveExport.exportZip(paths,
+                                  'novelai_${paths.length}张.zip');
+                              if (mounted && done) {
+                                showTopToast(context, '已导出 zip');
+                              }
+                            } catch (e) {
+                              if (mounted) {
+                                showTopToast(context, '导出失败：$e');
+                              }
+                            }
+                          },
+                    child: const Text('导出'),
+                  ),
+                  TextButton(
+                    onPressed: _selected.isEmpty
+                        ? null
+                        : () async {
                             final files = _selected
                                 .where((path) => File(path).existsSync())
                                 .map((path) => XFile(path))
@@ -5358,7 +5408,7 @@ class _GalleryPageState extends State<GalleryPage> {
                                   files: files, text: 'NovelAI 客户端图片'));
                             }
                           },
-                    child: const Text('分享/保存'),
+                    child: const Text('分享'),
                   ),
                   TextButton(
                     onPressed: _selected.isEmpty
@@ -5524,6 +5574,38 @@ class _ImageDetailPageState extends State<ImageDetailPage> {
     );
   }
 
+  void _openCompare(GenImage im) {
+    Navigator.push(
+      context,
+      MaterialPageRoute(
+        builder: (_) => ComparePage(
+          originalPath: im.sourcePath,
+          upscaledPath: im.path,
+          scaleLabel: im.scaleLabel.isEmpty ? '' : im.scaleLabel,
+          aspectRatio: im.height > 0
+              ? (im.width / im.height)
+              : 832 / 1216,
+          onSave: () async {
+            try {
+              await SaveExport.saveToGallery(im.path);
+              if (mounted) showTopToast(context, '已保存到相册');
+            } catch (e) {
+              if (mounted) showTopToast(context, '保存失败：$e');
+            }
+          },
+          onExport: () async {
+            try {
+              final done = await SaveExport.exportFile(im.path);
+              if (mounted && done) showTopToast(context, '已导出');
+            } catch (e) {
+              if (mounted) showTopToast(context, '导出失败：$e');
+            }
+          },
+        ),
+      ),
+    );
+  }
+
   Future<void> _moreMenu() async {
     final im = img;
     await showFrostedPanel<void>(
@@ -5552,6 +5634,42 @@ class _ImageDetailPageState extends State<ImageDetailPage> {
                 Navigator.pop(context);
                 Clipboard.setData(ClipboardData(text: '${im.seed}'));
                 showTopToast(this.context, '种子已复制');
+              },
+            ),
+            if (im.kind == '超分' && im.sourcePath.isNotEmpty)
+              ListTile(
+                contentPadding: EdgeInsets.zero,
+                leading: const Icon(Icons.compare, color: kBlue),
+                title: const Text('对比原图'),
+                subtitle: Text('原图 / 超分 ${im.scaleLabel} 拖线对比'),
+                onTap: () {
+                  Navigator.pop(context);
+                  _openCompare(im);
+                },
+              ),
+            ListTile(
+              contentPadding: EdgeInsets.zero,
+              leading: const Icon(Icons.ios_share_outlined, color: kBlue),
+              title: const Text('分享'),
+              onTap: () async {
+                Navigator.pop(context);
+                await SharePlus.instance.share(ShareParams(
+                    files: [XFile(im.path)], text: 'NovelAI 客户端图片'));
+              },
+            ),
+            ListTile(
+              contentPadding: EdgeInsets.zero,
+              leading: const Icon(Icons.folder_open_outlined, color: kBlue),
+              title: const Text('导出到…'),
+              subtitle: const Text('在文件管理器选择保存位置'),
+              onTap: () async {
+                Navigator.pop(context);
+                try {
+                  final done = await SaveExport.exportFile(im.path);
+                  if (mounted && done) showTopToast(this.context, '已导出');
+                } catch (e) {
+                  if (mounted) showTopToast(this.context, '导出失败：$e');
+                }
               },
             ),
             ListTile(
@@ -5637,7 +5755,8 @@ class _ImageDetailPageState extends State<ImageDetailPage> {
             ]),
           ),
           Expanded(
-            child: PageView.builder(
+            child: Stack(children: [
+              PageView.builder(
               controller: _page,
               itemCount: widget.images.length,
               onPageChanged: (i) => setState(() {
@@ -5662,6 +5781,33 @@ class _ImageDetailPageState extends State<ImageDetailPage> {
                 );
               },
             ),
+              if (im.kind == '超分' && im.sourcePath.isNotEmpty)
+                Positioned(
+                  right: 40,
+                  bottom: 26,
+                  child: GestureDetector(
+                    onTap: () => _openCompare(im),
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 13, vertical: 8),
+                      decoration: BoxDecoration(
+                        color: const Color(0xE6FFFFFF),
+                        borderRadius: BorderRadius.circular(99),
+                        boxShadow: AppShadow.md,
+                      ),
+                      child: const Row(mainAxisSize: MainAxisSize.min, children: [
+                        Icon(Icons.compare, size: 16, color: kBlue),
+                        SizedBox(width: 6),
+                        Text('对比原图',
+                            style: TextStyle(
+                                fontSize: 13,
+                                fontWeight: FontWeight.w600,
+                                color: kInk)),
+                      ]),
+                    ),
+                  ),
+                ),
+            ]),
           ),
           // 原型底部信息卡
           Container(
@@ -5751,8 +5897,12 @@ class _ImageDetailPageState extends State<ImageDetailPage> {
                     _action(Icons.photo_library_outlined, '图生图',
                         () => widget.onImg2Img(im)),
                     _action(Icons.download_outlined, '保存', () async {
-                      await SharePlus.instance.share(ShareParams(
-                          files: [XFile(im.path)], text: 'NovelAI 客户端图片'));
+                      try {
+                        await SaveExport.saveToGallery(im.path);
+                        if (mounted) showTopToast(context, '已保存到相册');
+                      } catch (e) {
+                        if (mounted) showTopToast(context, '保存失败：$e');
+                      }
                     }),
                     _action(Icons.more_horiz, '更多', _moreMenu),
                   ]),

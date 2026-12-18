@@ -7,6 +7,8 @@ import 'dart:ui' as ui;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import 'compare.dart';
+import 'save_export.dart';
 import 'theme.dart';
 
 const Color _blue = AppColors.blue;
@@ -130,6 +132,8 @@ class _UpscaleSheetState extends State<UpscaleSheet> {
   int _inW = 0;
   int _inH = 0;
   StreamSubscription<Map<dynamic, dynamic>>? _sub;
+  UpscaleResult? _result;
+  bool _doneNotified = false;
 
   @override
   void initState() {
@@ -170,9 +174,12 @@ class _UpscaleSheetState extends State<UpscaleSheet> {
     });
     _sub = RealsrEngine.progressStream().listen((e) {
       if (!mounted) return;
+      final raw = (e['percent'] as num?)?.toDouble() ?? -1;
       setState(() {
         _stage = e['stage'] as String? ?? _stage;
-        _percent = (e['percent'] as num?)?.toDouble() ?? -1;
+        // 原生层 percent 为 0-100（-1 未知），归一化到 0-1；
+        // 此前直接 clamp(0,1)，推理 1% 就显示 100% 卡住。
+        _percent = raw < 0 ? -1 : (raw > 1 ? raw / 100 : raw).clamp(0.0, 1.0);
       });
     }, onError: (_) {});
     try {
@@ -186,9 +193,17 @@ class _UpscaleSheetState extends State<UpscaleSheet> {
       );
       await _sub?.cancel();
       if (!mounted) return;
-      Navigator.pop(context);
       AppLog.instance.info('超分', '成功 ${_model.label} x$_scale 擦除元数据=$_strip');
-      widget.onDone(result, _model, _scale, _strip);
+      if (!_doneNotified) {
+        _doneNotified = true;
+        widget.onDone(result, _model, _scale, _strip);
+      }
+      setState(() {
+        _running = false;
+        _result = result;
+        _stage = '完成';
+        _percent = 1;
+      });
     } on PlatformException catch (e) {
       await _sub?.cancel();
       if (!mounted) return;
@@ -236,6 +251,60 @@ class _UpscaleSheetState extends State<UpscaleSheet> {
                 style: TextStyle(color: _gray, fontSize: 13.5),
               ),
             )
+          else if (_result != null) ...[
+            CompareView(
+              originalPath: widget.inputPath,
+              upscaledPath: _result!.outputPath,
+              scaleLabel: 'x$_scale',
+              aspectRatio: _inH > 0 ? _inW / _inH : 832 / 1216,
+            ),
+            const SizedBox(height: 8),
+            const Text('左右拖动分割线查看细节差异',
+                style: TextStyle(color: _gray, fontSize: 12.5)),
+            const SizedBox(height: 12),
+            Row(children: [
+              Expanded(
+                child: FilledButton(
+                  style: FilledButton.styleFrom(
+                      backgroundColor: _blue,
+                      minimumSize: const Size.fromHeight(48)),
+                  onPressed: () async {
+                    try {
+                      await SaveExport.saveToGallery(_result!.outputPath);
+                      if (mounted) showTopToast(context, '已保存到相册');
+                    } catch (e) {
+                      if (mounted) showTopToast(context, '保存失败：$e');
+                    }
+                  },
+                  child: const Text('保存到相册'),
+                ),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: OutlinedButton(
+                  style: OutlinedButton.styleFrom(
+                      minimumSize: const Size.fromHeight(48)),
+                  onPressed: () async {
+                    try {
+                      final done =
+                          await SaveExport.exportFile(_result!.outputPath);
+                      if (mounted && done) showTopToast(context, '已导出');
+                    } catch (e) {
+                      if (mounted) showTopToast(context, '导出失败：$e');
+                    }
+                  },
+                  child: const Text('导出到…'),
+                ),
+              ),
+            ]),
+            const SizedBox(height: 10),
+            OutlinedButton(
+              style: OutlinedButton.styleFrom(
+                  minimumSize: const Size.fromHeight(48)),
+              onPressed: () => Navigator.pop(context),
+              child: const Text('完成'),
+            ),
+          ]
           else ...[
             Align(
               alignment: Alignment.centerLeft,
@@ -298,7 +367,7 @@ class _UpscaleSheetState extends State<UpscaleSheet> {
                 child: Text(
                   _percent >= 0
                       ? '$_stage · ${(_percent * 100).toStringAsFixed(0)}%'
-                      : '$_stage…',
+                      : '$_stage中…（引擎未报告百分比）',
                   style: const TextStyle(color: _gray, fontSize: 12.5),
                 ),
               ),

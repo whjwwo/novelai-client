@@ -292,7 +292,7 @@ class RealsrEngine(private val context: Context) {
             if (stripMetadata) stripped = stripped && verify.clean
 
             val (w, h) = imageSize(output)
-            emitProgress("完成", 100.0, "完成 ${w}x$h")
+            emitProgress("完成", 1.0, "完成 ${w}x$h")
             return mapOf(
                 "outputPath" to output.absolutePath,
                 "width" to w,
@@ -327,7 +327,7 @@ class RealsrEngine(private val context: Context) {
             if (logTail.size >= 40) logTail.removeFirst()
             logTail.addLast(line)
             PERCENT_REGEX.find(line)?.groupValues?.get(1)?.toDoubleOrNull()?.let { pct ->
-                emitProgress("推理", pct.coerceIn(0.0, 100.0), line.trim())
+                emitProgress("推理", (pct / 100.0).coerceIn(0.0, 1.0), line.trim())
             }
         }
         if (cancelled) throw EngineException("CANCELLED", "任务已取消")
