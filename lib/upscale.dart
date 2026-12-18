@@ -1,5 +1,7 @@
 import 'dart:async';
 import 'dart:io';
+
+import 'app_log.dart';
 import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
@@ -185,16 +187,19 @@ class _UpscaleSheetState extends State<UpscaleSheet> {
       await _sub?.cancel();
       if (!mounted) return;
       Navigator.pop(context);
+      AppLog.instance.info('超分', '成功 ${_model.label} x$_scale 擦除元数据=$_strip');
       widget.onDone(result, _model, _scale, _strip);
     } on PlatformException catch (e) {
       await _sub?.cancel();
       if (!mounted) return;
       setState(() => _running = false);
+      AppLog.instance.error('超分', '失败 ${e.code} ${e.message}');
       showTopToast(context, '超分失败：${e.message ?? e.code}');
     } catch (e) {
       await _sub?.cancel();
       if (!mounted) return;
       setState(() => _running = false);
+      AppLog.instance.error('超分', '失败 $e');
       showTopToast(context, '超分失败：$e');
     }
   }

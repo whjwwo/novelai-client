@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'dart:io';
+import 'app_log.dart';
 import 'dart:typed_data';
 
 /// Danbooru / Gelbooru 公开 API 客户端。
@@ -107,6 +108,7 @@ class BooruApi {
         throw Exception('需要登录：请在设置里填写账号 API Key');
       }
       if (resp.statusCode != 200) {
+        AppLog.instance.error('灵感图库', '请求失败 HTTP ${resp.statusCode} ${uri.host}${uri.path}');
         throw Exception('请求失败 HTTP ${resp.statusCode}');
       }
       return jsonDecode(body);
@@ -267,6 +269,7 @@ class BooruApi {
         final resp = await req.close().timeout(const Duration(seconds: 30));
         await resp.drain<void>();
         if (resp.statusCode >= 400) {
+          AppLog.instance.error('灵感图库', 'Danbooru 收藏同步失败 HTTP ${resp.statusCode}');
           throw Exception('Danbooru 收藏同步失败 HTTP ${resp.statusCode}');
         }
       } else {
@@ -286,6 +289,7 @@ class BooruApi {
         final resp = await req.close().timeout(const Duration(seconds: 30));
         await resp.drain<void>();
         if (resp.statusCode >= 400) {
+          AppLog.instance.error('灵感图库', 'Gelbooru 收藏同步失败 HTTP ${resp.statusCode}');
           throw Exception('Gelbooru 收藏同步失败 HTTP ${resp.statusCode}');
         }
       }

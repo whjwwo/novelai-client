@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'app_log.dart';
 import 'refs.dart';
 
 class Subscription {
@@ -34,7 +35,38 @@ class Subscription {
   }
 }
 
+/// 带 HTTP 状态码的接口异常，UI 按状态码给出具体原因。
+class ApiException implements Exception {
+  final int? statusCode;
+  final String message;
+  const ApiException(this.message, {this.statusCode});
+  String get friendly {
+    switch (statusCode) {
+      case 401:
+      case 403:
+        return 'Token 无效或已过期，请重新生成 Persistent API Token';
+      case 402:
+        return 'Anlas 不足或订阅未生效';
+      case 429:
+        return '请求过于频繁（限流），稍后再试';
+      default:
+        return message;
+    }
+  }
+  @override
+  String toString() => friendly;
+}
+
+String friendlyError(Object e) {
+  if (e is ApiException) return e.friendly;
+  if (e is SocketException) return '网络连接失败，请检查网络/代理';
+  if (e is TimeoutException) return '请求超时，请检查网络后重试';
+  return '$e';
+}
+
 class NovelAiApi {
+  // 只跟踪生成请求的 client：订阅查询用独立 client，
+  // 避免取消生成误杀订阅查询、或订阅查询覆盖生成 client。
   HttpClient? _client;
   static const String _host = 'image.novelai.net';
 
@@ -45,7 +77,9 @@ class NovelAiApi {
 
   Future<Subscription> subscription(String token) async {
     final client = HttpClient();
-    _client = client;
+    final sw = Stopwatch()..start();
+    final tail = token.length > 4 ? token.substring(token.length - 4) : '••••';
+    AppLog.instance.info('账户', '查询订阅状态 Token ••••$tail');
     try {
       final req = await client.getUrl(Uri.https(_host, '/user/subscription'));
       req.headers.set('Authorization', 'Bearer $token');
@@ -54,7 +88,10 @@ class NovelAiApi {
       final resp = await req.close().timeout(const Duration(seconds: 30));
       final body = await resp.transform(utf8.decoder).join();
       if (resp.statusCode != 200) {
-        throw Exception('订阅查询失败 HTTP ${resp.statusCode}');
+        AppLog.instance.error('账户',
+            '订阅查询失败 HTTP ${resp.statusCode} 耗时 ${sw.elapsedMilliseconds}ms body=${body.length > 160 ? body.substring(0, 160) : body}');
+        throw ApiException('订阅查询失败 HTTP ${resp.statusCode}',
+            statusCode: resp.statusCode);
       }
       final data = jsonDecode(body) as Map<String, dynamic>;
       final steps = (data['trainingStepsLeft'] as Map?) ?? const {};
@@ -62,7 +99,7 @@ class NovelAiApi {
       final purchased =
           (steps['purchasedTrainingSteps'] as num?)?.toInt() ?? 0;
       final usage = (data['usage'] as Map?) ?? const {};
-      return Subscription(
+      final sub = Subscription(
         tier: (data['tier'] as num?)?.toInt() ?? 0,
         active: data['active'] == true,
         anlas: fixed + purchased,
@@ -72,9 +109,17 @@ class NovelAiApi {
         timeUntilNextPercent:
             (usage['timeUntilNextPercent'] as num?)?.toInt() ?? 0,
       );
+      AppLog.instance.info('账户',
+          '订阅查询成功 ${sub.tierName} active=${sub.active} Anlas=${sub.anlas} V5常规=${sub.usagePercent}% 额外=${sub.purchasedPercent}% 耗时 ${sw.elapsedMilliseconds}ms');
+      return sub;
+    } catch (e) {
+      if (e is! ApiException) {
+        AppLog.instance.error('账户',
+            '订阅查询异常 ${friendlyError(e)} 耗时 ${sw.elapsedMilliseconds}ms');
+      }
+      rethrow;
     } finally {
       client.close();
-      if (identical(_client, client)) _client = null;
     }
   }
 
@@ -212,6 +257,16 @@ class NovelAiApi {
       'parameters': parameters,
     };
 
+    final kind = inpaint != null
+        ? '局部重绘'
+        : img2img != null
+            ? '图生图'
+            : activeRefs.isNotEmpty
+                ? '精确参考x${activeRefs.length}'
+                : '文生图';
+    AppLog.instance.info('生成',
+        '开始 $kind model=$model ${width}x$height steps=$steps cfg=$scale seed=$seed');
+    final sw = Stopwatch()..start();
     final client = HttpClient();
     _client = client;
     try {
@@ -228,9 +283,14 @@ class NovelAiApi {
           .then((b) => b.takeBytes());
       if (resp.statusCode != 200) {
         final detail = utf8.decode(bytes, allowMalformed: true);
-        throw Exception(
-            '生成失败 HTTP ${resp.statusCode} ${detail.length > 200 ? detail.substring(0, 200) : detail}');
+        AppLog.instance.error('生成',
+            '$kind 失败 HTTP ${resp.statusCode} 耗时 ${sw.elapsedMilliseconds}ms ${detail.length > 200 ? detail.substring(0, 200) : detail}');
+        throw ApiException(
+            '生成失败 HTTP ${resp.statusCode} ${detail.length > 200 ? detail.substring(0, 200) : detail}',
+            statusCode: resp.statusCode);
       }
+      AppLog.instance.info('生成',
+          '$kind 成功 耗时 ${sw.elapsedMilliseconds}ms 返回 ${bytes.length} 字节');
       return extractFirstFromZip(bytes);
     } finally {
       client.close();

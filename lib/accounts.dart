@@ -3,6 +3,8 @@ import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 
+import 'api.dart';
+import 'app_log.dart';
 import 'drag_select.dart';
 
 import 'theme.dart';
@@ -67,6 +69,49 @@ class NovelAiAccount {
 
   @override
   String toString() => 'NovelAiAccount(id: $id, name: $name, token: $masked)';
+}
+
+/// 单个账号的订阅状态缓存（列表摘要 + 面板共用）。
+class AccountStatus {
+  final Subscription? sub;
+  final String? error;
+  final DateTime? updatedAt;
+  final bool loading;
+  const AccountStatus({this.sub, this.error, this.updatedAt, this.loading = false});
+
+  String get summary {
+    if (loading && sub == null) return '查询中…';
+    if (error != null && sub == null) return '查询失败：$error';
+    final s = sub;
+    if (s == null) return '尚未查询';
+    final t = updatedAt;
+    final time = t == null
+        ? ''
+        : ' · ${t.hour.toString().padLeft(2, '0')}:${t.minute.toString().padLeft(2, '0')} 查询';
+    final extra = s.purchasedPercent > 0
+        ? ' +${s.purchasedPercent.toStringAsFixed(0)}%'
+        : '';
+    return '${s.tierName} · Anlas ${s.anlas} · V5 ${s.usagePercent.toStringAsFixed(0)}%$extra$time';
+  }
+}
+
+/// 全部账号状态缓存，变更时通知监听者（账户面板/设置列表实时刷新）。
+class AccountStatusStore {
+  AccountStatusStore._();
+  static final AccountStatusStore instance = AccountStatusStore._();
+  final ValueNotifier<int> revision = ValueNotifier<int>(0);
+  final Map<String, AccountStatus> _map = {};
+
+  AccountStatus? of(String id) => _map[id];
+
+  void set(String id, AccountStatus status) {
+    _map[id] = status;
+    revision.value++;
+  }
+
+  void remove(String id) {
+    if (_map.remove(id) != null) revision.value++;
+  }
 }
 
 /// 多账号管理单例，持久化在 flutter_secure_storage：
@@ -164,6 +209,8 @@ class AccountManager {
     _accounts = <NovelAiAccount>[..._accounts, account];
     _activeId = account.id;
     await _persist();
+    AppLog.instance
+        .info('账户', '添加账号「${account.name}」Token ${account.masked}，已设为当前');
     return account;
   }
 
@@ -173,6 +220,7 @@ class AccountManager {
     if (_activeId == id) return;
     _activeId = id;
     await _persist();
+    AppLog.instance.info('账户', '切换到账号「${active?.name}」Token ${active?.masked}');
   }
 
   /// 删除账号；删的是当前账号时自动切到第一个，删光后当前为 null。
@@ -185,7 +233,9 @@ class AccountManager {
     if (wasActive) {
       _activeId = _accounts.isEmpty ? null : _accounts.first.id;
     }
+    AccountStatusStore.instance.remove(id);
     await _persist();
+    AppLog.instance.info('账户', '删除账号，剩余 ${_accounts.length} 个');
   }
 
   /// 更新某账号的 token；id 不存在时不做任何事。
@@ -394,11 +444,23 @@ class AccountSwitcher extends StatelessWidget {
                       ),
                     ),
                     const SizedBox(height: 1),
-                    Text(
-                      account.masked,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(fontSize: 11, color: _kGray),
+                    ValueListenableBuilder<int>(
+                      valueListenable:
+                          AccountStatusStore.instance.revision,
+                      builder: (context, _, __) {
+                        final status =
+                            AccountStatusStore.instance.of(account.id);
+                        final err = status?.error != null &&
+                            status?.sub == null;
+                        return Text(
+                          '${account.masked} · ${status?.summary ?? '尚未查询'}',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                              fontSize: 11,
+                              color: err ? AppColors.red : _kGray),
+                        );
+                      },
                     ),
                   ],
                 ),

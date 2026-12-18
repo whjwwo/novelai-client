@@ -14,6 +14,7 @@ import 'package:path_provider/path_provider.dart';
 import 'package:share_plus/share_plus.dart';
 
 import 'accounts.dart';
+import 'app_log.dart';
 import 'api.dart';
 import 'app_settings.dart';
 import 'codex.dart';
@@ -37,7 +38,20 @@ const Color kGray = AppColors.ink2;
 const Color kBg = AppColors.bg;
 const Color kCard = AppColors.fillSolid;
 
-void main() => runApp(const NovelAiApp());
+void main() {
+  runZonedGuarded(() async {
+    WidgetsFlutterBinding.ensureInitialized();
+    await AppLog.instance.init();
+    AppLog.instance.info('启动', 'NovelAI 客户端 v0.8.4 启动');
+    FlutterError.onError = (details) {
+      AppLog.instance.error('异常', 'FlutterError: ${details.exceptionAsString()}');
+      FlutterError.presentError(details);
+    };
+    runApp(const NovelAiApp());
+  }, (error, stack) {
+    AppLog.instance.error('异常', '未捕获异常: $error');
+  });
+}
 
 class NovelAiApp extends StatelessWidget {
   const NovelAiApp({super.key});
@@ -220,6 +234,9 @@ class _HomePageState extends State<HomePage> {
   int _batchTotal = 1;
   int _batchIndex = 0;
   bool _loadingSub = false;
+  String? _subError;
+  DateTime? _subUpdatedAt;
+  int _subSeq = 0;
 
   ModelOption _model = kModels.first;
   final _prompt = HighlightController(
@@ -307,7 +324,8 @@ class _HomePageState extends State<HomePage> {
       } catch (_) {}
     }
     if (mounted) setState(() {});
-    if (_token != null && _token!.isNotEmpty) _refreshSub();
+    AppLog.instance.info('账户', '已加载 ${AccountManager.instance.accounts.length} 个账号，当前「${AccountManager.instance.active?.name ?? '无'}」');
+    _refreshAllSubs();
   }
 
   Future<void> _saveIndex() async {
@@ -324,16 +342,80 @@ class _HomePageState extends State<HomePage> {
         .writeAsString(jsonEncode(data));
   }
 
+  /// 查询当前账号订阅。序号防竞态：切换账号后旧请求结果直接丢弃。
   Future<void> _refreshSub() async {
-    if (_token == null || _token!.isEmpty) return;
-    setState(() => _loadingSub = true);
+    final account = AccountManager.instance.active;
+    if (account == null || account.token.isEmpty) {
+      if (mounted) {
+        setState(() {
+          _sub = null;
+          _subError = null;
+          _loadingSub = false;
+        });
+      }
+      return;
+    }
+    final seq = ++_subSeq;
+    final prev = AccountStatusStore.instance.of(account.id);
+    AccountStatusStore.instance.set(
+        account.id,
+        AccountStatus(
+            sub: prev?.sub, updatedAt: prev?.updatedAt, loading: true));
+    if (mounted) setState(() => _loadingSub = true);
     try {
-      final sub = await _api.subscription(_token!);
-      if (mounted) setState(() => _sub = sub);
+      final sub = await _api.subscription(account.token);
+      AccountStatusStore.instance.set(account.id,
+          AccountStatus(sub: sub, updatedAt: DateTime.now()));
+      if (!mounted || seq != _subSeq) return;
+      if (AccountManager.instance.activeId != account.id) return;
+      setState(() {
+        _sub = sub;
+        _subError = null;
+        _subUpdatedAt = DateTime.now();
+      });
     } catch (e) {
-      _toast('订阅查询失败：$e');
+      final msg = friendlyError(e);
+      AccountStatusStore.instance.set(
+          account.id,
+          AccountStatus(
+              sub: prev?.sub,
+              error: msg,
+              updatedAt: prev?.updatedAt));
+      if (!mounted || seq != _subSeq) return;
+      if (AccountManager.instance.activeId != account.id) return;
+      setState(() => _subError = msg);
+      _toast('账户状态查询失败：$msg');
     } finally {
-      if (mounted) setState(() => _loadingSub = false);
+      if (mounted && seq == _subSeq) {
+        setState(() => _loadingSub = false);
+      }
+    }
+  }
+
+  /// 顺序查询全部账号状态（绝不并发），当前账号优先。
+  Future<void> _refreshAllSubs() async {
+    final accounts = AccountManager.instance.accounts;
+    if (accounts.isEmpty) return;
+    await _refreshSub();
+    for (final account in accounts) {
+      if (account.id == AccountManager.instance.activeId) continue;
+      final prev = AccountStatusStore.instance.of(account.id);
+      AccountStatusStore.instance.set(
+          account.id,
+          AccountStatus(
+              sub: prev?.sub, updatedAt: prev?.updatedAt, loading: true));
+      try {
+        final sub = await _api.subscription(account.token);
+        AccountStatusStore.instance.set(account.id,
+            AccountStatus(sub: sub, updatedAt: DateTime.now()));
+      } catch (e) {
+        AccountStatusStore.instance.set(
+            account.id,
+            AccountStatus(
+                sub: prev?.sub,
+                error: friendlyError(e),
+                updatedAt: prev?.updatedAt));
+      }
     }
   }
 
@@ -819,7 +901,11 @@ class _HomePageState extends State<HomePage> {
                 _token == null || _token!.isEmpty
                     ? '未登录'
                     : sub == null
-                        ? (_loadingSub ? '…' : '—')
+                        ? (_loadingSub
+                            ? '查询中…'
+                            : _subError != null
+                                ? '查询失败'
+                                : '—')
                         : '${sub.anlas}',
                 style: const TextStyle(
                     fontSize: 12.5,
@@ -2084,7 +2170,9 @@ class _HomePageState extends State<HomePage> {
         );
       },
       pageBuilder: (sheetContext, anim, secondary) => StatefulBuilder(
-        builder: (context, setSheet) {
+        builder: (context, setSheet) => ValueListenableBuilder<int>(
+          valueListenable: AccountStatusStore.instance.revision,
+          builder: (context, _, __) {
           final sub = _sub;
           final active = AccountManager.instance.active;
           final media = MediaQuery.of(context);
@@ -2180,10 +2268,7 @@ class _HomePageState extends State<HomePage> {
                           fixedSize: const Size(34, 34),
                           minimumSize: const Size(34, 34),
                           padding: EdgeInsets.zero),
-                      onPressed: () {
-                        _refreshSub();
-                        setSheet(() {});
-                      },
+                      onPressed: () => _refreshAllSubs(),
                       icon: const Icon(Icons.refresh, size: 17, color: kGray)),
                 ]),
                 if (AccountManager.instance.accounts.isNotEmpty) ...[
@@ -2193,9 +2278,11 @@ class _HomePageState extends State<HomePage> {
                     activeId: AccountManager.instance.activeId,
                     onSwitch: (id) async {
                       await AccountManager.instance.switchTo(id);
-                      setState(() => _sub = null);
-                      setSheet(() {});
-                      _refreshSub();
+                      setState(() {
+                        _sub = null;
+                        _subError = null;
+                      });
+                      _refreshAllSubs();
                     },
                     onAdd: () async {
                       Navigator.pop(sheetContext);
@@ -2203,9 +2290,11 @@ class _HomePageState extends State<HomePage> {
                     },
                     onDelete: (account) async {
                       await AccountManager.instance.remove(account.id);
-                      setState(() => _sub = null);
-                      setSheet(() {});
-                      _refreshSub();
+                      setState(() {
+                        _sub = null;
+                        _subError = null;
+                      });
+                      _refreshAllSubs();
                       _toast('已删除账号「${account.name}」');
                     },
                   ),
@@ -2224,6 +2313,49 @@ class _HomePageState extends State<HomePage> {
                   ),
                 ],
                 const SizedBox(height: 16),
+                if (active != null && sub == null) ...[
+                  Container(
+                    width: double.infinity,
+                    padding: const EdgeInsets.symmetric(
+                        horizontal: 16, vertical: 14),
+                    decoration: BoxDecoration(
+                      color: _subError != null
+                          ? AppColors.red.withOpacity(0.07)
+                          : const Color(0xA8FFFFFF),
+                      borderRadius: BorderRadius.circular(20),
+                      border: Border.all(
+                          color: _subError != null
+                              ? AppColors.red.withOpacity(0.25)
+                              : const Color(0xBFFFFFFF)),
+                    ),
+                    child: _loadingSub
+                        ? const Row(children: [
+                            SizedBox(
+                                width: 16,
+                                height: 16,
+                                child: CircularProgressIndicator(
+                                    strokeWidth: 2, color: kBlue)),
+                            SizedBox(width: 10),
+                            Text('正在查询账户状态…',
+                                style: TextStyle(fontSize: 13.5)),
+                          ])
+                        : Row(children: [
+                            const Icon(Icons.error_outline,
+                                size: 18, color: AppColors.red),
+                            const SizedBox(width: 8),
+                            Expanded(
+                                child: Text(
+                                    _subError ?? '账户状态尚未查询',
+                                    style: const TextStyle(
+                                        fontSize: 13, height: 1.4))),
+                            TextButton(
+                              onPressed: () => _refreshAllSubs(),
+                              child: const Text('重试'),
+                            ),
+                          ]),
+                  ),
+                  const SizedBox(height: 14),
+                ],
                 if (sub != null) ...[
                   Container(
                     width: double.infinity,
@@ -2275,6 +2407,16 @@ class _HomePageState extends State<HomePage> {
                       style: const TextStyle(color: kGray, fontSize: 11.5, height: 1.55),
                     ),
                   ),
+                  if (_subUpdatedAt != null) ...[
+                    const SizedBox(height: 4),
+                    Align(
+                      alignment: Alignment.centerLeft,
+                      child: Text(
+                        '上次查询 ${_subUpdatedAt!.hour.toString().padLeft(2, '0')}:${_subUpdatedAt!.minute.toString().padLeft(2, '0')}:${_subUpdatedAt!.second.toString().padLeft(2, '0')}${_loadingSub ? ' · 刷新中…' : ''}',
+                        style: const TextStyle(color: kGray, fontSize: 11),
+                      ),
+                    ),
+                  ],
                 ],
                 const SizedBox(height: 8),
                 Row(children: [
@@ -2307,7 +2449,8 @@ class _HomePageState extends State<HomePage> {
               ),
             ),
           );
-        },
+          },
+        ),
       ),
     );
   }
@@ -2382,8 +2525,11 @@ class _HomePageState extends State<HomePage> {
                 ),
                 child: SettingsPage(
           onAccountsChanged: () {
-            setState(() => _sub = null);
-            _refreshSub();
+            setState(() {
+              _sub = null;
+              _subError = null;
+            });
+            _refreshAllSubs();
           },
           onSettingsChanged: () {
             setState(() {
@@ -3923,10 +4069,22 @@ class _SettingsPageState extends State<SettingsPage> {
             const Text('API Key 只保存在本机安全存储，界面不回显。默认分级 Safe，可在图库页切换。',
                 style: TextStyle(fontSize: 12, color: kGray)),
           ]),
+          _section('日志', innerPadding: const EdgeInsets.fromLTRB(16, 14, 16, 14), children: [
+            ListTile(
+              contentPadding: EdgeInsets.zero,
+              leading: const Icon(Icons.receipt_long_outlined, color: kBlue),
+              title: const Text('查看 / 导出日志', style: TextStyle(fontSize: 15)),
+              subtitle: const Text('记录账户查询、生成与错误，可导出发给开发者修复；不含 Token 原文',
+                  style: TextStyle(fontSize: 12, color: kGray)),
+              trailing: const Icon(Icons.chevron_right, color: kGray),
+              onTap: () => Navigator.push(context,
+                  MaterialPageRoute(builder: (_) => const LogPage())),
+            ),
+          ]),
           _section('关于', innerPadding: const EdgeInsets.fromLTRB(16, 14, 16, 14), children: [
             const ListTile(
               contentPadding: EdgeInsets.zero,
-              title: Text('NovelAI 客户端 v0.8.2'),
+              title: Text('NovelAI 客户端 v0.8.4'),
               subtitle: Text(
                   '仓库：github.com/whjwwo/novelai-client\n数据源致谢：ffdkj Danbooru 中英对照表（MIT）、AgIzT NovelAI-Tag 法典（用户自行下载）、Danbooru、Gelbooru'),
             ),

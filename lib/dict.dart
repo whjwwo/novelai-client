@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'dart:io';
+import 'app_log.dart';
 
 import 'package:path_provider/path_provider.dart';
 import 'package:sqflite/sqflite.dart';
@@ -91,6 +92,7 @@ class DictManager {
       req.headers.set('User-Agent', 'NovelAI-Client-Flutter/0.2');
       final resp = await req.close().timeout(const Duration(seconds: 60));
       if (resp.statusCode != 200) {
+        AppLog.instance.error('词典', '完整词典下载失败 HTTP ${resp.statusCode}');
         throw Exception('下载失败 HTTP ${resp.statusCode}');
       }
       final total = resp.contentLength;

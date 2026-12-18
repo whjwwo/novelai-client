@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'dart:io';
+import 'app_log.dart';
 
 import 'package:path_provider/path_provider.dart';
 
@@ -116,6 +117,7 @@ class CodexManager {
       req.headers.set('User-Agent', 'NovelAI-Client-Flutter/0.3');
       final resp = await req.close().timeout(const Duration(seconds: 60));
       if (resp.statusCode != 200) {
+        AppLog.instance.error('法典', '下载失败 HTTP ${resp.statusCode}');
         throw Exception('下载失败 HTTP ${resp.statusCode}');
       }
       final text = await resp.transform(utf8.decoder).join();
