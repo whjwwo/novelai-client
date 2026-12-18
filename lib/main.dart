@@ -55,7 +55,7 @@ void main() {
   runZonedGuarded(() async {
     WidgetsFlutterBinding.ensureInitialized();
     await AppLog.instance.init();
-    AppLog.instance.info('启动', '水苍玉 v0.8.40 启动');
+    AppLog.instance.info('启动', '水苍玉 v0.8.41 启动');
     _startFrameMonitor();
     FlutterError.onError = (details) {
       AppLog.instance
@@ -8061,7 +8061,7 @@ class _SettingsPageState extends State<SettingsPage> with WidgetsBindingObserver
                 ],
                 const ListTile(
                   contentPadding: EdgeInsets.zero,
-                  title: Text('水苍玉 v0.8.40'),
+                  title: Text('水苍玉 v0.8.41'),
                   subtitle: Text(
                       '仓库：github.com/whjwwo/novelai-client\n数据源致谢：ffdkj Danbooru 中英对照表（MIT）、amenorira danbooru-tags-data-zh 中文标签库、mozillazg pinyin-data 拼音数据、skywind3000 ECDICT 英汉词典、AgIzT NovelAI-Tag 法典（用户自行下载）、Danbooru、Gelbooru'),
                 ),
@@ -9062,6 +9062,56 @@ class _ImageDetailPageState extends State<ImageDetailPage> {
     );
   }
 
+  /// 可长按选择的提示词块：长按拖选复制片段，右上角一键复制整段。
+  Widget _copyablePrompt(String label, String text,
+      {bool collapsed = false, Color labelColor = kGray}) {
+    return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      Row(children: [
+        Text(label,
+            style: TextStyle(
+                fontSize: 12, fontWeight: FontWeight.w600, color: labelColor)),
+        const Spacer(),
+        GestureDetector(
+          onTap: () {
+            Clipboard.setData(ClipboardData(text: text));
+            showTopToast(context, '$label已复制');
+          },
+          behavior: HitTestBehavior.opaque,
+          child: Container(
+            padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
+            decoration: BoxDecoration(
+              color: kBlue.withOpacity(0.08),
+              borderRadius: BorderRadius.circular(99),
+            ),
+            child: const Row(mainAxisSize: MainAxisSize.min, children: [
+              Icon(Icons.copy_outlined, size: 13, color: kBlue),
+              SizedBox(width: 4),
+              Text('复制整段',
+                  style: TextStyle(
+                      fontSize: 11.5,
+                      fontWeight: FontWeight.w600,
+                      color: kBlue)),
+            ]),
+          ),
+        ),
+      ]),
+      const SizedBox(height: 4),
+      TextSelectionTheme(
+        data: TextSelectionThemeData(
+          selectionColor: kBlue.withOpacity(0.25),
+          cursorColor: kBlue,
+          selectionHandleColor: kBlue,
+        ),
+        child: SelectableText(
+          text,
+          maxLines: collapsed ? 2 : null,
+          style: const TextStyle(
+              fontFamily: 'monospace', fontSize: 13, height: 1.55, color: kGray),
+        ),
+      ),
+    ]);
+  }
+
   /// 超分擦除图：回读文件实际元数据展示擦除效果，
   /// 与本地记录的原图提示词区分标注。
   Widget _strippedMetaSection(GenImage im) {
@@ -9083,33 +9133,26 @@ class _ImageDetailPageState extends State<ImageDetailPage> {
           body = Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                const Text('擦除后显示（自定义元数据）',
+                const Text('擦除后显示（自定义元数据）· 长按可选择复制',
                     style: TextStyle(
                         fontSize: 12,
                         fontWeight: FontWeight.w600,
                         color: kBlue)),
-                const SizedBox(height: 4),
-                Text(
-                  data.positive.isEmpty ? '正面：（空）' : '正面：${data.positive}',
-                  maxLines: _expanded ? null : 2,
-                  overflow: _expanded ? null : TextOverflow.ellipsis,
-                  style: const TextStyle(
-                      fontFamily: 'monospace',
-                      fontSize: 13,
-                      height: 1.55,
-                      color: kGray),
-                ),
-                if (_expanded)
-                  Text(
-                    data.negative.isEmpty
-                        ? '负面：（空）'
-                        : '负面：${data.negative}',
-                    style: const TextStyle(
-                        fontFamily: 'monospace',
-                        fontSize: 12.5,
-                        height: 1.5,
-                        color: kGray),
-                  ),
+                const SizedBox(height: 6),
+                if (data.positive.isEmpty)
+                  const Text('正面：（空）',
+                      style: TextStyle(fontSize: 13, color: kGray))
+                else
+                  _copyablePrompt('正面', data.positive,
+                      collapsed: !_expanded, labelColor: kBlue),
+                if (_expanded) ...[
+                  const SizedBox(height: 8),
+                  if (data.negative.isEmpty)
+                    const Text('负面：（空）',
+                        style: TextStyle(fontSize: 13, color: kGray))
+                  else
+                    _copyablePrompt('负面', data.negative, labelColor: kBlue),
+                ],
               ]);
         }
         return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
@@ -9128,20 +9171,16 @@ class _ImageDetailPageState extends State<ImageDetailPage> {
                     fontSize: 12,
                     fontWeight: FontWeight.w600,
                     color: kGray)),
-            const SizedBox(height: 4),
-            Text(im.prompt,
-                style: const TextStyle(
-                    fontFamily: 'monospace',
-                    fontSize: 12.5,
-                    height: 1.5,
-                    color: kGray)),
-            if (im.uc.isNotEmpty)
-              Text('负面：${im.uc}',
-                  style: const TextStyle(
-                      fontFamily: 'monospace',
-                      fontSize: 12.5,
-                      height: 1.5,
-                      color: kGray)),
+            const SizedBox(height: 6),
+            _copyablePrompt('正面', im.prompt),
+            if (im.uc.isNotEmpty) ...[
+              const SizedBox(height: 8),
+              _copyablePrompt('负面', im.uc),
+            ],
+            if (im.charPrompt.isNotEmpty) ...[
+              const SizedBox(height: 8),
+              _copyablePrompt('角色', im.charPrompt),
+            ],
           ],
         ]);
       },
@@ -9280,16 +9319,8 @@ class _ImageDetailPageState extends State<ImageDetailPage> {
                   if (im.kind == '超分' && im.stripped)
                     _strippedMetaSection(im)
                   else if (im.prompt.isNotEmpty) ...[
-                    Text(
-                      im.prompt,
-                      maxLines: _expanded ? null : 2,
-                      overflow: _expanded ? null : TextOverflow.ellipsis,
-                      style: const TextStyle(
-                          fontFamily: 'monospace',
-                          fontSize: 13,
-                          height: 1.55,
-                          color: kGray),
-                    ),
+                    _copyablePrompt('正面提示词 · 长按可选择复制', im.prompt,
+                        collapsed: !_expanded),
                     const SizedBox(height: 4),
                     GestureDetector(
                       onTap: () => setState(() => _expanded = !_expanded),
@@ -9301,12 +9332,11 @@ class _ImageDetailPageState extends State<ImageDetailPage> {
                     ),
                     if (_expanded && im.uc.isNotEmpty) ...[
                       const SizedBox(height: 8),
-                      Text('负面：${im.uc}',
-                          style: const TextStyle(
-                              fontFamily: 'monospace',
-                              fontSize: 12.5,
-                              height: 1.5,
-                              color: kGray)),
+                      _copyablePrompt('负面', im.uc),
+                    ],
+                    if (_expanded && im.charPrompt.isNotEmpty) ...[
+                      const SizedBox(height: 8),
+                      _copyablePrompt('角色', im.charPrompt),
                     ],
                   ] else
                     const Text('无提示词元数据（外部图片）',
