@@ -614,16 +614,20 @@ class _HomePageState extends State<HomePage> {
           Positioned.fill(
             child: img == null
                 ? Container(color: kCard)
-                : ImageFiltered(
-                    imageFilter: ui.ImageFilter.blur(sigmaX: 20, sigmaY: 20),
-                    child: Image.file(File(img.path), fit: BoxFit.cover, cacheWidth: 900),
+                : RepaintBoundary(
+                    child: ImageFiltered(
+                      imageFilter:
+                          ui.ImageFilter.blur(sigmaX: 14, sigmaY: 14),
+                      child: Image.file(File(img.path),
+                          fit: BoxFit.cover, cacheWidth: 360),
+                    ),
                   ),
           ),
           Positioned.fill(child: Container(color: Colors.white.withOpacity(0.5))),
           SafeArea(
             child: Column(
               children: [
-                if (!_immersive) _topBar(),
+                if (!_immersive) RepaintBoundary(child: _topBar()),
                 Expanded(
                   child: GestureDetector(
                     onHorizontalDragEnd: (d) {
@@ -657,19 +661,17 @@ class _HomePageState extends State<HomePage> {
                                   borderRadius: BorderRadius.circular(20),
                                   boxShadow: const [
                                     BoxShadow(
-                                        color: Color(0x14000000),
-                                        blurRadius: 8,
-                                        offset: Offset(0, 2)),
-                                    BoxShadow(
-                                        color: Color(0x2E000000),
-                                        blurRadius: 56,
-                                        offset: Offset(0, 24)),
+                                        color: Color(0x24000000),
+                                        blurRadius: 28,
+                                        offset: Offset(0, 12)),
                                   ],
                                 ),
-                                child: ClipRRect(
-                                  borderRadius: BorderRadius.circular(20),
-                                  child: Image.file(File(img.path),
-                                      fit: BoxFit.contain),
+                                child: RepaintBoundary(
+                                  child: ClipRRect(
+                                    borderRadius: BorderRadius.circular(20),
+                                    child: Image.file(File(img.path),
+                                        fit: BoxFit.contain, cacheWidth: 1080),
+                                  ),
                                 ),
                               ),
                             ),
@@ -696,7 +698,7 @@ class _HomePageState extends State<HomePage> {
                   ),
                 if (!_immersive) _infoRow(),
                 if (!_immersive && _settings.showDots) _dots(),
-                if (!_immersive) _bottomBar(),
+                if (!_immersive) RepaintBoundary(child: _bottomBar()),
               ],
             ),
           ),
@@ -710,8 +712,8 @@ class _HomePageState extends State<HomePage> {
     return GestureDetector(
       onTap: onTap,
       child: Frosted(
-        blur: 20,
-        color: const Color(0xADFFFFFF),
+        blur: 8,
+        color: const Color(0xD9FFFFFF),
         borderRadius: BorderRadius.circular(99),
         shadows: const [
           BoxShadow(
@@ -849,8 +851,8 @@ class _HomePageState extends State<HomePage> {
           GestureDetector(
             onTap: _openSettings,
             child: const Frosted(
-              blur: 20,
-              color: Color(0xADFFFFFF),
+              blur: 8,
+              color: Color(0xD9FFFFFF),
               borderRadius: BorderRadius.all(Radius.circular(99)),
               shadows: [
                 BoxShadow(
@@ -1026,8 +1028,8 @@ class _HomePageState extends State<HomePage> {
             Positioned(
               bottom: 38,
               child: Frosted(
-                blur: 22,
-                color: const Color(0xD1FFFFFF),
+                blur: 8,
+                color: const Color(0xEBFFFFFF),
                 borderRadius: BorderRadius.circular(16),
                 shadows: AppShadow.md,
                 child: Padding(
@@ -1036,7 +1038,10 @@ class _HomePageState extends State<HomePage> {
                     ClipRRect(
                       borderRadius: BorderRadius.circular(10),
                       child: Image.file(File(_images[preview].path),
-                          width: 42, height: 52, fit: BoxFit.cover),
+                          width: 42,
+                          height: 52,
+                          fit: BoxFit.cover,
+                          cacheWidth: 126),
                     ),
                     const SizedBox(width: 10),
                     Text('${preview + 1}',
@@ -1167,10 +1172,10 @@ class _HomePageState extends State<HomePage> {
           GestureDetector(
             onTap: () => setState(() => _funcOpen = !_funcOpen),
             child: Frosted(
-              blur: 24,
+              blur: 8,
               color: _funcOpen
                   ? kBlue.withOpacity(0.13)
-                  : const Color(0xBDFFFFFF),
+                  : const Color(0xE0FFFFFF),
               borderRadius: BorderRadius.circular(99),
               shadows: AppShadow.md,
               child: SizedBox(
@@ -1184,8 +1189,8 @@ class _HomePageState extends State<HomePage> {
           const SizedBox(width: 12),
           Expanded(
             child: Frosted(
-              blur: 24,
-              color: const Color(0xBDFFFFFF),
+              blur: 8,
+              color: const Color(0xE0FFFFFF),
               borderRadius: BorderRadius.circular(24),
               shadows: AppShadow.md,
               child: Container(
@@ -1270,7 +1275,7 @@ class _HomePageState extends State<HomePage> {
                     for (var i = 0; i < items.length; i++)
                       TweenAnimationBuilder<double>(
                         tween: Tween(begin: 0, end: 1),
-                        duration: Duration(milliseconds: 560 + i * 45),
+                        duration: Duration(milliseconds: 340 + i * 35),
                         curve: AppMotion.fluidSpring,
                         builder: (context, v, child) => Opacity(
                           opacity: v.clamp(0, 1),
@@ -1285,8 +1290,8 @@ class _HomePageState extends State<HomePage> {
                               items[i].$3();
                             },
                             child: Frosted(
-                              blur: 26,
-                              color: const Color(0xCCFFFFFF),
+                              blur: 8,
+                              color: const Color(0xE6FFFFFF),
                               borderRadius: BorderRadius.circular(99),
                               shadows: AppShadow.md,
                               child: Container(
@@ -1432,7 +1437,7 @@ class _HomePageState extends State<HomePage> {
       context: context,
       barrierDismissible: false,
       barrierColor: const Color(0x40000000),
-      transitionDuration: const Duration(milliseconds: 420),
+      transitionDuration: const Duration(milliseconds: 340),
       pageBuilder: (context, animation, secondary) => Padding(
         padding: const EdgeInsets.fromLTRB(8, 44, 8, 8),
         child: ClipRRect(
@@ -1587,7 +1592,7 @@ class _HomePageState extends State<HomePage> {
                     onTap: () => Navigator.pop(context, img.path),
                     child: ClipRRect(
                       borderRadius: BorderRadius.circular(10),
-                      child: Image.file(File(img.path), fit: BoxFit.cover, cacheWidth: 900),
+                      child: Image.file(File(img.path), fit: BoxFit.cover, cacheWidth: 480),
                     ),
                   );
                 },
@@ -1655,8 +1660,8 @@ class _HomePageState extends State<HomePage> {
                           )
                         : ClipRRect(
                             borderRadius: BorderRadius.circular(16),
-                            child:
-                                Image.file(File(cfg.path), fit: BoxFit.cover),
+                            child: Image.file(File(cfg.path),
+                                fit: BoxFit.cover, cacheWidth: 720),
                           ),
                   ),
                 ),
@@ -1840,7 +1845,7 @@ class _HomePageState extends State<HomePage> {
           ClipRRect(
             borderRadius: BorderRadius.circular(10),
             child: Image.file(File(r.path),
-                width: 54, height: 68, fit: BoxFit.cover),
+                width: 54, height: 68, fit: BoxFit.cover, cacheWidth: 162),
           ),
           const SizedBox(width: 12),
           Expanded(
@@ -2060,7 +2065,7 @@ class _HomePageState extends State<HomePage> {
       barrierDismissible: true,
       barrierLabel: '关闭账户',
       barrierColor: AppColors.ink.withOpacity(0.14),
-      transitionDuration: const Duration(milliseconds: 520),
+      transitionDuration: const Duration(milliseconds: 360),
       transitionBuilder: (context, anim, secondary, child) {
         final curved =
             CurvedAnimation(parent: anim, curve: AppMotion.fluidSpring);
@@ -2096,19 +2101,15 @@ class _HomePageState extends State<HomePage> {
                     maxHeight: media.size.height - media.padding.top - 178,
                   ),
                   child: Frosted(
-                    blur: 44,
-                    color: const Color(0xB8FFFFFF),
+                    blur: 6,
+                    color: const Color(0xF2FFFFFF),
                     borderRadius: BorderRadius.circular(28),
                     border: Border.all(color: const Color(0xA6FFFFFF)),
                     shadows: const [
                       BoxShadow(
-                          color: Color(0x0F000000),
-                          blurRadius: 14,
-                          offset: Offset(0, 4)),
-                      BoxShadow(
-                          color: Color(0x38000000),
-                          blurRadius: 72,
-                          offset: Offset(0, 32)),
+                          color: Color(0x2E000000),
+                          blurRadius: 36,
+                          offset: Offset(0, 16)),
                     ],
                     child: SingleChildScrollView(
                       padding: const EdgeInsets.fromLTRB(18, 18, 18, 18),
@@ -2360,10 +2361,10 @@ class _HomePageState extends State<HomePage> {
           child: ClipRRect(
             borderRadius: BorderRadius.circular(28),
             child: BackdropFilter(
-              filter: ui.ImageFilter.blur(sigmaX: 16, sigmaY: 16),
+              filter: ui.ImageFilter.blur(sigmaX: 6, sigmaY: 6),
               child: Container(
                 decoration: BoxDecoration(
-                  color: Colors.white.withOpacity(0.82),
+                  color: Colors.white.withOpacity(0.93),
                   borderRadius: BorderRadius.circular(28),
                   border: Border.all(color: Colors.white.withOpacity(0.62)),
                   boxShadow: [
@@ -2373,9 +2374,9 @@ class _HomePageState extends State<HomePage> {
                       offset: const Offset(0, 4),
                     ),
                     BoxShadow(
-                      color: Colors.black.withOpacity(0.20),
-                      blurRadius: 72,
-                      offset: const Offset(0, 32),
+                      color: Colors.black.withOpacity(0.16),
+                      blurRadius: 36,
+                      offset: const Offset(0, 16),
                     ),
                   ],
                 ),
@@ -2749,7 +2750,7 @@ class _HomePageState extends State<HomePage> {
               child: Container(
                 height: sheetHeight,
                 decoration: const BoxDecoration(
-                  color: Color(0xDBFFFFFF),
+                  color: Color(0xF2FFFFFF),
                   borderRadius: BorderRadius.vertical(top: Radius.circular(22)),
                   boxShadow: AppShadow.sheet,
                 ),
@@ -3023,7 +3024,7 @@ class _HomePageState extends State<HomePage> {
                           onLongPress: () =>
                               setSheet(() => floatHidden = true),
                           child: AnimatedContainer(
-                            duration: const Duration(milliseconds: 520),
+                            duration: const Duration(milliseconds: 340),
                             curve: AppMotion.fluidSpring,
                             width: floatBig
                                 ? media.size.width * 0.62
@@ -3035,13 +3036,9 @@ class _HomePageState extends State<HomePage> {
                                   width: 1.5),
                               boxShadow: const [
                                 BoxShadow(
-                                    color: Color(0x42000000),
-                                    blurRadius: 38,
-                                    offset: Offset(0, 14)),
-                                BoxShadow(
-                                    color: Color(0x29000000),
-                                    blurRadius: 10,
-                                    offset: Offset(0, 3)),
+                                    color: Color(0x33000000),
+                                    blurRadius: 20,
+                                    offset: Offset(0, 8)),
                               ],
                             ),
                             child: ClipRRect(
@@ -3049,7 +3046,7 @@ class _HomePageState extends State<HomePage> {
                               child: Opacity(
                                 opacity: showCompletion ? 0.8 : 1,
                                 child: Image.file(File(img.path),
-                                  fit: BoxFit.cover),
+                                    fit: BoxFit.cover, cacheWidth: 480),
                               ),
                             ),
                           ),
@@ -4068,7 +4065,7 @@ class _GalleryPageState extends State<GalleryPage> {
       for (final img in images)
         Padding(
           padding: const EdgeInsets.only(bottom: 10),
-          child: _galleryCard(img),
+          child: RepaintBoundary(child: _galleryCard(img)),
         ),
     ]);
   }
@@ -4114,7 +4111,7 @@ class _GalleryPageState extends State<GalleryPage> {
             aspectRatio: aspect,
             child: Stack(children: [
               Positioned.fill(
-                child: Image.file(File(img.path), fit: BoxFit.cover, cacheWidth: 900),
+                child: Image.file(File(img.path), fit: BoxFit.cover, cacheWidth: 600),
               ),
               // 左下比例尺寸胶囊（原型）+ 功能角标叠在其上
               Positioned(
@@ -4872,7 +4869,7 @@ class _ImageDetailPageState extends State<ImageDetailPage> {
                     ),
                     child: ClipRRect(
                       borderRadius: BorderRadius.circular(20),
-                      child: Image.file(File(e.path), fit: BoxFit.cover, cacheWidth: 600),
+                      child: Image.file(File(e.path), fit: BoxFit.cover, cacheWidth: 1080),
                     ),
                   ),
                 );

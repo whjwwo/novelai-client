@@ -531,6 +531,7 @@ class _ExplorePageState extends State<ExplorePage> {
                   child: Image.network(
                     p.previewUrl,
                     fit: BoxFit.cover,
+                    cacheWidth: 600,
                     headers: const {'User-Agent': 'NovelAI-Client-Flutter/0.2'},
                     errorBuilder: (_, __, ___) => Container(
                       color: _kCard,
@@ -704,6 +705,7 @@ class _BooruDetailPageState extends State<_BooruDetailPage> {
             child: Image.network(
               p.sampleUrl.isNotEmpty ? p.sampleUrl : p.previewUrl,
               fit: BoxFit.contain,
+              cacheWidth: 1080,
               headers: const {'User-Agent': 'NovelAI-Client-Flutter/0.2'},
               errorBuilder: (_, __, ___) => Container(
                 height: 240,

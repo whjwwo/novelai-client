@@ -295,7 +295,7 @@ class _StatsPageState extends State<StatsPage> {
                             borderRadius: BorderRadius.circular(14),
                             child: BackdropFilter(
                               filter:
-                                  ui.ImageFilter.blur(sigmaX: 14, sigmaY: 14),
+                                  ui.ImageFilter.blur(sigmaX: 8, sigmaY: 8),
                               child: Container(
                                 width: 124,
                                 padding: const EdgeInsets.symmetric(

@@ -71,9 +71,9 @@ class AppMotion {
   static const Curve toastSpring = Cubic(0.34, 1.28, 0.42, 1);
   static const Duration fast = Duration(milliseconds: 180);
   static const Duration normal = Duration(milliseconds: 300);
-  static const Duration sheet = Duration(milliseconds: 460);
-  static const Duration fluid = Duration(milliseconds: 560);
-  static const Duration dockShift = Duration(milliseconds: 580);
+  static const Duration sheet = Duration(milliseconds: 340);
+  static const Duration fluid = Duration(milliseconds: 380);
+  static const Duration dockShift = Duration(milliseconds: 380);
 }
 
 /// 原型阴影：--shadow-sm/md/lg 三档。
@@ -84,15 +84,13 @@ class AppShadow {
     BoxShadow(color: Color(0x0F000000), blurRadius: 16, offset: Offset(0, 4)),
   ];
   static const List<BoxShadow> md = [
-    BoxShadow(color: Color(0x0D000000), blurRadius: 6, offset: Offset(0, 2)),
-    BoxShadow(color: Color(0x1F000000), blurRadius: 40, offset: Offset(0, 16)),
+    BoxShadow(color: Color(0x1A000000), blurRadius: 20, offset: Offset(0, 8)),
   ];
   static const List<BoxShadow> lg = [
-    BoxShadow(color: Color(0x0F000000), blurRadius: 12, offset: Offset(0, 4)),
-    BoxShadow(color: Color(0x29000000), blurRadius: 64, offset: Offset(0, 28)),
+    BoxShadow(color: Color(0x24000000), blurRadius: 32, offset: Offset(0, 16)),
   ];
   static const List<BoxShadow> sheet = [
-    BoxShadow(color: Color(0x24000000), blurRadius: 48, offset: Offset(0, -12)),
+    BoxShadow(color: Color(0x1F000000), blurRadius: 24, offset: Offset(0, -8)),
   ];
 }
 
@@ -107,32 +105,38 @@ class Frosted extends StatelessWidget {
   const Frosted({
     super.key,
     required this.child,
-    this.blur = 16,
-    this.color = const Color(0xB3FFFFFF),
+    this.blur = 8,
+    this.color = const Color(0xD9FFFFFF),
     this.borderRadius = const BorderRadius.all(Radius.circular(20)),
     this.shadows,
     this.border,
   });
   @override
   Widget build(BuildContext context) {
-    return Container(
+    // 流畅度：独立绘制层隔离重绘；blur<=0 时纯实底不走 BackdropFilter
+    final inner = Container(
       decoration: BoxDecoration(
+        color: color,
         borderRadius: borderRadius,
-        boxShadow: shadows,
+        border: border ??
+            Border.all(color: const Color(0x9EFFFFFF), width: 1),
       ),
-      child: ClipRRect(
-        borderRadius: borderRadius,
-        child: BackdropFilter(
-          filter: ui.ImageFilter.blur(sigmaX: blur, sigmaY: blur),
-          child: Container(
-            decoration: BoxDecoration(
-              color: color,
-              borderRadius: borderRadius,
-              border: border ??
-                  Border.all(color: const Color(0x9EFFFFFF), width: 1),
-            ),
-            child: child,
-          ),
+      child: child,
+    );
+    return RepaintBoundary(
+      child: Container(
+        decoration: BoxDecoration(
+          borderRadius: borderRadius,
+          boxShadow: shadows,
+        ),
+        child: ClipRRect(
+          borderRadius: borderRadius,
+          child: blur <= 0
+              ? inner
+              : BackdropFilter(
+                  filter: ui.ImageFilter.blur(sigmaX: blur, sigmaY: blur),
+                  child: inner,
+                ),
         ),
       ),
     );
@@ -335,8 +339,8 @@ class _TopToastState extends State<_TopToast> {
               opacity: _shown ? 1 : 0,
               duration: const Duration(milliseconds: 260),
               child: Frosted(
-                blur: 16,
-                color: const Color(0xE6FFFFFF),
+                blur: 8,
+                color: const Color(0xF0FFFFFF),
                 borderRadius: BorderRadius.circular(99),
                 shadows: AppShadow.md,
                 child: Padding(
@@ -397,7 +401,7 @@ Future<T?> showFrostedPanel<T>(
     barrierDismissible: true,
     barrierLabel: '关闭',
     barrierColor: const Color(0x33000000),
-    transitionDuration: const Duration(milliseconds: 420),
+    transitionDuration: const Duration(milliseconds: 340),
     pageBuilder: (context, animation, secondary) {
       final media = MediaQuery.of(context);
       return Align(
@@ -409,8 +413,8 @@ Future<T?> showFrostedPanel<T>(
             constraints:
                 BoxConstraints(maxHeight: media.size.height * maxHeightFactor),
             child: Frosted(
-              blur: 18,
-              color: const Color(0xF2FFFFFF),
+              blur: 6,
+              color: const Color(0xF5FFFFFF),
               borderRadius: BorderRadius.circular(AppRadius.panel),
               shadows: AppShadow.lg,
               child: Material(
