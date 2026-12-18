@@ -1233,34 +1233,6 @@ class _ExplorePageState extends State<ExplorePage> {
             ),
           ]),
         ),
-        if (_sort == 'random' && !_favOnly)
-          Padding(
-            padding: const EdgeInsets.fromLTRB(16, 4, 16, 2),
-            child: Container(
-              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
-              decoration: BoxDecoration(
-                color: _kBlue.withOpacity(0.08),
-                borderRadius: BorderRadius.circular(14),
-                border: Border.all(color: _kBlue.withOpacity(0.20)),
-              ),
-              child: Row(children: [
-                const Icon(Icons.shuffle, size: 15, color: _kBlue),
-                const SizedBox(width: 7),
-                const Expanded(
-                  child: Text('随机刷图 · 下拉刷新换一批，带标签/分级组合随机',
-                      style: TextStyle(fontSize: 12.5, color: _kInk)),
-                ),
-                GestureDetector(
-                  onTap: _loading ? null : _refresh,
-                  child: const Text('换一批',
-                      style: TextStyle(
-                          fontSize: 12.5,
-                          fontWeight: FontWeight.w600,
-                          color: _kBlue)),
-                ),
-              ]),
-            ),
-          ),
         if (_favOnly || _pendingCount(_source) > 0)
           Padding(
             padding: const EdgeInsets.fromLTRB(16, 4, 16, 2),
@@ -2064,6 +2036,74 @@ class _DetailBodyState extends State<_DetailBody> {
   final ValueNotifier<bool> _zoomed = ValueNotifier(false);
   TapDownDetails? _doubleTapPos;
   Size _zoomViewport = Size.zero;
+  // 原始指针追踪捏合：详情图嵌在纵向 ListView + 横向 PageView 里，
+  // InteractiveViewer 的缩放手势会被两个滚动容器的拖动手势抢走竞技场，
+  // 且 _zoomed 变化重建列表会中途打断手势——双指捏合触发不了的根因。
+  // 改用 Listener 原始指针事件手动算缩放/平移，绕开竞技场；第二根
+  // 手指落下即锁定滚动与翻页。
+  final Map<int, Offset> _pointers = {};
+  double _pinchStartDist = 0;
+  Offset _pinchStartFocal = Offset.zero;
+  Matrix4 _pinchStartMatrix = Matrix4.identity();
+  Offset? _panLast;
+
+  void _onPointerDown(PointerDownEvent e) {
+    _pointers[e.pointer] = e.localPosition;
+    if (_pointers.length == 2) {
+      final pts = _pointers.values.toList();
+      _pinchStartDist = (pts[0] - pts[1]).distance;
+      _pinchStartFocal = (pts[0] + pts[1]) / 2;
+      _pinchStartMatrix = _zoom.value.clone();
+      _panLast = null;
+      _setZoomed(true); // 立即锁定 ListView 滚动与 PageView 翻页
+    } else if (_pointers.length == 1 && _zoomed.value) {
+      _panLast = e.localPosition;
+    }
+  }
+
+  void _onPointerMove(PointerMoveEvent e) {
+    if (!_pointers.containsKey(e.pointer)) return;
+    _pointers[e.pointer] = e.localPosition;
+    if (_pointers.length >= 2 && _pinchStartDist > 0) {
+      final pts = _pointers.values.take(2).toList();
+      final dist = (pts[0] - pts[1]).distance;
+      final focal = (pts[0] + pts[1]) / 2;
+      final startScale = _pinchStartMatrix.getMaxScaleOnAxis();
+      var target = startScale * dist / _pinchStartDist;
+      target = target.clamp(1.0, 4.0);
+      final ratio = target / startScale;
+      // 以捏合中心为锚缩放，并跟随中心移动
+      final m = Matrix4.identity()
+        ..translate(focal.dx, focal.dy)
+        ..scale(ratio)
+        ..translate(-_pinchStartFocal.dx, -_pinchStartFocal.dy)
+        ..multiply(_pinchStartMatrix);
+      _zoom.value = m;
+    } else if (_pointers.length == 1 && _zoomed.value && _panLast != null) {
+      final delta = e.localPosition - _panLast!;
+      _panLast = e.localPosition;
+      final m = _zoom.value.clone();
+      m.storage[12] += delta.dx;
+      m.storage[13] += delta.dy;
+      _zoom.value = m;
+    }
+  }
+
+  void _onPointerUp(PointerEvent e) {
+    _pointers.remove(e.pointer);
+    if (_pointers.length == 1 && _zoomed.value) {
+      _panLast = _pointers.values.first;
+    }
+    if (_pointers.isEmpty) {
+      _panLast = null;
+      final scale = _zoom.value.getMaxScaleOnAxis();
+      if (!scale.isFinite || scale <= 1.02) {
+        _resetZoom();
+      } else {
+        _clampZoom();
+      }
+    }
+  }
 
   void _setZoomed(bool z) {
     if (z != _zoomed.value) {
@@ -2181,6 +2221,7 @@ class _DetailBodyState extends State<_DetailBody> {
   }
 
   void _longPressMenu() {
+    if (_pointers.length > 1 || _zoomed.value) return; // 捏合/放大中不弹菜单
     final p = widget.post;
     showModalBottomSheet<void>(
       context: context,
@@ -2296,43 +2337,31 @@ class _DetailBodyState extends State<_DetailBody> {
                   height: h,
                   color: _kCard,
                   child: Stack(children: [
-                    GestureDetector(
+                    Listener(
                       behavior: HitTestBehavior.opaque,
-                      onDoubleTapDown: (d) => _doubleTapPos = d,
-                      onDoubleTap: _toggleZoom,
-                      onLongPress: zoomed ? null : _longPressMenu,
-                      child: InteractiveViewer(
-                        transformationController: _zoom,
-                        minScale: 1,
-                        maxScale: 4,
-                        panEnabled: true,
-                        scaleEnabled: true,
-                        boundaryMargin: const EdgeInsets.all(80),
-                        onInteractionUpdate: (_) {
-                          final scale = _zoom.value.getMaxScaleOnAxis();
-                          if (!scale.isFinite || scale <= 0) {
-                            AppLog.instance
-                                .warn('灵感图库', '详情缩放矩阵异常，已复位');
-                            _resetZoom();
-                            return;
-                          }
-                          _setZoomed(scale > 1.02);
-                        },
-                        onInteractionEnd: (_) {
-                          final scale = _zoom.value.getMaxScaleOnAxis();
-                          if (!scale.isFinite || scale <= 1.02) {
-                            _resetZoom();
-                          } else {
-                            _clampZoom();
-                          }
-                        },
-                        child: BooruImage(
-                          post: p,
-                          detail: true,
-                          fit: BoxFit.cover,
-                          width: w,
-                          height: h,
-                          cacheWidth: 1080,
+                      onPointerDown: _onPointerDown,
+                      onPointerMove: _onPointerMove,
+                      onPointerUp: _onPointerUp,
+                      onPointerCancel: _onPointerUp,
+                      child: GestureDetector(
+                        behavior: HitTestBehavior.opaque,
+                        onDoubleTapDown: (d) => _doubleTapPos = d,
+                        onDoubleTap: _toggleZoom,
+                        onLongPress: _longPressMenu,
+                        child: AnimatedBuilder(
+                          animation: _zoom,
+                          builder: (c, child) => Transform(
+                            transform: _zoom.value,
+                            child: child,
+                          ),
+                          child: BooruImage(
+                            post: p,
+                            detail: true,
+                            fit: BoxFit.cover,
+                            width: w,
+                            height: h,
+                            cacheWidth: 1080,
+                          ),
                         ),
                       ),
                     ),
