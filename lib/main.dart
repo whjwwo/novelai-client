@@ -1659,9 +1659,9 @@ class _HomePageState extends State<HomePage> {
                 Text(label,
                     style: TextStyle(
                         color: Colors.white,
-                        fontSize: _generating ? 14.5 : 16,
+                        fontSize: _generating ? 14 : 15.5,
                         fontWeight: FontWeight.w600,
-                        letterSpacing: _generating ? 0.44 : 2.88)),
+                        letterSpacing: _generating ? 0.44 : 2.4)),
                 if (_generating && cancelMode == CancelMode.showText) ...[
                   const SizedBox(width: 10),
                   GestureDetector(
@@ -1684,7 +1684,7 @@ class _HomePageState extends State<HomePage> {
               Positioned(
                 left: 12,
                 right: 12,
-                bottom: 12,
+                bottom: 7,
                 child: LinearProgressIndicator(
                   value: _steps == 0 ? 0 : _genStep / _steps,
                   minHeight: 3,
@@ -1714,31 +1714,31 @@ class _HomePageState extends State<HomePage> {
               borderRadius: BorderRadius.circular(99),
               shadows: AppShadow.md,
               child: SizedBox(
-                width: 60,
-                height: 60,
+                width: 52,
+                height: 52,
                 child: Icon(_funcOpen ? Icons.close : Icons.auto_fix_high,
-                    color: kBlue, size: 24),
+                    color: kBlue, size: 22),
               ),
             ),
           ),
-          const SizedBox(width: 12),
+          const SizedBox(width: 10),
           Expanded(
             child: Frosted(
               blur: 8,
               color: AmbientTone.dock(tone),
-              borderRadius: BorderRadius.circular(24),
+              borderRadius: BorderRadius.circular(20),
               shadows: AppShadow.md,
               child: Container(
-                padding: const EdgeInsets.all(8),
+                padding: const EdgeInsets.all(6),
                 decoration: const BoxDecoration(),
                 child: Row(
                   children: [
                     Expanded(
                         child:
                             _dockButton(Icons.tune, '提示词', _openPromptSheet)),
-                    const SizedBox(width: 8),
-                    Expanded(flex: 3, child: _generateButton(height: 56)),
-                    const SizedBox(width: 8),
+                    const SizedBox(width: 6),
+                    Expanded(flex: 3, child: _generateButton(height: 48)),
+                    const SizedBox(width: 6),
                     Expanded(
                         child: _dockButton(
                             Icons.photo_library_outlined, '画廊', _openGallery)),
@@ -1756,19 +1756,19 @@ class _HomePageState extends State<HomePage> {
     return GestureDetector(
       onTap: onTap,
       child: Container(
-        height: 56,
+        height: 48,
         decoration: BoxDecoration(
           color: AppColors.fill,
-          borderRadius: BorderRadius.circular(16),
+          borderRadius: BorderRadius.circular(14),
         ),
         child: Column(
           mainAxisAlignment: MainAxisAlignment.center,
           children: [
-            Icon(icon, size: 20, color: AppColors.ink2),
-            const SizedBox(height: 4),
+            Icon(icon, size: 19, color: AppColors.ink2),
+            const SizedBox(height: 3),
             Text(label,
                 style: const TextStyle(
-                    fontSize: 12.5,
+                    fontSize: 12,
                     fontWeight: FontWeight.w600,
                     letterSpacing: 0.25,
                     color: kInk)),
@@ -1804,7 +1804,7 @@ class _HomePageState extends State<HomePage> {
             child: Align(
               alignment: Alignment.bottomLeft,
               child: Padding(
-                padding: const EdgeInsets.only(left: 16, bottom: 98),
+                padding: const EdgeInsets.only(left: 16, bottom: 86),
                 child: Column(
                   mainAxisSize: MainAxisSize.min,
                   crossAxisAlignment: CrossAxisAlignment.start,

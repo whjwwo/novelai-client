@@ -322,7 +322,7 @@ class _ExplorePageState extends State<ExplorePage> {
     if (remaining.isEmpty && mounted) _toast('收藏云同步已补齐');
   }
 
-  /// 手动同步：先补推待同步收藏，Danbooru 再拉云端收藏合并到本地。
+  /// 手动同步：先补推待同步收藏，再拉云端收藏合并到本地（双站）。
   Future<void> _manualSync(String source) async {
     if (_syncing) return;
     if (!_loggedInFor(source)) {
@@ -333,16 +333,19 @@ class _ExplorePageState extends State<ExplorePage> {
     try {
       await _retryPending();
       var added = 0;
-      if (source == 'danbooru') {
-        final cloud = await _api.fetchDanbooruFavorites(
-            login: _danLogin!, apiKey: _danKey!);
-        for (final post in cloud) {
-          if (!_isFav(post)) {
-            _favorites.add(post);
-            added++;
-          }
+      final cloud = source == 'danbooru'
+          ? await _api.fetchDanbooruFavorites(
+              login: _danLogin!, apiKey: _danKey!)
+          : await _api.fetchGelbooruFavorites(
+              userId: _gelUserId!, apiKey: _gelKey!);
+      for (final post in cloud) {
+        if (!_isFav(post)) {
+          _favorites.add(post);
+          added++;
         }
       }
+      AppLog.instance.info(
+          '灵感图库', '$source 云端收藏拉取 ${cloud.length} 张，本地新增 $added 张');
       _lastSync[source] = DateTime.now().toIso8601String();
       await _saveFavorites();
       AppLog.instance.info(
@@ -382,7 +385,8 @@ class _ExplorePageState extends State<ExplorePage> {
     if (mounted) setState(() {});
     _toast('${source == 'danbooru' ? 'Danbooru' : 'Gelbooru'} 登录成功');
     if (_source == source) _refresh();
-    _retryPending();
+    // 登录后自动同步一次，把云端收藏拉回本地
+    _manualSync(source);
     return true;
   }
 

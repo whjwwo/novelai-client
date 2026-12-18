@@ -228,32 +228,7 @@ class BooruApi {
       final data =
           await _getJson(Uri.https('gelbooru.com', '/index.php', params));
       final posts = (data is Map ? data['post'] : data) as List? ?? const [];
-      return posts.whereType<Map<String, dynamic>>().map((j) {
-        final all = _splitTags(j['tags']);
-        return BooruPost(
-          source: 'gelbooru',
-          id: (j['id'] as num).toInt(),
-          previewUrl: _gelPreview(j),
-          sampleUrl: normalizeBooruUrl(
-              (j['sample_url'] as String?)?.isNotEmpty == true
-                  ? j['sample_url']
-                  : j['file_url'],
-              'gelbooru'),
-          fileUrl: normalizeBooruUrl(j['file_url'], 'gelbooru'),
-          width: (j['width'] as num?)?.toInt() ?? 0,
-          height: (j['height'] as num?)?.toInt() ?? 0,
-          rating: (j['rating'] ?? 'general') as String,
-          score: (j['score'] as num?)?.toInt() ?? 0,
-          favCount: 0,
-          createdAt: _gelCreatedAt(j['created_at']),
-          // Gelbooru dapi 不分类型，全部归常规（详情可再查标签类型，v0.2 先如此）
-          artistTags: const [],
-          copyrightTags: const [],
-          characterTags: const [],
-          generalTags: all,
-          metaTags: const [],
-        );
-      }).toList();
+      return posts.whereType<Map<String, dynamic>>().map(_gelPost).toList();
     }
   }
 
@@ -327,6 +302,92 @@ class BooruApi {
               metaTags: _splitTags(j['tag_string_meta']),
             ))
         .toList();
+  }
+
+  /// 拉取 Gelbooru 云端收藏：dapi `s=favorite&id=<user_id>` 分页返回
+  /// 收藏记录（favorite=帖子 ID），再批量拉帖子详情合并。
+  /// 该接口分页有空洞（已删帖），故拉到空页为止，上限 50 页（5000 条）。
+  Future<List<BooruPost>> fetchGelbooruFavorites({
+    required String userId,
+    required String apiKey,
+  }) async {
+    final ids = <int>[];
+    final seen = <int>{};
+    for (var pid = 0; pid < 50; pid++) {
+      final data = await _getJson(Uri.https('gelbooru.com', '/index.php', {
+        'page': 'dapi',
+        's': 'favorite',
+        'q': 'index',
+        'json': '1',
+        'id': userId,
+        'limit': '100',
+        'pid': '$pid',
+        'api_key': apiKey,
+        'user_id': userId,
+      }));
+      final list =
+          (data is Map ? (data['favorite'] ?? data['post']) : data) as List? ??
+              const [];
+      if (list.isEmpty) break;
+      for (final e in list) {
+        final v = e is Map ? (e['favorite'] ?? e['post_id'] ?? e['id']) : e;
+        final id = v is num ? v.toInt() : int.tryParse('$v');
+        if (id != null && seen.add(id)) ids.add(id);
+      }
+      if (list.length < 100) break;
+    }
+    AppLog.instance.info('灵感图库', 'gelbooru 云端收藏记录 ${ids.length} 条');
+    if (ids.isEmpty) return const [];
+    // 批量拉详情：~id:a ~id:b OR 查询，每批 20；缺漏再逐个补。
+    final byId = <int, BooruPost>{};
+    for (var i = 0; i < ids.length; i += 20) {
+      final chunk = ids.sublist(i, i + 20 > ids.length ? ids.length : i + 20);
+      try {
+        final data = await _getJson(Uri.https('gelbooru.com', '/index.php', {
+          'page': 'dapi',
+          's': 'post',
+          'q': 'index',
+          'json': '1',
+          'limit': '100',
+          'tags': chunk.map((id) => '~id:$id').join(' '),
+          'api_key': apiKey,
+          'user_id': userId,
+        }));
+        final posts = (data is Map ? data['post'] : data) as List? ?? const [];
+        for (final j in posts.whereType<Map<String, dynamic>>()) {
+          final p = _gelPost(j);
+          byId[p.id] = p;
+        }
+      } catch (_) {
+        // 批量失败走逐个补拉
+      }
+      for (final id in chunk.where((id) => !byId.containsKey(id))) {
+        try {
+          final data =
+              await _getJson(Uri.https('gelbooru.com', '/index.php', {
+            'page': 'dapi',
+            's': 'post',
+            'q': 'index',
+            'json': '1',
+            'id': '$id',
+            'api_key': apiKey,
+            'user_id': userId,
+          }));
+          final posts =
+              (data is Map ? data['post'] : data) as List? ?? const [];
+          for (final j in posts.whereType<Map<String, dynamic>>()) {
+            final p = _gelPost(j);
+            byId[p.id] = p;
+          }
+        } catch (_) {
+          // 已删帖等单条失败跳过
+        }
+      }
+    }
+    final result = ids.where(byId.containsKey).map((id) => byId[id]!).toList();
+    AppLog.instance
+        .info('灵感图库', 'gelbooru 云端收藏详情拉取 ${result.length}/${ids.length} 张');
+    return result;
   }
 
   Future<Uint8List> downloadImage(String url) async {
@@ -420,6 +481,30 @@ class BooruApi {
     }
   }
 }
+
+BooruPost _gelPost(Map<String, dynamic> j) => BooruPost(
+      source: 'gelbooru',
+      id: (j['id'] as num).toInt(),
+      previewUrl: _gelPreview(j),
+      sampleUrl: normalizeBooruUrl(
+          (j['sample_url'] as String?)?.isNotEmpty == true
+              ? j['sample_url']
+              : j['file_url'],
+          'gelbooru'),
+      fileUrl: normalizeBooruUrl(j['file_url'], 'gelbooru'),
+      width: (j['width'] as num?)?.toInt() ?? 0,
+      height: (j['height'] as num?)?.toInt() ?? 0,
+      rating: (j['rating'] ?? 'general') as String,
+      score: (j['score'] as num?)?.toInt() ?? 0,
+      favCount: 0,
+      createdAt: _gelCreatedAt(j['created_at']),
+      // Gelbooru dapi 不分类型，全部归常规
+      artistTags: const [],
+      copyrightTags: const [],
+      characterTags: const [],
+      generalTags: _splitTags(j['tags']),
+      metaTags: const [],
+    );
 
 String _gelCreatedAt(dynamic v) {
   final n = v is num ? v.toInt() : int.tryParse('$v');
