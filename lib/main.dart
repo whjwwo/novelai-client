@@ -16,6 +16,7 @@ import 'package:share_plus/share_plus.dart';
 
 import 'accounts.dart';
 import 'artist_tray.dart';
+import 'background_gen.dart';
 import 'booru.dart';
 import 'ambient.dart';
 import 'app_log.dart';
@@ -52,7 +53,7 @@ void main() {
   runZonedGuarded(() async {
     WidgetsFlutterBinding.ensureInitialized();
     await AppLog.instance.init();
-    AppLog.instance.info('启动', 'NovelAI 客户端 v0.8.33 启动');
+    AppLog.instance.info('启动', 'NovelAI 客户端 v0.8.36 启动');
     _startFrameMonitor();
     FlutterError.onError = (details) {
       AppLog.instance
@@ -755,7 +756,7 @@ class HomePage extends StatefulWidget {
   State<HomePage> createState() => _HomePageState();
 }
 
-class _HomePageState extends State<HomePage> {
+class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
   final _api = NovelAiApi();
   final _random = Random();
 
@@ -890,14 +891,38 @@ class _HomePageState extends State<HomePage> {
   GenImage? get _currentImage =>
       _images.isEmpty ? null : _images[_current.clamp(0, _images.length - 1)];
 
+  // App 是否在前台（后台生成完成通知只在不在前台时发）
+  bool _appForeground = true;
+
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _load();
   }
 
   @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    _appForeground = state == AppLifecycleState.resumed;
+    if (_generating || _autoUpscaling) {
+      AppLog.instance.info(
+          '后台生成', '生命周期=$state 前台=$_appForeground 生成中=$_generating 自动超分=$_autoUpscaling');
+    }
+    // 回前台状态同步：生成结果已实时写入 _images，刷新界面即可
+    if (_appForeground && mounted) setState(() {});
+  }
+
+  /// 首次生成时主动申请通知权限（后台生成开启且从未申请过时）。
+  Future<void> _ensureNotifyPermission() async {
+    if (!_settings.backgroundGenerate || _settings.notifyPermAsked) return;
+    _settings.notifyPermAsked = true;
+    await SettingsStore.instance.save();
+    await BackgroundGen.requestNotificationPermission();
+  }
+
+  @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _genTimer?.cancel();
     _prompt.dispose();
     _uc.dispose();
@@ -1174,6 +1199,7 @@ class _HomePageState extends State<HomePage> {
     }
     _batchCancel = true;
     _streamFrameN.value = null;
+    BackgroundGen.stop();
     _api.cancel();
     _genTimer?.cancel();
     if (mounted) {
@@ -1238,6 +1264,15 @@ class _HomePageState extends State<HomePage> {
     _batchTotal = batch;
     var completed = 0;
     var autoUpDone = 0;
+    String? lastImagePath;
+    String? genFailure;
+    // 后台生成：首次生成主动申请通知权限，随后前台服务保活全程
+    await _ensureNotifyPermission();
+    if (_settings.backgroundGenerate) {
+      await BackgroundGen.start(
+          batch > 1 ? '批量生成中（共 $batch 张）' : '正在生成',
+          '生成进行中，可切到后台或锁屏等待');
+    }
     for (var i = 1; i <= batch; i++) {
       if (_batchCancel) break;
       if (i > 1) {
@@ -1260,6 +1295,10 @@ class _HomePageState extends State<HomePage> {
           return;
         }
         if (_genStep < _steps - 1) _genStep++; // 局部通知，不重建整页
+        BackgroundGen.update(
+            batch > 1 ? '批量生成中 $i/$batch' : '正在生成',
+            '第 $_genStep/$_steps 步',
+            progress: _steps == 0 ? -1 : (_genStep * 100 ~/ _steps));
       });
       try {
         final bytes = await _api.generate(
@@ -1286,6 +1325,10 @@ class _HomePageState extends State<HomePage> {
             } else if (_genStep < _steps - 1) {
               _genStep++;
             }
+            BackgroundGen.update(
+                batch > 1 ? '批量生成中 $i/$batch' : '正在生成',
+                '第 $_genStep/$_steps 步',
+                progress: _steps == 0 ? -1 : (_genStep * 100 ~/ _steps));
           },
         );
         _genTimer?.cancel();
@@ -1326,6 +1369,7 @@ class _HomePageState extends State<HomePage> {
                   : '文生图',
         ));
         completed++;
+        lastImagePath = img.path;
         setState(() {
           _images.add(img);
           _current = _images.length - 1;
@@ -1337,9 +1381,13 @@ class _HomePageState extends State<HomePage> {
         _updateAmbient();
         await _saveIndex();
         // 生图后自动超分（顺序执行，批量时逐张完成后超分再下一张）
-        if (await _maybeAutoUpscale(img)) autoUpDone++;
+        if (await _maybeAutoUpscale(img)) {
+          autoUpDone++;
+          lastImagePath = _currentImage?.path ?? lastImagePath;
+        }
       } catch (e) {
         _genTimer?.cancel();
+        genFailure = '$e';
         if (!_batchCancel && mounted) {
           _toast(
               batch > 1 ? '第 $i 张失败，已完成 $completed/$batch 张，已自动停止：$e' : '$e');
@@ -1376,6 +1424,21 @@ class _HomePageState extends State<HomePage> {
       }
     }
     _batchTotal = 1;
+    await BackgroundGen.stop();
+    // 后台完成通知：仅 App 不在前台时发，前台沿用应用内 Toast 不重复打扰
+    if (_settings.notifyOnComplete && !_appForeground && !_batchCancel) {
+      if (completed > 0) {
+        await BackgroundGen.notifyResult(
+          batch > 1 ? '批量生成完成 $completed/$batch 张' : '生成完成',
+          autoUpDone > 0
+              ? '已自动超分 $autoUpDone 张，点按回到应用看图'
+              : '点按回到应用看图',
+          imagePath: lastImagePath,
+        );
+      } else if (genFailure != null) {
+        await BackgroundGen.notifyResult('生成失败', genFailure);
+      }
+    }
     _refreshSub();
   }
 
@@ -1411,6 +1474,10 @@ class _HomePageState extends State<HomePage> {
         stage: e['stage'] as String? ?? _autoUpN.value?.stage ?? '推理',
         percent: raw < 0 ? -1 : (raw > 1 ? raw / 100 : raw).clamp(0.0, 1.0),
       );
+      final pct = _autoUpN.value!.percent;
+      BackgroundGen.update('自动超分中',
+          '${_autoUpN.value!.stage}${pct >= 0 ? ' ${(pct * 100).round()}%' : ''}',
+          progress: pct >= 0 ? (pct * 100).round() : -1);
     }, onError: (_) {});
     try {
       final result = await RealsrEngine.upscale(
@@ -2991,6 +3058,24 @@ class _HomePageState extends State<HomePage> {
 
   Future<void> _generateInpaint(
       GenImage img, Uint8List maskPng, String prompt) async {
+    await _ensureNotifyPermission();
+    if (_settings.backgroundGenerate) {
+      await BackgroundGen.start('局部重绘中', '生成进行中，可切到后台或锁屏等待');
+    }
+    try {
+      await _generateInpaintInner(img, maskPng, prompt);
+    } catch (e) {
+      if (_settings.notifyOnComplete && !_appForeground) {
+        await BackgroundGen.notifyResult('局部重绘失败', '$e');
+      }
+      rethrow;
+    } finally {
+      await BackgroundGen.stop();
+    }
+  }
+
+  Future<void> _generateInpaintInner(
+      GenImage img, Uint8List maskPng, String prompt) async {
     final seed = _seedLocked ? _seed : _random.nextInt(4294967295);
     // V5 局部重绘与精确参考不兼容：重绘时不发送精确参考
     final bytes = await _api.generate(
@@ -3048,6 +3133,11 @@ class _HomePageState extends State<HomePage> {
       Navigator.pop(context); // 关闭重绘页回主页看结果（含自动超分进程动画）
       final auto = await _maybeAutoUpscale(out);
       _toast(auto ? '局部重绘完成 · 已自动超分' : '局部重绘完成');
+      if (_settings.notifyOnComplete && !_appForeground) {
+        await BackgroundGen.notifyResult(
+            '局部重绘完成', auto ? '已自动超分，点按回到应用看图' : '点按回到应用看图',
+            imagePath: _currentImage?.path ?? out.path);
+      }
     }
   }
 
@@ -6408,7 +6498,7 @@ class SettingsPage extends StatefulWidget {
   State<SettingsPage> createState() => _SettingsPageState();
 }
 
-class _SettingsPageState extends State<SettingsPage> {
+class _SettingsPageState extends State<SettingsPage> with WidgetsBindingObserver {
   final _secure = const FlutterSecureStorage();
   double? _dictProgress;
   String? _dictStatus;
@@ -6423,13 +6513,81 @@ class _SettingsPageState extends State<SettingsPage> {
   bool _gelSaved = false;
   bool _codexBusy = false;
   String? _codexStatus;
+  BackgroundPermState? _bgPerm;
 
   AppSettings get _settings => SettingsStore.instance.settings;
 
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _loadBooruAccounts();
+    _loadBgPerm();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    // 从系统设置跳回来时刷新权限状态（通知/电池白名单可能刚改）
+    if (state == AppLifecycleState.resumed) _loadBgPerm();
+  }
+
+  Future<void> _loadBgPerm() async {
+    final perm = await BackgroundGen.checkPermissions();
+    if (mounted && perm != null) setState(() => _bgPerm = perm);
+  }
+
+  /// 后台保护权限行：状态徽章（已启用蓝/未启用橙）+ 点按跳转启用。
+  Widget _bgPermRow({
+    required String title,
+    required String subtitle,
+    required bool? enabled,
+    required VoidCallback onTap,
+  }) {
+    return InkWell(
+      onTap: onTap,
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(minHeight: 52),
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(16, 8, 12, 8),
+          child: Row(children: [
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  Text(title,
+                      style: const TextStyle(
+                          fontSize: 15, letterSpacing: -0.15, color: kInk)),
+                  const SizedBox(height: 2),
+                  Text(subtitle,
+                      style: const TextStyle(
+                          fontSize: 12, height: 1.35, color: kGray)),
+                ],
+              ),
+            ),
+            const SizedBox(width: 12),
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
+              decoration: BoxDecoration(
+                color: enabled == true
+                    ? kBlue.withOpacity(0.10)
+                    : const Color(0xFFFF9500).withOpacity(0.12),
+                borderRadius: BorderRadius.circular(99),
+              ),
+              child: Text(
+                enabled == null ? '检测中' : (enabled ? '已启用' : '未启用'),
+                style: TextStyle(
+                    fontSize: 11.5,
+                    fontWeight: FontWeight.w600,
+                    color: enabled == true ? kBlue : const Color(0xFFB25E00)),
+              ),
+            ),
+            const SizedBox(width: 4),
+            const Icon(Icons.chevron_right, size: 18, color: kGray),
+          ]),
+        ),
+      ),
+    );
   }
 
   Future<void> _loadBooruAccounts() async {
@@ -6447,6 +6605,7 @@ class _SettingsPageState extends State<SettingsPage> {
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _codexUrl.dispose();
     super.dispose();
   }
@@ -7022,6 +7181,87 @@ class _SettingsPageState extends State<SettingsPage> {
               ),
             ])),
           ]),
+          _section('后台生成', children: [
+            SettingSwitchRow(
+              title: '后台生成保护',
+              subtitle: '生成全程常驻通知保活，切后台或锁屏不中断；含自动超分',
+              value: _settings.backgroundGenerate,
+              onChanged: (v) async {
+                _settings.backgroundGenerate = v;
+                _saveSettings();
+                if (v) {
+                  // 首次开启主动申请通知权限
+                  _settings.notifyPermAsked = true;
+                  await SettingsStore.instance.save();
+                  final ok =
+                      await BackgroundGen.requestNotificationPermission();
+                  await _loadBgPerm();
+                  if (mounted && !ok) {
+                    _snack('通知权限未授予，后台进度与完成提醒将无法显示，可在下方跳转开启');
+                  }
+                }
+              },
+            ),
+            settingDivider,
+            SettingSwitchRow(
+              title: '完成通知',
+              subtitle: '后台生成完成或失败时发手机通知（带缩略图）；在应用内时不弹',
+              value: _settings.notifyOnComplete,
+              onChanged: (v) {
+                _settings.notifyOnComplete = v;
+                _saveSettings();
+              },
+            ),
+            settingDivider,
+            _bgPermRow(
+              title: '通知权限',
+              subtitle: '进度常驻通知与完成提醒都需要；点按申请或跳转系统设置开启',
+              enabled: _bgPerm?.notifications,
+              onTap: () async {
+                if (_bgPerm?.notifications == true) {
+                  await BackgroundGen.openNotificationSettings();
+                } else {
+                  // 先主动申请运行时权限；已被拒绝不再弹框时跳系统设置
+                  final ok =
+                      await BackgroundGen.requestNotificationPermission();
+                  await _loadBgPerm();
+                  if (!ok && mounted) {
+                    _snack('系统未弹出授权框，正在跳转通知设置手动开启');
+                    await BackgroundGen.openNotificationSettings();
+                  }
+                }
+                _loadBgPerm();
+              },
+            ),
+            settingDivider,
+            _bgPermRow(
+              title: '电池优化白名单',
+              subtitle: '允许应用在后台持续运行，不被省电策略冻结；点按跳转启用',
+              enabled: _bgPerm?.batteryWhitelist,
+              onTap: () async {
+                await BackgroundGen.openBatterySettings();
+                _loadBgPerm();
+              },
+            ),
+            settingDivider,
+            _bgPermRow(
+              title: '自启动 / 后台运行',
+              subtitle: _bgPerm?.isXiaomi == true
+                  ? '澎湃 OS 需额外允许自启动与后台运行：点按跳自启动管理，另在最近任务里给本应用加锁'
+                  : '部分机型需在系统设置允许自启动与后台运行；点按跳转应用设置',
+              enabled: null,
+              onTap: () async {
+                if (_bgPerm?.isXiaomi == true) {
+                  await BackgroundGen.openAutostartSettings();
+                } else {
+                  await BackgroundGen.openAppSettings();
+                }
+              },
+            ),
+            _pad(const Text(
+                '说明：后台生成靠前台服务常驻通知保活，生成期间通知栏会显示进度。澎湃 OS 还建议：设置 → 应用设置 → 本应用 → 省电策略选「无限制」，并在最近任务界面下拉给本应用加锁，避免被一键清理杀掉。',
+                style: TextStyle(fontSize: 12, height: 1.45, color: kGray))),
+          ]),
           _section('保存与导出', children: [
             _pad(
                 Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
@@ -7471,7 +7711,7 @@ class _SettingsPageState extends State<SettingsPage> {
               children: [
                 const ListTile(
                   contentPadding: EdgeInsets.zero,
-                  title: Text('NovelAI 客户端 v0.8.14'),
+                  title: Text('NovelAI 客户端 v0.8.36'),
                   subtitle: Text(
                       '仓库：github.com/whjwwo/novelai-client\n数据源致谢：ffdkj Danbooru 中英对照表（MIT）、amenorira danbooru-tags-data-zh 中文标签库、mozillazg pinyin-data 拼音数据、skywind3000 ECDICT 英汉词典、AgIzT NovelAI-Tag 法典（用户自行下载）、Danbooru、Gelbooru'),
                 ),

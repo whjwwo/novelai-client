@@ -5,6 +5,13 @@
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE"/>
     <!-- 保存到相册：仅 Android 9 及以下需要，10+ 走 MediaStore 免权限 -->
     <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" android:maxSdkVersion="28"/>
+    <!-- 后台生成（v0.8.36）：前台服务保活生成进程 + 进度/完成通知。
+         POST_NOTIFICATIONS 为 Android 13+ 运行时权限，首次开启后台生成/首次生成时主动申请；
+         REQUEST_IGNORE_BATTERY_OPTIMIZATIONS 仅用于设置页跳转电池白名单申请。 -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE"/>
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC"/>
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
+    <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS"/>
     <application
         android:label="NovelAI 客户端"
         android:icon="@mipmap/ic_launcher">
@@ -26,6 +33,11 @@
                 <category android:name="android.intent.category.LAUNCHER"/>
             </intent-filter>
         </activity>
+        <!-- 后台生成前台服务：dataSync 类型，生成/自动超分期间常驻进度通知保活 -->
+        <service
+            android:name=".GenerationService"
+            android:exported="false"
+            android:foregroundServiceType="dataSync" />
         <meta-data
             android:name="flutterEmbedding"
             android:value="2" />

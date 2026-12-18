@@ -129,6 +129,15 @@ class AppSettings {
   /// 擦除后负面显示的提示词/符号（自由填写，持久化）。
   String customMetaNegative;
 
+  /// 后台生成：生成全程前台服务保活，切后台/锁屏不中断。
+  bool backgroundGenerate;
+
+  /// 后台生成完成后发手机通知（前台时不弹，沿用应用内提示）。
+  bool notifyOnComplete;
+
+  /// 是否已主动申请过通知权限（首次开启/首次生成申请一次，拒绝后走设置跳转）。
+  bool notifyPermAsked;
+
   AppSettings({
     this.cancelMode = CancelMode.tap,
     this.autoCollapseSheet = false,
@@ -162,6 +171,9 @@ class AppSettings {
     this.customMetaEnabled = false,
     this.customMetaPositive = '',
     this.customMetaNegative = '',
+    this.backgroundGenerate = true,
+    this.notifyOnComplete = true,
+    this.notifyPermAsked = false,
   });
 
   AppSettings copyWith({
@@ -197,6 +209,9 @@ class AppSettings {
     bool? customMetaEnabled,
     String? customMetaPositive,
     String? customMetaNegative,
+    bool? backgroundGenerate,
+    bool? notifyOnComplete,
+    bool? notifyPermAsked,
   }) {
     return AppSettings(
       cancelMode: cancelMode ?? this.cancelMode,
@@ -231,6 +246,9 @@ class AppSettings {
       customMetaEnabled: customMetaEnabled ?? this.customMetaEnabled,
       customMetaPositive: customMetaPositive ?? this.customMetaPositive,
       customMetaNegative: customMetaNegative ?? this.customMetaNegative,
+      backgroundGenerate: backgroundGenerate ?? this.backgroundGenerate,
+      notifyOnComplete: notifyOnComplete ?? this.notifyOnComplete,
+      notifyPermAsked: notifyPermAsked ?? this.notifyPermAsked,
     );
   }
 
@@ -267,6 +285,9 @@ class AppSettings {
         'customMetaEnabled': customMetaEnabled,
         'customMetaPositive': customMetaPositive,
         'customMetaNegative': customMetaNegative,
+        'backgroundGenerate': backgroundGenerate,
+        'notifyOnComplete': notifyOnComplete,
+        'notifyPermAsked': notifyPermAsked,
         'schemaVersion': SettingsStore.schemaVersion,
       };
 
@@ -346,6 +367,12 @@ class AppSettings {
       customMetaNegative: json['customMetaNegative'] is String
           ? json['customMetaNegative'] as String
           : defaults.customMetaNegative,
+      backgroundGenerate:
+          _parseBool(json['backgroundGenerate']) ?? defaults.backgroundGenerate,
+      notifyOnComplete:
+          _parseBool(json['notifyOnComplete']) ?? defaults.notifyOnComplete,
+      notifyPermAsked:
+          _parseBool(json['notifyPermAsked']) ?? defaults.notifyPermAsked,
     );
   }
 

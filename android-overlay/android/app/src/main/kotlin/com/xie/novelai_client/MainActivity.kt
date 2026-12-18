@@ -2,7 +2,10 @@ package com.xie.novelai_client
 
 import android.Manifest
 import android.app.Activity
+import android.app.NotificationManager
+import android.content.ComponentName
 import android.content.ContentValues
+import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
@@ -10,7 +13,10 @@ import android.graphics.BitmapFactory
 import android.net.Uri
 import android.os.Build
 import android.os.Environment
+import android.os.PowerManager
 import android.provider.MediaStore
+import android.provider.Settings
+import androidx.core.app.NotificationManagerCompat
 import android.view.Display
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
@@ -34,6 +40,8 @@ class MainActivity : FlutterActivity() {
     private var pendingExportPath: String? = null
     private var pendingGallery: MethodChannel.Result? = null
     private var pendingGalleryArgs: Triple<String, String, String>? = null
+    // 通知权限运行时申请的挂起结果（v0.8.36 后台生成）
+    private var pendingNotifyPerm: MethodChannel.Result? = null
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
@@ -114,8 +122,193 @@ class MainActivity : FlutterActivity() {
                     else -> result.notImplemented()
                 }
             }
+        registerBackgroundChannel(flutterEngine)
         // 启动默认开启高刷新率；Dart 设置加载后会按用户开关再校准一次。
         applyRefreshRate(true)
+    }
+
+    /**
+     * 后台生成通道（v0.8.36）：前台服务保活 + 进度/完成通知 + 权限检测与跳转。
+     * 通知权限 POST_NOTIFICATIONS 在 Android 13+ 需运行时申请，Dart 侧在
+     * 首次开启后台生成/首次生成时调用 requestNotificationPermission 主动申请；
+     * 被拒绝后设置页可经 openNotificationSettings 跳系统设置开启。
+     */
+    private fun registerBackgroundChannel(flutterEngine: FlutterEngine) {
+        GenerationService.ensureChannels(applicationContext)
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "novelai_client/background")
+            .setMethodCallHandler { call, result ->
+                when (call.method) {
+                    "startService" -> {
+                        val intent = Intent(this, GenerationService::class.java).apply {
+                            putExtra(GenerationService.EXTRA_TITLE,
+                                call.argument<String>("title") ?: "正在生成")
+                            putExtra(GenerationService.EXTRA_TEXT,
+                                call.argument<String>("text") ?: "生成进行中，可切到后台等待")
+                            putExtra(GenerationService.EXTRA_PROGRESS,
+                                call.argument<Int>("progress") ?: -1)
+                        }
+                        try {
+                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                                startForegroundService(intent)
+                            } else {
+                                startService(intent)
+                            }
+                            result.success(true)
+                        } catch (e: Exception) {
+                            result.success(false)
+                        }
+                    }
+                    "updateProgress" -> {
+                        GenerationService.updateProgress(
+                            applicationContext,
+                            call.argument<String>("title") ?: "正在生成",
+                            call.argument<String>("text") ?: "生成进行中",
+                            call.argument<Int>("progress") ?: -1
+                        )
+                        result.success(true)
+                    }
+                    "stopService" -> {
+                        stopService(Intent(this, GenerationService::class.java))
+                        result.success(true)
+                    }
+                    "notifyResult" -> {
+                        GenerationService.notifyResult(
+                            applicationContext,
+                            call.argument<String>("title") ?: "生成完成",
+                            call.argument<String>("text") ?: "点按回到应用看图",
+                            call.argument<String>("imagePath")
+                        )
+                        result.success(true)
+                    }
+                    "checkPermissions" -> result.success(permissionState())
+                    "requestNotificationPermission" -> {
+                        if (notificationsGranted()) {
+                            result.success(true)
+                        } else if (Build.VERSION.SDK_INT >= 33) {
+                            pendingNotifyPerm = result
+                            ActivityCompat.requestPermissions(
+                                this,
+                                arrayOf(Manifest.permission.POST_NOTIFICATIONS),
+                                REQ_NOTIFY
+                            )
+                        } else {
+                            result.success(notificationsGranted())
+                        }
+                    }
+                    "openNotificationSettings" -> {
+                        result.success(openNotificationSettings())
+                    }
+                    "openBatterySettings" -> result.success(openBatterySettings())
+                    "openAutostartSettings" -> result.success(openAutostartSettings())
+                    "openAppSettings" -> result.success(openAppDetailsSettings())
+                    else -> result.notImplemented()
+                }
+            }
+    }
+
+    private fun notificationsGranted(): Boolean {
+        if (Build.VERSION.SDK_INT >= 33 &&
+            ContextCompat.checkSelfPermission(
+                this, Manifest.permission.POST_NOTIFICATIONS
+            ) != PackageManager.PERMISSION_GRANTED
+        ) return false
+        // 权限给了但用户在系统里关了通知总开关/渠道，同样视为未启用
+        if (!NotificationManagerCompat.from(this).areNotificationsEnabled()) return false
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            val manager =
+                getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+            val done = manager.getNotificationChannel(GenerationService.CHANNEL_DONE)
+            if (done != null && done.importance == NotificationManager.IMPORTANCE_NONE) {
+                return false
+            }
+        }
+        return true
+    }
+
+    private fun batteryWhitelisted(): Boolean {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) return true
+        val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
+        return pm.isIgnoringBatteryOptimizations(packageName)
+    }
+
+    private fun permissionState(): Map<String, Any> = mapOf(
+        "notifications" to notificationsGranted(),
+        "batteryWhitelist" to batteryWhitelisted(),
+        "sdk" to Build.VERSION.SDK_INT,
+        "manufacturer" to (Build.MANUFACTURER ?: "")
+    )
+
+    private fun openNotificationSettings(): Boolean {
+        return try {
+            val intent = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+                    .putExtra(Settings.EXTRA_APP_PACKAGE, packageName)
+            } else {
+                Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS)
+                    .setData(Uri.parse("package:$packageName"))
+            }
+            startActivity(intent)
+            true
+        } catch (e: Exception) {
+            openAppDetailsSettings()
+        }
+    }
+
+    private fun openBatterySettings(): Boolean {
+        // 先直达本应用的电池优化白名单申请弹窗；个别 ROM 拦截时退到列表页
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            try {
+                startActivity(
+                    Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS)
+                        .setData(Uri.parse("package:$packageName"))
+                )
+                return true
+            } catch (e: Exception) {
+                // 继续走下方兜底
+            }
+            try {
+                startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
+                return true
+            } catch (e: Exception) {
+                // 继续走下方兜底
+            }
+        }
+        return openAppDetailsSettings()
+    }
+
+    private fun openAutostartSettings(): Boolean {
+        // HyperOS/MIUI 自启动管理页；非小米或页面不存在时退到应用详情
+        val candidates = listOf(
+            ComponentName(
+                "com.miui.securitycenter",
+                "com.miui.permcenter.autostart.AutoStartManagementActivity"
+            ),
+            ComponentName(
+                "com.miui.securitycenter",
+                "com.miui.powercenter.PowerSettings"
+            )
+        )
+        for (component in candidates) {
+            try {
+                startActivity(Intent().setComponent(component))
+                return true
+            } catch (e: Exception) {
+                // 试下一个
+            }
+        }
+        return openAppDetailsSettings()
+    }
+
+    private fun openAppDetailsSettings(): Boolean {
+        return try {
+            startActivity(
+                Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS)
+                    .setData(Uri.parse("package:$packageName"))
+            )
+            true
+        } catch (e: Exception) {
+            false
+        }
     }
 
     /** 返回实际请求的刷新率（Hz）；关闭时恢复系统默认并返回 0。 */
@@ -281,6 +474,12 @@ class MainActivity : FlutterActivity() {
         requestCode: Int, permissions: Array<out String>, grantResults: IntArray
     ) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode == REQ_NOTIFY) {
+            val r = pendingNotifyPerm
+            pendingNotifyPerm = null
+            r?.success(notificationsGranted())
+            return
+        }
         if (requestCode != REQ_GALLERY) return
         val result = pendingGallery ?: return
         val args = pendingGalleryArgs
@@ -296,5 +495,6 @@ class MainActivity : FlutterActivity() {
     companion object {
         private const val REQ_EXPORT = 4101
         private const val REQ_GALLERY = 4102
+        private const val REQ_NOTIFY = 4103
     }
 }
