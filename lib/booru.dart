@@ -147,7 +147,9 @@ class BooruApi {
       if (resp.statusCode != 200) {
         AppLog.instance.error(
             '灵感图库', '请求失败 HTTP ${resp.statusCode} ${uri.host}${uri.path}');
-        throw Exception('请求失败 HTTP ${resp.statusCode}');
+        throw Exception(resp.statusCode >= 500
+            ? '站点服务器忙（HTTP ${resp.statusCode}），稍后再试或换个排序'
+            : '请求失败 HTTP ${resp.statusCode}');
       }
       return jsonDecode(body);
     } finally {
@@ -156,7 +158,8 @@ class BooruApi {
   }
 
   /// rating: g(eneral) / s / q / e 上限；sort: new / score / fav / random
-  /// 随机：Danbooru order:random、Gelbooru sort:random，与搜索标签/分级组合。
+  /// 随机：Danbooru random:40 元标签（order:random 全库排序会超时 HTTP 500，
+  /// 2026-12-19 实测），Gelbooru sort:random，与搜索标签/分级组合。
   Future<List<BooruPost>> fetchPosts({
     required String source,
     required String query,
@@ -178,16 +181,35 @@ class BooruApi {
       }
       if (sort == 'score') tags.add('order:score');
       if (sort == 'fav') tags.add('order:favcount');
-      if (sort == 'random') tags.add('order:random');
+      if (sort == 'random') {
+        tags.removeWhere((t) => t.startsWith('random:'));
+        tags.add('random:40');
+      }
       final params = <String, String>{
         'limit': '40',
-        'page': '$page',
+        // random:40 每请求返回新一批，带 page>1 会返回空，随机时不传 page
+        if (sort != 'random') 'page': '$page',
         'tags': tags.join(' '),
         if (login != null && login.isNotEmpty) 'login': login,
         if (apiKey != null && apiKey.isNotEmpty) 'api_key': apiKey,
       };
-      final data = await _getJson(
-          Uri.https('danbooru.donmai.us', '/posts.json', params));
+      dynamic data;
+      try {
+        data = await _getJson(
+            Uri.https('danbooru.donmai.us', '/posts.json', params));
+      } catch (e) {
+        if (sort != 'random') rethrow;
+        // 随机降级：随机页码抽取（页码过大 Danbooru 返回 410，控制在 800 内）
+        AppLog.instance.warn('灵感图库', 'Danbooru 随机请求失败，降级随机页码');
+        final fallbackTags = tags.where((t) => !t.startsWith('random:')).toList();
+        data = await _getJson(Uri.https('danbooru.donmai.us', '/posts.json', {
+          'limit': '40',
+          'page': '${1 + DateTime.now().microsecondsSinceEpoch % 800}',
+          'tags': fallbackTags.join(' '),
+          if (login != null && login.isNotEmpty) 'login': login,
+          if (apiKey != null && apiKey.isNotEmpty) 'api_key': apiKey,
+        }));
+      }
       final list = data as List;
       return list
           .whereType<Map<String, dynamic>>()
@@ -240,8 +262,25 @@ class BooruApi {
         if (apiKey != null && apiKey.isNotEmpty) 'api_key': apiKey,
         if (userId != null && userId.isNotEmpty) 'user_id': userId,
       };
-      final data =
-          await _getJson(Uri.https('gelbooru.com', '/index.php', params));
+      dynamic data;
+      try {
+        data = await _getJson(Uri.https('gelbooru.com', '/index.php', params));
+      } catch (e) {
+        if (sort != 'random' || '$e'.contains('需要登录')) rethrow;
+        AppLog.instance.warn('灵感图库', 'Gelbooru 随机请求失败，降级随机页码');
+        final fallbackTags = tags.where((t) => t != 'sort:random').toList();
+        data = await _getJson(Uri.https('gelbooru.com', '/index.php', {
+          'page': 'dapi',
+          's': 'post',
+          'q': 'index',
+          'json': '1',
+          'limit': '40',
+          'pid': '${DateTime.now().microsecondsSinceEpoch % 500}',
+          'tags': fallbackTags.join(' '),
+          if (apiKey != null && apiKey.isNotEmpty) 'api_key': apiKey,
+          if (userId != null && userId.isNotEmpty) 'user_id': userId,
+        }));
+      }
       final posts = (data is Map ? data['post'] : data) as List? ?? const [];
       return posts.whereType<Map<String, dynamic>>().map(_gelPost).toList();
     }

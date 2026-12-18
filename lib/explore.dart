@@ -176,6 +176,11 @@ class _ExplorePageState extends State<ExplorePage> {
   final _secure = const FlutterSecureStorage();
   final _search = TextEditingController();
   final _scroll = ScrollController();
+  // 顶部功能区自动折叠：下滑刷图收起留看图空间，上滑/回顶部展开。
+  // ValueNotifier 局部刷新，只重建功能区不重建瀑布流。
+  final _headerCollapsed = ValueNotifier<bool>(false);
+  double _lastScrollOffset = 0;
+  double _scrollAccum = 0; // 同方向累计位移，滞回防抖
 
   String _source = 'danbooru';
   String _ratingMax = 'g';
@@ -303,6 +308,25 @@ class _ExplorePageState extends State<ExplorePage> {
     }
     ArtistTrayStore.instance.init();
     _scroll.addListener(() {
+      if (!_scroll.hasClients) return;
+      final offset = _scroll.offset;
+      final delta = offset - _lastScrollOffset;
+      _lastScrollOffset = offset;
+      if (offset < 60) {
+        _scrollAccum = 0;
+        if (_headerCollapsed.value) _headerCollapsed.value = false;
+      } else if (delta != 0) {
+        // 方向改变重置累计；同方向累计超阈值才切换，避免抖动跳变
+        if ((_scrollAccum > 0) != (delta > 0)) _scrollAccum = 0;
+        _scrollAccum += delta;
+        if (_scrollAccum > 90 && offset > 160 && !_headerCollapsed.value) {
+          _headerCollapsed.value = true;
+          _scrollAccum = 0;
+        } else if (_scrollAccum < -70 && _headerCollapsed.value) {
+          _headerCollapsed.value = false;
+          _scrollAccum = 0;
+        }
+      }
       if (_scroll.position.pixels > _scroll.position.maxScrollExtent - 600 &&
           !_loadingMore &&
           !_favOnly) {
@@ -316,6 +340,7 @@ class _ExplorePageState extends State<ExplorePage> {
   void dispose() {
     _ratingRefreshTimer?.cancel();
     _search.dispose();
+    _headerCollapsed.dispose();
     _scroll.dispose();
     super.dispose();
   }
@@ -974,6 +999,7 @@ class _ExplorePageState extends State<ExplorePage> {
   }
 
   void _onSearchChanged(String value) {
+    if (_headerCollapsed.value) _headerCollapsed.value = false;
     _queryBySource[_source] = value;
     _suggDismissed = false;
     // 补全：当前段有实际字符才弹，逗号/空格空段不弹
@@ -1054,6 +1080,15 @@ class _ExplorePageState extends State<ExplorePage> {
       ),
       body: Stack(children: [
         Column(children: [
+        ValueListenableBuilder<bool>(
+          valueListenable: _headerCollapsed,
+          builder: (context, collapsed, _) => AnimatedSize(
+            duration: const Duration(milliseconds: 320),
+            curve: const Cubic(0.32, 0.72, 0.24, 1),
+            alignment: Alignment.topCenter,
+            child: collapsed
+                ? const SizedBox(width: double.infinity, height: 0)
+                : Column(mainAxisSize: MainAxisSize.min, children: [
         Padding(
           padding: const EdgeInsets.symmetric(horizontal: 16),
           child: DragSegmented<String>(
@@ -1268,6 +1303,9 @@ class _ExplorePageState extends State<ExplorePage> {
               ]),
             ),
           ),
+        ]),
+          ),
+        ),
         Expanded(child: _body(shown)),
         ]),
         // 搜索补全悬浮层：紧贴搜索框下沿浮动，不挤压下方内容
