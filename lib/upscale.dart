@@ -263,25 +263,17 @@ class _UpscaleSheetState extends State<UpscaleSheet> {
                   ),
                 ),
             ]),
-            SwitchListTile(
-              contentPadding: EdgeInsets.zero,
-              dense: true,
-              title: const Text('擦除元数据', style: TextStyle(fontSize: 14)),
-              subtitle: const Text('含 NovelAI Stealth 隐写；原图保留元数据',
-                  style: TextStyle(fontSize: 12, color: _gray)),
+            SettingSwitchRow(
+              title: '擦除元数据',
+              subtitle: '含 NovelAI Stealth 隐写；原图保留元数据',
               value: _strip,
-              activeColor: _blue,
               onChanged:
                   _running ? null : (v) => setState(() => _strip = v),
             ),
-            SwitchListTile(
-              contentPadding: EdgeInsets.zero,
-              dense: true,
-              title: const Text('深度去水印', style: TextStyle(fontSize: 14)),
-              subtitle: const Text('微裁剪重采样 + 感知抖动',
-                  style: TextStyle(fontSize: 12, color: _gray)),
+            SettingSwitchRow(
+              title: '深度去水印',
+              subtitle: '微裁剪重采样 + 感知抖动',
               value: _deep,
-              activeColor: _blue,
               onChanged: _running || !_strip
                   ? null
                   : (v) => setState(() => _deep = v),

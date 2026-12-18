@@ -22,6 +22,7 @@ import 'drag_select.dart';
 import 'inpaint.dart';
 import 'upscale.dart';
 import 'dict.dart';
+import 'display_mode.dart';
 import 'explore.dart';
 import 'refs.dart';
 import 'stats.dart';
@@ -280,6 +281,7 @@ class _HomePageState extends State<HomePage> {
     DictManager.instance.init();
     await AccountManager.instance.init();
     await SettingsStore.instance.init();
+    applyHighRefreshRate(_settings.highRefreshRate);
     await CodexManager.instance.init();
     _width = _settings.defaultWidth;
     _height = _settings.defaultHeight;
@@ -613,8 +615,8 @@ class _HomePageState extends State<HomePage> {
             child: img == null
                 ? Container(color: kCard)
                 : ImageFiltered(
-                    imageFilter: ui.ImageFilter.blur(sigmaX: 36, sigmaY: 36),
-                    child: Image.file(File(img.path), fit: BoxFit.cover),
+                    imageFilter: ui.ImageFilter.blur(sigmaX: 20, sigmaY: 20),
+                    child: Image.file(File(img.path), fit: BoxFit.cover, cacheWidth: 900),
                   ),
           ),
           Positioned.fill(child: Container(color: Colors.white.withOpacity(0.5))),
@@ -1585,7 +1587,7 @@ class _HomePageState extends State<HomePage> {
                     onTap: () => Navigator.pop(context, img.path),
                     child: ClipRRect(
                       borderRadius: BorderRadius.circular(10),
-                      child: Image.file(File(img.path), fit: BoxFit.cover),
+                      child: Image.file(File(img.path), fit: BoxFit.cover, cacheWidth: 900),
                     ),
                   );
                 },
@@ -1869,9 +1871,8 @@ class _HomePageState extends State<HomePage> {
                 ),
             ]),
           ),
-          Switch(
+          IosSwitch(
             value: r.enabled,
-            activeColor: kBlue,
             onChanged: (v) => setSheet(() => r.enabled = v),
           ),
           IconButton(
@@ -1927,12 +1928,9 @@ class _HomePageState extends State<HomePage> {
           ),
         ],
         if (isV5 && (r.type == 'character' || r.type == 'character&style'))
-          SwitchListTile(
-            contentPadding: EdgeInsets.zero,
-            dense: true,
-            title: const Text('优先同款服装', style: TextStyle(fontSize: 13.5)),
+          SettingSwitchRow(
+            title: '优先同款服装',
             value: r.preferOutfit,
-            activeColor: kBlue,
             onChanged: (v) => setSheet(() => r.preferOutfit = v),
           ),
       ]),
@@ -2343,7 +2341,7 @@ class _HomePageState extends State<HomePage> {
       barrierDismissible: true,
       barrierLabel: '关闭设置',
       barrierColor: AppColors.ink.withOpacity(0.14),
-      transitionDuration: const Duration(milliseconds: 460),
+      transitionDuration: const Duration(milliseconds: 380),
       transitionBuilder: (context, anim, secondary, child) {
         final curved = CurvedAnimation(
             parent: anim, curve: const Cubic(0.32, 1.18, 0.36, 1));
@@ -2362,10 +2360,10 @@ class _HomePageState extends State<HomePage> {
           child: ClipRRect(
             borderRadius: BorderRadius.circular(28),
             child: BackdropFilter(
-              filter: ui.ImageFilter.blur(sigmaX: 44, sigmaY: 44),
+              filter: ui.ImageFilter.blur(sigmaX: 16, sigmaY: 16),
               child: Container(
                 decoration: BoxDecoration(
-                  color: Colors.white.withOpacity(0.60),
+                  color: Colors.white.withOpacity(0.82),
                   borderRadius: BorderRadius.circular(28),
                   border: Border.all(color: Colors.white.withOpacity(0.62)),
                   boxShadow: [
@@ -3203,9 +3201,8 @@ class _HomePageState extends State<HomePage> {
           const Spacer(),
           Text(_seedLocked ? '已锁定' : '未锁定',
               style: TextStyle(color: _seedLocked ? kBlue : kGray)),
-          Switch(
+          IosSwitch(
             value: _seedLocked,
-            activeColor: kBlue,
             onChanged: (v) => update(() => _seedLocked = v),
           ),
         ]),
@@ -3441,34 +3438,35 @@ class _SettingsPageState extends State<SettingsPage> {
     );
   }
 
-  Widget _section(String title, List<Widget> children) {
+  Widget _section(String title,
+      {required List<Widget> children,
+      EdgeInsetsGeometry innerPadding = EdgeInsets.zero}) {
     return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
       Padding(
-        padding: const EdgeInsets.fromLTRB(2, 16, 2, 10),
+        padding: const EdgeInsets.fromLTRB(16, 22, 16, 7),
         child: Text(title,
             style: const TextStyle(
                 fontSize: 12,
-                fontWeight: FontWeight.w700,
-                letterSpacing: 0.84,
-                color: Color(0xFF5F5F66))),
+                fontWeight: FontWeight.w600,
+                letterSpacing: 0.6,
+                color: AppColors.ink2)),
       ),
       Container(
-        padding: const EdgeInsets.all(14),
+        clipBehavior: Clip.antiAlias,
         decoration: BoxDecoration(
-          color: Colors.white.withOpacity(0.55),
+          color: Colors.white.withOpacity(0.88),
           borderRadius: BorderRadius.circular(16),
-          border: Border.all(color: Colors.white.withOpacity(0.70)),
-          boxShadow: const [
-            BoxShadow(
-                color: Color(0x0A000000),
-                blurRadius: 10,
-                offset: Offset(0, 2))
-          ],
         ),
-        child: Column(children: children),
+        child: Padding(
+          padding: innerPadding,
+          child: Column(children: children),
+        ),
       ),
     ]);
   }
+
+  Widget _pad(Widget child) => Padding(
+      padding: const EdgeInsets.fromLTRB(16, 12, 16, 12), child: child);
 
   @override
   Widget build(BuildContext context) {
@@ -3481,8 +3479,8 @@ class _SettingsPageState extends State<SettingsPage> {
                 fontSize: 17,
                 fontWeight: FontWeight.w600,
                 letterSpacing: -0.34)),
-        toolbarHeight: 64,
-        titleSpacing: 22,
+        toolbarHeight: 56,
+        titleSpacing: 16,
         backgroundColor: Colors.transparent,
         elevation: 0,
         foregroundColor: kInk,
@@ -3504,9 +3502,12 @@ class _SettingsPageState extends State<SettingsPage> {
         ],
       ),
       body: ListView(
-        padding: const EdgeInsets.fromLTRB(22, 4, 22, 22),
+        physics: const BouncingScrollPhysics(
+            parent: AlwaysScrollableScrollPhysics()),
+        cacheExtent: 600,
+        padding: const EdgeInsets.fromLTRB(16, 0, 16, 28),
         children: [
-          _section('NovelAI 账号', [
+          _section('NovelAI 账号', innerPadding: const EdgeInsets.fromLTRB(16, 14, 16, 14), children: [
             if (accounts.isEmpty)
               const Align(
                 alignment: Alignment.centerLeft,
@@ -3543,80 +3544,93 @@ class _SettingsPageState extends State<SettingsPage> {
             const Text('Token 只保存在本机安全存储，界面掩码显示，不会上传第三方，也不会写进源码。长按账号胶囊拖动可切换。',
                 style: TextStyle(fontSize: 12, color: kGray)),
           ]),
-          _section('生成与显示', [
-            const Align(
-              alignment: Alignment.centerLeft,
-              child: Text('生成取消方式',
-                  style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600)),
-            ),
-            const SizedBox(height: 8),
-            DragSegmented<CancelMode>(
-              items: [
-                for (final m in CancelMode.values) (m, m.label),
-              ],
-              selected: _settings.cancelMode,
-              onChanged: (m) {
-                _settings.cancelMode = m;
-                _saveSettings();
-              },
-            ),
-            SwitchListTile(
-              contentPadding: EdgeInsets.zero,
-              title: const Text('生成后自动收起提示词抽屉'),
+          _section('生成与显示', children: [
+            _pad(Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Text('生成取消方式', style: TextStyle(fontSize: 15)),
+                  const SizedBox(height: 10),
+                  DragSegmented<CancelMode>(
+                    items: [
+                      for (final m in CancelMode.values) (m, m.label),
+                    ],
+                    selected: _settings.cancelMode,
+                    onChanged: (m) {
+                      _settings.cancelMode = m;
+                      _saveSettings();
+                    },
+                  ),
+                ])),
+            settingDivider,
+            SettingSwitchRow(
+              title: '生成后自动收起提示词抽屉',
               value: _settings.autoCollapseSheet,
-              activeColor: kBlue,
               onChanged: (v) {
                 _settings.autoCollapseSheet = v;
                 _saveSettings();
               },
             ),
-            SwitchListTile(
-              contentPadding: EdgeInsets.zero,
-              title: const Text('显示 V5 额度'),
+            settingDivider,
+            SettingSwitchRow(
+              title: '显示 V5 额度',
               value: _settings.showQuota,
-              activeColor: kBlue,
               onChanged: (v) {
                 _settings.showQuota = v;
                 _saveSettings();
               },
             ),
-            SwitchListTile(
-              contentPadding: EdgeInsets.zero,
-              title: const Text('操作提示条'),
-              subtitle: const Text('主页图片下方显示手势提示'),
+            settingDivider,
+            SettingSwitchRow(
+              title: '操作提示条',
+              subtitle: '主页图片下方显示手势提示',
               value: _settings.showHintBar,
-              activeColor: kBlue,
               onChanged: (v) {
                 _settings.showHintBar = v;
                 _saveSettings();
               },
             ),
-            SwitchListTile(
-              contentPadding: EdgeInsets.zero,
-              title: const Text('历史圆点指示'),
+            settingDivider,
+            SettingSwitchRow(
+              title: '历史圆点指示',
               value: _settings.showDots,
-              activeColor: kBlue,
               onChanged: (v) {
                 _settings.showDots = v;
                 _saveSettings();
               },
             ),
-            const SizedBox(height: 6),
-            const Align(
-              alignment: Alignment.centerLeft,
-              child: Text('默认尺寸',
-                  style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600)),
+            settingDivider,
+            SettingSwitchRow(
+              title: '高刷新率',
+              subtitle: '使用屏幕最高刷新率（如 120Hz），滑动动画更流畅',
+              value: _settings.highRefreshRate,
+              onChanged: (v) {
+                _settings.highRefreshRate = v;
+                applyHighRefreshRate(v);
+                _saveSettings();
+              },
             ),
-            const SizedBox(height: 8),
-            Wrap(spacing: 8, children: [
+            settingDivider,
+            _pad(Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Text('默认尺寸', style: TextStyle(fontSize: 15)),
+                  const SizedBox(height: 10),
+                  LayoutBuilder(builder: (context, c) {
+                    final w = (c.maxWidth - 8) / 2;
+                    return Wrap(spacing: 8, runSpacing: 8, children: [
               for (final size in [
                 (832, 1216, '竖 832×1216'),
                 (1216, 832, '横 1216×832'),
                 (1024, 1024, '方 1024×1024'),
                 (832, 1536, '长 832×1536'),
               ])
-                ChoiceChip(
-                  label: Text(size.$3),
+                SizedBox(
+                    width: w,
+                    child: ChoiceChip(
+                      label: SizedBox(
+                          width: double.infinity,
+                          child:
+                              Text(size.$3, textAlign: TextAlign.center)),
                   selected: _settings.defaultWidth == size.$1 &&
                       _settings.defaultHeight == size.$2,
                   selectedColor: kBlue.withOpacity(0.10),
@@ -3624,106 +3638,114 @@ class _SettingsPageState extends State<SettingsPage> {
                     side: BorderSide(color: _settings.defaultWidth == size.$1 && _settings.defaultHeight == size.$2 ? kBlue.withOpacity(0.30) : AppColors.line),
                     shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(99)),
                     labelStyle: TextStyle(fontSize: 12.5, fontWeight: _settings.defaultWidth == size.$1 && _settings.defaultHeight == size.$2 ? FontWeight.w600 : FontWeight.w500, color: _settings.defaultWidth == size.$1 && _settings.defaultHeight == size.$2 ? kBlue : kGray),
-                  onSelected: (_) {
-                    _settings.defaultWidth = size.$1;
-                    _settings.defaultHeight = size.$2;
-                    _saveSettings();
-                  },
-                ),
-            ]),
-            const SizedBox(height: 12),
-            Row(children: [
-              const Text('默认步数',
-                  style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600)),
-              const Spacer(),
-              Text('${_settings.defaultSteps}',
-                  style: const TextStyle(color: kBlue)),
-            ]),
-            Slider(
-              value: _settings.defaultSteps.toDouble(),
-              min: 10,
-              max: 40,
-              divisions: 30,
-              activeColor: kBlue,
-              onChanged: (v) {
-                _settings.defaultSteps = v.round();
-                setState(() {});
-              },
-              onChangeEnd: (_) => _saveSettings(),
-            ),
+                      onSelected: (_) {
+                        _settings.defaultWidth = size.$1;
+                        _settings.defaultHeight = size.$2;
+                        _saveSettings();
+                      },
+                    )),
+                    ]);
+                  }),
+                ])),
+            settingDivider,
+            _pad(Column(children: [
+              Row(children: [
+                const Text('默认步数', style: TextStyle(fontSize: 15)),
+                const Spacer(),
+                Text('${_settings.defaultSteps}',
+                    style: const TextStyle(
+                        color: kBlue,
+                        fontFeatures: [FontFeature.tabularFigures()])),
+              ]),
+              Slider(
+                value: _settings.defaultSteps.toDouble(),
+                min: 10,
+                max: 40,
+                divisions: 30,
+                activeColor: kBlue,
+                onChanged: (v) {
+                  _settings.defaultSteps = v.round();
+                  setState(() {});
+                },
+                onChangeEnd: (_) => _saveSettings(),
+              ),
+            ])),
           ]),
-          _section('智能补全', [
-            SwitchListTile(
-              contentPadding: EdgeInsets.zero,
-              title: const Text('智能补全'),
-              subtitle: const Text('编辑提示词时按中文 / 拼音 / 首字母 / 英文实时建议'),
+          _section('智能补全', children: [
+            SettingSwitchRow(
+              title: '智能补全',
+              subtitle: '编辑提示词时按中文 / 拼音 / 首字母 / 英文实时建议',
               value: _settings.completionEnabled,
-              activeColor: kBlue,
               onChanged: (v) {
                 _settings.completionEnabled = v;
                 _saveSettings();
               },
             ),
-            Row(children: [
-              const Text('建议条数', style: TextStyle(fontSize: 14)),
-              const Spacer(),
-              Text('${_settings.suggestionCount} 条',
-                  style: const TextStyle(color: kBlue)),
-            ]),
-            Slider(
-              value: _settings.suggestionCount.toDouble(),
-              min: 4,
-              max: 8,
-              divisions: 4,
-              activeColor: kBlue,
-              onChanged: (v) {
-                _settings.suggestionCount = v.round();
-                setState(() {});
-              },
-              onChangeEnd: (_) => _saveSettings(),
-            ),
-            SwitchListTile(
-              contentPadding: EdgeInsets.zero,
-              title: const Text('显示中文译名'),
+            settingDivider,
+            _pad(Column(children: [
+              Row(children: [
+                const Text('建议条数', style: TextStyle(fontSize: 15)),
+                const Spacer(),
+                Text('${_settings.suggestionCount} 条',
+                    style: const TextStyle(color: kBlue)),
+              ]),
+              Slider(
+                value: _settings.suggestionCount.toDouble(),
+                min: 4,
+                max: 8,
+                divisions: 4,
+                activeColor: kBlue,
+                onChanged: (v) {
+                  _settings.suggestionCount = v.round();
+                  setState(() {});
+                },
+                onChangeEnd: (_) => _saveSettings(),
+              ),
+            ])),
+            settingDivider,
+            SettingSwitchRow(
+              title: '显示中文译名',
               value: _settings.showCnName,
-              activeColor: kBlue,
               onChanged: (v) {
                 _settings.showCnName = v;
                 _saveSettings();
               },
             ),
-            SwitchListTile(
-              contentPadding: EdgeInsets.zero,
-              title: const Text('显示热度'),
+            settingDivider,
+            SettingSwitchRow(
+              title: '显示热度',
               value: _settings.showHeat,
-              activeColor: kBlue,
               onChanged: (v) {
                 _settings.showHeat = v;
                 _saveSettings();
               },
             ),
-            SwitchListTile(
-              contentPadding: EdgeInsets.zero,
-              title: const Text('启用法典补全'),
-              subtitle: const Text('已导入法典词条时在补全里带「法典」标出现'),
+            settingDivider,
+            SettingSwitchRow(
+              title: '启用法典补全',
+              subtitle: '已导入法典词条时在补全里带「法典」标出现',
               value: _settings.codexEnabled,
-              activeColor: kBlue,
               onChanged: (v) {
                 _settings.codexEnabled = v;
                 _saveSettings();
               },
             ),
-            const Divider(height: 24),
-            ListTile(
-              contentPadding: EdgeInsets.zero,
-              title: const Text('Danbooru 中英对照表'),
-              subtitle: Text(
-                _dictStatus ??
-                    (DictManager.instance.downloaded
-                        ? '完整版已下载 · ${DictManager.instance.count} 条标签${DictManager.instance.downloadedAt != null ? ' · ${DictManager.instance.downloadedAt!.month}/${DictManager.instance.downloadedAt!.day} 更新' : ''}'
-                        : '内置精简词库可用；完整版约 25MB、34 万+ 标签、每日更新'),
-              ),
-            ),
+            settingDivider,
+            _pad(Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Text('Danbooru 中英对照表',
+                      style: TextStyle(fontSize: 15)),
+                  const SizedBox(height: 3),
+                  Text(
+                    _dictStatus ??
+                        (DictManager.instance.downloaded
+                            ? '完整版已下载 · ${DictManager.instance.count} 条标签${DictManager.instance.downloadedAt != null ? ' · ${DictManager.instance.downloadedAt!.month}/${DictManager.instance.downloadedAt!.day} 更新' : ''}'
+                            : '内置精简词库可用；完整版约 25MB、34 万+ 标签、每日更新'),
+                    style: const TextStyle(
+                        fontSize: 12, height: 1.4, color: kGray),
+                  ),
+                  const SizedBox(height: 10),
             if (_dictProgress != null) ...[
               LinearProgressIndicator(
                 value: _dictProgress,
@@ -3752,25 +3774,31 @@ class _SettingsPageState extends State<SettingsPage> {
                 child: const Text('检查更新'),
               ),
             ]),
-            SwitchListTile(
-              contentPadding: EdgeInsets.zero,
-              title: const Text('词库自动更新'),
+                ])),
+            settingDivider,
+            SettingSwitchRow(
+              title: '词库自动更新',
               value: _settings.autoUpdateDict,
-              activeColor: kBlue,
               onChanged: (v) {
                 _settings.autoUpdateDict = v;
                 _saveSettings();
               },
             ),
-            const Divider(height: 24),
-            ListTile(
-              contentPadding: EdgeInsets.zero,
-              title: const Text('NovelAI 法典（自行下载导入）'),
-              subtitle: Text(_codexStatus ??
-                  (CodexManager.instance.count > 0
-                      ? '已导入 ${CodexManager.instance.count} 条词条，补全与预设可搜，带「法典」标'
-                      : '词条与数据汇编有版权限制，本应用不内置、不打包分发；请自行下载数据包后在此导入')),
-            ),
+            settingDivider,
+            _pad(Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Text('NovelAI 法典（自行下载导入）',
+                      style: TextStyle(fontSize: 15)),
+                  const SizedBox(height: 3),
+                  Text(
+                      _codexStatus ??
+                          (CodexManager.instance.count > 0
+                              ? '已导入 ${CodexManager.instance.count} 条词条，补全与预设可搜，带「法典」标'
+                              : '词条与数据汇编有版权限制，本应用不内置、不打包分发；请自行下载数据包后在此导入'),
+                      style: const TextStyle(
+                          fontSize: 12, height: 1.4, color: kGray)),
+                  const SizedBox(height: 10),
             _accountField(_codexUrl, '法典数据包 URL（JSON）',
                 hint: '粘贴你自行下载的数据包直链'),
             Row(children: [
@@ -3799,8 +3827,9 @@ class _SettingsPageState extends State<SettingsPage> {
                 ),
               ],
             ]),
+                ])),
           ]),
-          _section('灵感图库 · Danbooru 账号', [
+          _section('灵感图库 · Danbooru 账号', innerPadding: const EdgeInsets.fromLTRB(16, 14, 16, 14), children: [
             Row(children: [
               Icon(_danSaved ? Icons.check_circle : Icons.key_outlined,
                   color: kBlue, size: 20),
@@ -3846,7 +3875,7 @@ class _SettingsPageState extends State<SettingsPage> {
               ],
             ]),
           ]),
-          _section('灵感图库 · Gelbooru 账号', [
+          _section('灵感图库 · Gelbooru 账号', innerPadding: const EdgeInsets.fromLTRB(16, 14, 16, 14), children: [
             Row(children: [
               Icon(_gelSaved ? Icons.check_circle : Icons.key_outlined,
                   color: kBlue, size: 20),
@@ -3897,10 +3926,10 @@ class _SettingsPageState extends State<SettingsPage> {
             const Text('API Key 只保存在本机安全存储，界面不回显。默认分级 Safe，可在图库页切换。',
                 style: TextStyle(fontSize: 12, color: kGray)),
           ]),
-          _section('关于', [
+          _section('关于', innerPadding: const EdgeInsets.fromLTRB(16, 14, 16, 14), children: [
             const ListTile(
               contentPadding: EdgeInsets.zero,
-              title: Text('NovelAI 客户端 v0.5.0'),
+              title: Text('NovelAI 客户端 v0.8.2'),
               subtitle: Text(
                   '仓库：github.com/whjwwo/novelai-client\n数据源致谢：ffdkj Danbooru 中英对照表（MIT）、AgIzT NovelAI-Tag 法典（用户自行下载）、Danbooru、Gelbooru'),
             ),
@@ -4085,7 +4114,7 @@ class _GalleryPageState extends State<GalleryPage> {
             aspectRatio: aspect,
             child: Stack(children: [
               Positioned.fill(
-                child: Image.file(File(img.path), fit: BoxFit.cover),
+                child: Image.file(File(img.path), fit: BoxFit.cover, cacheWidth: 900),
               ),
               // 左下比例尺寸胶囊（原型）+ 功能角标叠在其上
               Positioned(
@@ -4843,7 +4872,7 @@ class _ImageDetailPageState extends State<ImageDetailPage> {
                     ),
                     child: ClipRRect(
                       borderRadius: BorderRadius.circular(20),
-                      child: Image.file(File(e.path), fit: BoxFit.cover),
+                      child: Image.file(File(e.path), fit: BoxFit.cover, cacheWidth: 600),
                     ),
                   ),
                 );

@@ -73,6 +73,9 @@ class AppSettings {
   /// 启用法典补全（已导入时）。
   bool codexEnabled;
 
+  /// 高刷新率（120Hz 等设备最高模式）。
+  bool highRefreshRate;
+
   AppSettings({
     this.cancelMode = CancelMode.tap,
     this.autoCollapseSheet = false,
@@ -88,6 +91,7 @@ class AppSettings {
     this.showCnName = true,
     this.showHeat = true,
     this.codexEnabled = true,
+    this.highRefreshRate = true,
   });
 
   AppSettings copyWith({
@@ -105,6 +109,7 @@ class AppSettings {
     bool? showCnName,
     bool? showHeat,
     bool? codexEnabled,
+    bool? highRefreshRate,
   }) {
     return AppSettings(
       cancelMode: cancelMode ?? this.cancelMode,
@@ -121,6 +126,7 @@ class AppSettings {
       showCnName: showCnName ?? this.showCnName,
       showHeat: showHeat ?? this.showHeat,
       codexEnabled: codexEnabled ?? this.codexEnabled,
+      highRefreshRate: highRefreshRate ?? this.highRefreshRate,
     );
   }
 
@@ -139,6 +145,7 @@ class AppSettings {
         'showCnName': showCnName,
         'showHeat': showHeat,
         'codexEnabled': codexEnabled,
+        'highRefreshRate': highRefreshRate,
       };
 
   /// 容错解析：缺字段、类型不对、枚举名不认识都回落到该字段的默认值，
@@ -166,6 +173,8 @@ class AppSettings {
       showCnName: _parseBool(json['showCnName']) ?? defaults.showCnName,
       showHeat: _parseBool(json['showHeat']) ?? defaults.showHeat,
       codexEnabled: _parseBool(json['codexEnabled']) ?? defaults.codexEnabled,
+      highRefreshRate:
+          _parseBool(json['highRefreshRate']) ?? defaults.highRefreshRate,
     );
   }
 

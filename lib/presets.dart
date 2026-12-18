@@ -463,15 +463,11 @@ class _PresetsPageState extends State<PresetsPage> {
               const SizedBox(height: 12),
               _field(catCtrl, '分类（可选）', hint: '例如：画风 / 角色 / 场景'),
               const SizedBox(height: 4),
-              SwitchListTile(
-                contentPadding: EdgeInsets.zero,
-                title: const Text('包含生成参数',
-                    style: TextStyle(color: _kInk, fontSize: 15)),
-                subtitle: Text(
-                    widget.currentParams.isEmpty
-                        ? '当前无参数可保存'
-                        : '模型、尺寸、步数、CFG、采样器、质量标签',
-                    style: const TextStyle(color: _kGray, fontSize: 12)),
+              SettingSwitchRow(
+                title: '包含生成参数',
+                subtitle: widget.currentParams.isEmpty
+                    ? '当前无参数可保存'
+                    : '模型、尺寸、步数、CFG、采样器、质量标签',
                 value: includeParams,
                 onChanged: widget.currentParams.isEmpty
                     ? null

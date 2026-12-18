@@ -107,7 +107,7 @@ class Frosted extends StatelessWidget {
   const Frosted({
     super.key,
     required this.child,
-    this.blur = 24,
+    this.blur = 16,
     this.color = const Color(0xB3FFFFFF),
     this.borderRadius = const BorderRadius.all(Radius.circular(20)),
     this.shadows,
@@ -232,7 +232,9 @@ ThemeData buildAppTheme() {
       inactiveTrackColor: AppColors.fill2,
       thumbColor: Colors.white,
       overlayColor: AppColors.blue.withValues(alpha: 0.12),
-      trackHeight: 4,
+      trackHeight: 3,
+      thumbShape: const RoundSliderThumbShape(enabledThumbRadius: 11, elevation: 2),
+      overlayShape: const RoundSliderOverlayShape(overlayRadius: 18),
     ),
     switchTheme: SwitchThemeData(
       thumbColor: WidgetStateProperty.resolveWith(
@@ -333,8 +335,8 @@ class _TopToastState extends State<_TopToast> {
               opacity: _shown ? 1 : 0,
               duration: const Duration(milliseconds: 260),
               child: Frosted(
-                blur: 24,
-                color: const Color(0xD9FFFFFF),
+                blur: 16,
+                color: const Color(0xE6FFFFFF),
                 borderRadius: BorderRadius.circular(99),
                 shadows: AppShadow.md,
                 child: Padding(
@@ -407,8 +409,8 @@ Future<T?> showFrostedPanel<T>(
             constraints:
                 BoxConstraints(maxHeight: media.size.height * maxHeightFactor),
             child: Frosted(
-              blur: 28,
-              color: const Color(0xEBFFFFFF),
+              blur: 18,
+              color: const Color(0xF2FFFFFF),
               borderRadius: BorderRadius.circular(AppRadius.panel),
               shadows: AppShadow.lg,
               child: Material(
@@ -439,3 +441,120 @@ Future<T?> showFrostedPanel<T>(
     },
   );
 }
+
+/// iOS 风格开关：51×31，白色滑块带阴影，开=苹果蓝，关=浅灰。
+class IosSwitch extends StatelessWidget {
+  final bool value;
+  final ValueChanged<bool>? onChanged;
+  const IosSwitch({super.key, required this.value, required this.onChanged});
+  @override
+  Widget build(BuildContext context) {
+    final enabled = onChanged != null;
+    return Semantics(
+      toggled: value,
+      button: true,
+      child: GestureDetector(
+        onTap: enabled ? () => onChanged!(!value) : null,
+        behavior: HitTestBehavior.opaque,
+        child: SizedBox(
+          width: 51,
+          height: 44,
+          child: Center(
+            child: AnimatedContainer(
+              duration: const Duration(milliseconds: 220),
+              curve: Curves.easeOut,
+              width: 51,
+              height: 31,
+              decoration: BoxDecoration(
+                color: (value ? AppColors.blue : const Color(0xFFE3E3E8))
+                    .withValues(alpha: enabled ? 1 : 0.45),
+                borderRadius: BorderRadius.circular(99),
+              ),
+              child: AnimatedAlign(
+                duration: const Duration(milliseconds: 220),
+                curve: Curves.easeOut,
+                alignment:
+                    value ? Alignment.centerRight : Alignment.centerLeft,
+                child: Container(
+                  width: 27,
+                  height: 27,
+                  margin: const EdgeInsets.symmetric(horizontal: 2),
+                  decoration: const BoxDecoration(
+                    color: Colors.white,
+                    shape: BoxShape.circle,
+                    boxShadow: [
+                      BoxShadow(
+                          color: Color(0x29000000),
+                          blurRadius: 6,
+                          offset: Offset(0, 2)),
+                      BoxShadow(
+                          color: Color(0x14000000),
+                          blurRadius: 1,
+                          offset: Offset(0, 1)),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// iOS 设置行：标题 15 / 副标题 12 灰，行高约 52，右侧 iOS 开关。
+class SettingSwitchRow extends StatelessWidget {
+  final String title;
+  final String? subtitle;
+  final bool value;
+  final ValueChanged<bool>? onChanged;
+  const SettingSwitchRow({
+    super.key,
+    required this.title,
+    this.subtitle,
+    required this.value,
+    required this.onChanged,
+  });
+  @override
+  Widget build(BuildContext context) {
+    return InkWell(
+      onTap: onChanged == null ? null : () => onChanged!(!value),
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(minHeight: 52),
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(16, 8, 12, 8),
+          child: Row(children: [
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  Text(title,
+                      style: const TextStyle(
+                          fontSize: 15,
+                          letterSpacing: -0.15,
+                          color: AppColors.ink)),
+                  if (subtitle != null) ...[
+                    const SizedBox(height: 2),
+                    Text(subtitle!,
+                        style: const TextStyle(
+                            fontSize: 12, height: 1.35, color: AppColors.ink2)),
+                  ],
+                ],
+              ),
+            ),
+            const SizedBox(width: 12),
+            IosSwitch(value: value, onChanged: onChanged),
+          ]),
+        ),
+      ),
+    );
+  }
+}
+
+/// 设置分组内分隔线（左侧内缩 16）。
+const Widget settingDivider = Padding(
+  padding: EdgeInsets.only(left: 16),
+  child: Divider(height: 0.5, thickness: 0.5, color: AppColors.separator),
+);
