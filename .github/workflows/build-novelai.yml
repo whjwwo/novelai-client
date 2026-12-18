@@ -48,7 +48,7 @@ jobs:
           echo '--- keystore.enc 头部 ---'
           head -c 64 signing/keystore.enc | od -An -tx1
           ls -l signing/keystore.enc
-          openssl enc -d -aes-256-cbc -pbkdf2 -in signing/keystore.enc -out build_app/android/app/release.keystore -pass env:ANDROID_KEYSTORE_PASSWORD
+          base64 -d signing/keystore.enc | openssl enc -d -aes-256-cbc -pbkdf2 -iter 200000 -out build_app/android/app/release.keystore -pass env:ANDROID_KEYSTORE_PASSWORD
           ls -l build_app/android/app/release.keystore
           head -c 16 build_app/android/app/release.keystore | od -An -tx1
           keytool -list -keystore build_app/android/app/release.keystore -storepass "$ANDROID_KEYSTORE_PASSWORD" -alias novelai-client | head -20
