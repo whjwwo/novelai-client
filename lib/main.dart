@@ -49,7 +49,7 @@ void main() {
   runZonedGuarded(() async {
     WidgetsFlutterBinding.ensureInitialized();
     await AppLog.instance.init();
-    AppLog.instance.info('启动', 'NovelAI 客户端 v0.8.23 启动');
+    AppLog.instance.info('启动', 'NovelAI 客户端 v0.8.24 启动');
     _startFrameMonitor();
     FlutterError.onError = (details) {
       AppLog.instance
@@ -412,7 +412,7 @@ const List<SizeOption> kSizeOptions = [
   SizeOption('大横', 1536, 1024),
 ];
 
-/// 分辨率选择悬浮小窗：锚定主页右下分辨率文字上方弹出，
+/// 分辨率选择悬浮小窗：锚定模型胶囊下方的生图分辨率小胶囊弹出，
 /// 点选即切换；长按上下拖动可预览切换（与模型小窗同一语言）。
 class _SizePickerPanel extends StatefulWidget {
   final int width; // 生成设置分辨率
@@ -1430,6 +1430,50 @@ class _HomePageState extends State<HomePage> {
               ],
             ),
           ),
+          // 生图分辨率小胶囊：悬浮在左上模型胶囊正下方，不占布局不挤主图
+          if (!_immersive)
+            Positioned(
+              left: 16,
+              top: MediaQuery.of(context).padding.top + 58,
+              child: ValueListenableBuilder<Color>(
+                valueListenable: _ambientN,
+                builder: (c, tone, _) => Pressable(
+                  key: _resolutionKey,
+                  onTap: _pickSize,
+                  child: Frosted(
+                    blur: 8,
+                    color: AmbientTone.capsule(tone),
+                    borderRadius: BorderRadius.circular(99),
+                    border: Border.all(
+                        color: const Color(0x8CFFFFFF), width: 0.5),
+                    shadows: _capsuleShadow,
+                    child: Container(
+                      height: 24,
+                      padding: const EdgeInsets.fromLTRB(9, 0, 5, 0),
+                      child: Row(mainAxisSize: MainAxisSize.min, children: [
+                        const Text('生成',
+                            style: TextStyle(
+                                fontSize: 10.5,
+                                fontWeight: FontWeight.w600,
+                                letterSpacing: 0.4,
+                                color: AppColors.ink2)),
+                        const SizedBox(width: 5),
+                        Text('$_width×$_height',
+                            style: const TextStyle(
+                                fontSize: 11.5,
+                                fontWeight: FontWeight.w600,
+                                color: AppColors.ink,
+                                fontFeatures: [
+                                  FontFeature.tabularFigures()
+                                ])),
+                        const Icon(Icons.unfold_more_rounded,
+                            size: 13, color: AppColors.ink3),
+                      ]),
+                    ),
+                  ),
+                ),
+              ),
+            ),
           if (_funcOpen) _funcOverlay(),
         ],
       ),
@@ -1791,52 +1835,15 @@ class _HomePageState extends State<HomePage> {
             ),
           ),
           const SizedBox(width: 8),
-          // 分辨率快捷切换：点文字锚定弹出小窗，生成时免进参数页
-          Pressable(
-            key: _resolutionKey,
-            onTap: _pickSize,
-            child: Container(
-              padding: const EdgeInsets.fromLTRB(8, 3, 5, 3),
-              decoration: BoxDecoration(
-                color: AppColors.fill,
-                borderRadius: BorderRadius.circular(99),
-              ),
-              child: Row(mainAxisSize: MainAxisSize.min, children: [
-                // 主显当前效果图实际分辨率；无图时显示生成设置
-                Text(
-                    _currentImage == null
-                        ? '$_width×$_height'
-                        : '${_currentImage!.width}×${_currentImage!.height}',
-                    style: const TextStyle(
-                        fontSize: 11,
-                        fontWeight: FontWeight.w600,
-                        color: kInk,
-                        fontFeatures: [FontFeature.tabularFigures()])),
-                // 生成设置与当前图不一致时旁注区分
-                if (_currentImage != null &&
-                    (_currentImage!.width != _width ||
-                        _currentImage!.height != _height)) ...[
-                  const SizedBox(width: 5),
-                  Container(
-                    padding:
-                        const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
-                    decoration: BoxDecoration(
-                      color: AppColors.blue.withOpacity(0.12),
-                      borderRadius: BorderRadius.circular(99),
-                    ),
-                    child: Text('生成 $_width×$_height',
-                        style: const TextStyle(
-                            fontSize: 9.5,
-                            fontWeight: FontWeight.w600,
-                            color: AppColors.blueDeep,
-                            fontFeatures: [FontFeature.tabularFigures()])),
-                  ),
-                ],
-                const Icon(Icons.unfold_more_rounded,
-                    size: 13, color: AppColors.ink3),
-              ]),
-            ),
-          ),
+          // 当前效果图实际分辨率：纯显示，随滑图更新（生图分辨率在左上模型下方切换）
+          Text(
+              _currentImage == null
+                  ? ''
+                  : '${_currentImage!.width}×${_currentImage!.height}',
+              style: const TextStyle(
+                  fontSize: 11,
+                  color: kGray,
+                  fontFeatures: [FontFeature.tabularFigures()])),
         ],
       ),
     );
@@ -2941,19 +2948,17 @@ class _HomePageState extends State<HomePage> {
   }
 
   Future<void> _pickSize() async {
-    // 锚点：右下分辨率胶囊，小窗从其上方流体长出（右对齐）
+    // 锚点：模型胶囊下方的生图分辨率小胶囊，小窗从其下方流体长出（左对齐）
     final box =
         _resolutionKey.currentContext?.findRenderObject() as RenderBox?;
     final media = MediaQuery.of(context);
-    Rect anchor = Rect.fromLTWH(
-        media.size.width - 110, media.size.height - 180, 96, 24);
+    Rect anchor = Rect.fromLTWH(16, media.padding.top + 58, 110, 24);
     if (box != null && box.hasSize) {
       anchor = box.localToGlobal(Offset.zero) & box.size;
     }
     final panelW = (media.size.width - 28).clamp(248.0, 288.0);
-    final left =
-        (anchor.right - panelW).clamp(14.0, media.size.width - panelW - 14);
-    final bottom = media.size.height - anchor.top + 10;
+    final left = anchor.left.clamp(14.0, media.size.width - panelW - 14);
+    final top = anchor.bottom + 8;
     final alignX =
         (((anchor.center.dx - left) / panelW) * 2 - 1).clamp(-1.0, 1.0);
     final picked = await showGeneralDialog<SizeOption>(
@@ -2969,11 +2974,11 @@ class _HomePageState extends State<HomePage> {
           opacity: CurvedAnimation(parent: anim, curve: AppMotion.ease),
           child: SlideTransition(
             position:
-                Tween<Offset>(begin: const Offset(0, 0.03), end: Offset.zero)
+                Tween<Offset>(begin: const Offset(0, -0.03), end: Offset.zero)
                     .animate(curved),
             child: ScaleTransition(
               scale: Tween<double>(begin: 0.92, end: 1).animate(curved),
-              alignment: Alignment(alignX, 1),
+              alignment: Alignment(alignX, -1),
               child: child,
             ),
           ),
@@ -2982,7 +2987,7 @@ class _HomePageState extends State<HomePage> {
       pageBuilder: (context, anim, secondary) => Stack(children: [
         Positioned(
           left: left,
-          bottom: bottom,
+          top: top,
           width: panelW,
           child: _SizePickerPanel(
               width: _width,
