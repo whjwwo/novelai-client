@@ -43,12 +43,15 @@ jobs:
           ls -lh build_app/android/app/src/main/jniLibs/arm64-v8a/ || true
           ls -lh build_app/assets/ || true
           du -sh build_app/android/app/src/main/jniLibs build_app/assets || true
-      - name: Restore signing keystore (signing/keystore.enc is base64, not openssl)
+      - name: Restore signing keystore (openssl enc -d signing/keystore.enc)
         run: |
-          mkdir -p build_app/android/signing
-          base64 -d signing/keystore.enc > build_app/android/signing/release.keystore
-          ls -l build_app/android/signing/release.keystore
-          keytool -list -keystore build_app/android/signing/release.keystore -storepass "$ANDROID_KEYSTORE_PASSWORD" -alias novelai-client | head -20
+          echo '--- keystore.enc 头部 ---'
+          head -c 64 signing/keystore.enc | od -An -tx1
+          ls -l signing/keystore.enc
+          openssl enc -d -aes-256-cbc -pbkdf2 -in signing/keystore.enc -out build_app/android/app/release.keystore -pass env:ANDROID_KEYSTORE_PASSWORD
+          ls -l build_app/android/app/release.keystore
+          head -c 16 build_app/android/app/release.keystore | od -An -tx1
+          keytool -list -keystore build_app/android/app/release.keystore -storepass "$ANDROID_KEYSTORE_PASSWORD" -alias novelai-client | head -20
       - name: Patch AndroidManifest / Gradle / pubspec (label, INTERNET, extractNativeLibs, useLegacyPackaging, signing, assets)
         run: |
           python3 - <<'PY'
@@ -78,7 +81,7 @@ jobs:
               signing = (
                   '    signingConfigs {\n'
                   '        create("release") {\n'
-                  '            storeFile = file("../signing/release.keystore")\n'
+                  '            storeFile = file("release.keystore")\n'
                   '            storePassword = System.getenv("ANDROID_KEYSTORE_PASSWORD")\n'
                   '            keyAlias = System.getenv("ANDROID_KEY_ALIAS") ?: "novelai-client"\n'
                   '            keyPassword = System.getenv("ANDROID_KEY_PASSWORD")\n'
