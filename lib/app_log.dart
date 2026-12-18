@@ -116,7 +116,7 @@ class AppLog {
         .replaceAll(RegExp(r'[:T]'), '-');
     final f = File('${dir.path}/novelai-client-log-$stamp.txt');
     await f.writeAsString(
-        'NovelAI 客户端日志导出 $stamp\n'
+        '水苍玉日志导出 $stamp\n'
         '（不含 Token 原文，仅尾 4 位掩码）\n'
         '----------------------------------------\n'
         '${exportText()}');
@@ -150,7 +150,7 @@ class _LogPageState extends State<LogPage> {
       final f = await AppLog.instance.exportFile();
       await SharePlus.instance.share(ShareParams(
         files: [XFile(f.path)],
-        subject: 'NovelAI 客户端日志',
+        subject: '水苍玉日志',
       ));
     } catch (e) {
       if (mounted) {

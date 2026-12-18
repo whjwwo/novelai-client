@@ -26,6 +26,7 @@ import 'codex.dart';
 import 'presets.dart';
 import 'drag_select.dart';
 import 'inpaint.dart';
+import 'mascot.dart';
 import 'metadata_guard.dart';
 import 'upscale.dart';
 import 'compare.dart';
@@ -53,7 +54,7 @@ void main() {
   runZonedGuarded(() async {
     WidgetsFlutterBinding.ensureInitialized();
     await AppLog.instance.init();
-    AppLog.instance.info('启动', 'NovelAI 客户端 v0.8.36 启动');
+    AppLog.instance.info('启动', '水苍玉 v0.8.37 启动');
     _startFrameMonitor();
     FlutterError.onError = (details) {
       AppLog.instance
@@ -103,11 +104,48 @@ class NovelAiApp extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return MaterialApp(
-      title: 'NovelAI 客户端',
+      title: '水苍玉',
       debugShowCheckedModeBanner: false,
       theme: buildAppTheme(),
-      home: const HomePage(),
+      home: const _SplashGate(),
     );
+  }
+}
+
+/// 启动页门：水苍玉启动页短暂展示（点按可跳过），主页在底层同步加载，
+/// 结束后交叉淡入，不拖慢首屏可用时间。
+class _SplashGate extends StatefulWidget {
+  const _SplashGate();
+  @override
+  State<_SplashGate> createState() => _SplashGateState();
+}
+
+class _SplashGateState extends State<_SplashGate> {
+  bool _splashDone = false;
+  bool _fading = false;
+  @override
+  Widget build(BuildContext context) {
+    return Stack(children: [
+      const HomePage(),
+      if (!_splashDone)
+        Positioned.fill(
+          child: IgnorePointer(
+            ignoring: _fading,
+            child: AnimatedOpacity(
+              opacity: _fading ? 0 : 1,
+              duration: const Duration(milliseconds: 450),
+              curve: AppMotion.ease,
+              onEnd: () {
+                if (_fading && mounted) setState(() => _splashDone = true);
+              },
+              child: MascotSplash(
+                  onDone: () {
+                    if (mounted) setState(() => _fading = true);
+                  }),
+            ),
+          ),
+        ),
+    ]);
   }
 }
 
@@ -811,6 +849,37 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
   // 流式生成中间帧（真实预览，替代假模糊）
   final ValueNotifier<Uint8List?> _streamFrameN = ValueNotifier(null);
   bool _genDoneFlash = false;
+  // 看板娘状态：完成举手 / 失败轻拍各停留数秒后回闲时（深夜自动打哈欠）
+  bool _mascotDone = false;
+  bool _mascotFail = false;
+  Timer? _mascotTimer;
+
+  MascotMood get _mascotMood {
+    if (_autoUpscaling) return MascotMood.upscale;
+    if (_generating) return MascotMood.generating;
+    if (_mascotDone) return MascotMood.done;
+    if (_mascotFail) return MascotMood.fail;
+    final h = DateTime.now().hour;
+    if (h >= 23 || h < 5) return MascotMood.night;
+    return MascotMood.idle;
+  }
+
+  void _mascotFlash({required bool done}) {
+    _mascotTimer?.cancel();
+    if (!mounted) return;
+    setState(() {
+      _mascotDone = done;
+      _mascotFail = !done;
+    });
+    _mascotTimer = Timer(const Duration(milliseconds: 3600), () {
+      if (mounted) {
+        setState(() {
+          _mascotDone = false;
+          _mascotFail = false;
+        });
+      }
+    });
+  }
   // 生图后自动超分进程（局部刷新：主图胶囊/悬浮窗/生成按钮同步）
   final ValueNotifier<({String stage, double percent})?> _autoUpN =
       ValueNotifier(null);
@@ -924,6 +993,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     _genTimer?.cancel();
+    _mascotTimer?.cancel();
     _prompt.dispose();
     _uc.dispose();
     _charPrompt.dispose();
@@ -1388,6 +1458,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
       } catch (e) {
         _genTimer?.cancel();
         genFailure = '$e';
+        if (!_batchCancel) _mascotFlash(done: false);
         if (!_batchCancel && mounted) {
           _toast(
               batch > 1 ? '第 $i 张失败，已完成 $completed/$batch 张，已自动停止：$e' : '$e');
@@ -1404,6 +1475,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
         _genDoneFlash = completed > 0 && !_batchCancel;
       });
       if (completed > 0 && !_batchCancel) {
+        _mascotFlash(done: true);
         _toast(
             batch > 1
                 ? '批量生成完成 $completed/$batch 张${autoUpDone > 0 ? ' · 已自动超分 $autoUpDone 张' : ''}'
@@ -1805,14 +1877,19 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                           child: img == null && _generating
                               ? _emptyCoalesce()
                               : img == null
-                                  ? const Padding(
-                                      padding: EdgeInsets.all(32),
-                                      child: Text(
-                                        '还没有图片\n在设置里录入 Token 后点生成',
-                                        textAlign: TextAlign.center,
-                                        style: TextStyle(
-                                            color: kGray, fontSize: 15),
-                                      ),
+                                  ? Padding(
+                                      padding: const EdgeInsets.all(24),
+                                      child: _settings.showMascot
+                                          ? const MascotEmpty(
+                                              text:
+                                                  '还没有图片\n在设置里录入 Token 后点生成',
+                                              height: 300)
+                                          : const Text(
+                                              '还没有图片\n在设置里录入 Token 后点生成',
+                                              textAlign: TextAlign.center,
+                                              style: TextStyle(
+                                                  color: kGray, fontSize: 15),
+                                            ),
                                     )
                                   : _zoomWrap(_mainImageBox(img, cons)),
                         ),
@@ -1878,6 +1955,76 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                     ),
                   ),
                 ),
+              ),
+            if (!_immersive)
+              Positioned(
+                right: 16,
+                top: MediaQuery.of(context).padding.top + 58,
+                child: ValueListenableBuilder<Color>(
+                  valueListenable: _ambientN,
+                  builder: (c, tone, _) => Frosted(
+                    blur: 8,
+                    color: AmbientTone.capsule(tone),
+                    borderRadius: BorderRadius.circular(99),
+                    border: Border.all(
+                        color: const Color(0x8CFFFFFF), width: 0.5),
+                    shadows: _capsuleShadow,
+                    child: Container(
+                      height: 24,
+                      padding: const EdgeInsets.symmetric(horizontal: 9),
+                      child: Row(mainAxisSize: MainAxisSize.min, children: [
+                        GestureDetector(
+                          behavior: HitTestBehavior.opaque,
+                          onTap: () {
+                            setState(() => _seedLocked = !_seedLocked);
+                            _saveIndex();
+                            _toast(_seedLocked ? '种子已锁定' : '种子已解锁');
+                          },
+                          onLongPress: _editSeed,
+                          child: Row(mainAxisSize: MainAxisSize.min, children: [
+                            Icon(
+                                _seedLocked
+                                    ? Icons.lock
+                                    : Icons.lock_open_outlined,
+                                size: 12,
+                                color:
+                                    _seedLocked ? kBlue : AppColors.ink3),
+                            const SizedBox(width: 4),
+                            Text('$_seed',
+                                style: TextStyle(
+                                    fontSize: 11,
+                                    fontWeight: FontWeight.w600,
+                                    color: _seedLocked ? kBlue : kGray,
+                                    fontFeatures: const [
+                                      FontFeature.tabularFigures()
+                                    ])),
+                          ]),
+                        ),
+                        if (_currentImage != null) ...[
+                          const SizedBox(width: 8),
+                          Text(
+                              '${_currentImage!.width}×${_currentImage!.height}',
+                              style: const TextStyle(
+                                  fontSize: 11,
+                                  color: kGray,
+                                  fontFeatures: [
+                                    FontFeature.tabularFigures()
+                                  ])),
+                        ],
+                      ]),
+                    ),
+                  ),
+                ),
+              ),
+            // 水苍玉 Q 版小人：常驻右下画廊键上方，功能列表/返回图库时让位隐藏
+            if (!_immersive &&
+                _settings.showMascot &&
+                !_funcOpen &&
+                _exploreReturn == null)
+              Positioned(
+                right: 6,
+                bottom: 92,
+                child: MascotCompanion(mood: _mascotMood),
               ),
             if (!_immersive && _exploreReturn != null && !_funcOpen)
               Positioned(
@@ -2437,44 +2584,10 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                   color: kInk),
             ),
           ),
-          GestureDetector(
-            onLongPress: _editSeed,
-            child: Text('种子 $_seed',
-                style: TextStyle(
-                    fontSize: 11,
-                    color: _seedLocked ? kBlue : kGray,
-                    fontFeatures: const [FontFeature.tabularFigures()])),
-          ),
-          const SizedBox(width: 4),
-          GestureDetector(
-            behavior: HitTestBehavior.opaque,
-            onTap: () {
-              setState(() => _seedLocked = !_seedLocked);
-              _saveIndex();
-              _toast(_seedLocked ? '种子已锁定' : '种子已解锁');
-            },
-            onLongPress: _editSeed,
-            child: Padding(
-              padding: const EdgeInsets.all(4),
-              child: Icon(_seedLocked ? Icons.lock : Icons.lock_open,
-                  size: 14, color: _seedLocked ? kBlue : AppColors.ink3),
-            ),
-          ),
-          const SizedBox(width: 8),
-          // 当前效果图实际分辨率：纯显示，随滑图更新（生图分辨率在左上模型下方切换）
-          Text(
-              _currentImage == null
-                  ? ''
-                  : '${_currentImage!.width}×${_currentImage!.height}',
-              style: const TextStyle(
-                  fontSize: 11,
-                  color: kGray,
-                  fontFeatures: [FontFeature.tabularFigures()])),
         ],
       ),
     );
   }
-
   Widget _dots() {
     if (_images.length < 2) return const SizedBox(height: 30);
     final start = max(0, min(_current - 6, _images.length - 13));
@@ -4102,43 +4215,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                         Padding(
                           padding: const EdgeInsets.fromLTRB(18, 18, 18, 0),
                           child: Row(children: [
-                            Container(
-                              width: 52,
-                              height: 52,
-                              alignment: Alignment.center,
-                              decoration: BoxDecoration(
-                                shape: BoxShape.circle,
-                                gradient: active == null
-                                    ? null
-                                    : const LinearGradient(
-                                        begin: Alignment.topLeft,
-                                        end: Alignment.bottomRight,
-                                        colors: [
-                                          Color(0xFF0A84FF),
-                                          Color(0xFF0055D4)
-                                        ],
-                                      ),
-                                color: active == null ? AppColors.fill2 : null,
-                                boxShadow: active == null
-                                    ? null
-                                    : [
-                                        BoxShadow(
-                                            color: kBlue.withOpacity(0.32),
-                                            blurRadius: 18,
-                                            offset: const Offset(0, 6))
-                                      ],
-                              ),
-                              child: Text(
-                                  (active?.name.isNotEmpty ?? false)
-                                      ? active!.name[0]
-                                      : 'X',
-                                  style: TextStyle(
-                                      fontSize: 21,
-                                      fontWeight: FontWeight.w700,
-                                      color: active == null
-                                          ? kGray
-                                          : Colors.white)),
-                            ),
+                            const MascotAvatar(size: 52),
                             const SizedBox(width: 12),
                             Expanded(
                                 child: Column(
@@ -7097,6 +7174,17 @@ class _SettingsPageState extends State<SettingsPage> with WidgetsBindingObserver
             ),
             settingDivider,
             SettingSwitchRow(
+              title: '水苍玉看板娘',
+              subtitle: '主页右下 Q 版陪伴小人、空状态与关于页展示',
+              value: _settings.showMascot,
+              onChanged: (v) {
+                _settings.showMascot = v;
+                _saveSettings();
+                setState(() {});
+              },
+            ),
+            settingDivider,
+            SettingSwitchRow(
               title: '高刷新率',
               subtitle: '使用屏幕最高刷新率（如 120Hz），滑动动画更流畅',
               value: _settings.highRefreshRate,
@@ -7709,9 +7797,13 @@ class _SettingsPageState extends State<SettingsPage> with WidgetsBindingObserver
           _section('关于',
               innerPadding: const EdgeInsets.fromLTRB(16, 14, 16, 14),
               children: [
+                if (_settings.showMascot) ...[
+                  const MascotAboutCard(),
+                  const SizedBox(height: 16),
+                ],
                 const ListTile(
                   contentPadding: EdgeInsets.zero,
-                  title: Text('NovelAI 客户端 v0.8.36'),
+                  title: Text('水苍玉 v0.8.37'),
                   subtitle: Text(
                       '仓库：github.com/whjwwo/novelai-client\n数据源致谢：ffdkj Danbooru 中英对照表（MIT）、amenorira danbooru-tags-data-zh 中文标签库、mozillazg pinyin-data 拼音数据、skywind3000 ECDICT 英汉词典、AgIzT NovelAI-Tag 法典（用户自行下载）、Danbooru、Gelbooru'),
                 ),
@@ -8077,6 +8169,13 @@ class _GalleryPageState extends State<GalleryPage> {
       child: Padding(
         padding: const EdgeInsets.symmetric(horizontal: 32),
         child: Column(mainAxisSize: MainAxisSize.min, children: [
+          if (totallyEmpty)
+            Image.asset('assets/mascot/full.webp',
+                height: 280, fit: BoxFit.contain, cacheHeight: 840)
+          else
+            Image.asset('assets/mascot/chibi_idle.webp',
+                height: 150, fit: BoxFit.contain, cacheHeight: 450),
+          const SizedBox(height: 8),
           Container(
             width: 72,
             height: 72,
@@ -8386,7 +8485,7 @@ class _GalleryPageState extends State<GalleryPage> {
                                 .toList();
                             if (files.isNotEmpty) {
                               await SharePlus.instance.share(ShareParams(
-                                  files: files, text: 'NovelAI 客户端图片'));
+                                  files: files, text: '水苍玉图片'));
                             }
                           },
                     child: const Text('分享'),
@@ -8637,7 +8736,7 @@ class _ImageDetailPageState extends State<ImageDetailPage> {
               onTap: () async {
                 Navigator.pop(context);
                 await SharePlus.instance.share(ShareParams(
-                    files: [XFile(im.path)], text: 'NovelAI 客户端图片'));
+                    files: [XFile(im.path)], text: '水苍玉图片'));
               },
             ),
             ListTile(

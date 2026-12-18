@@ -1,0 +1,68 @@
+[
+ {
+  "target": "assets/mascot/about.webp",
+  "size": 76108,
+  "sha256": "4fd8b6a228980241049785324ded74312235bda96fb2525e46ce85487ba700c6",
+  "offset": 0
+ },
+ {
+  "target": "assets/mascot/chibi_done.webp",
+  "size": 37980,
+  "sha256": "c91f47c8a342766553b58389a9710d4204d3dda135348039ebd94068e96bd01f",
+  "offset": 76108
+ },
+ {
+  "target": "assets/mascot/chibi_fail.webp",
+  "size": 31038,
+  "sha256": "b6e1248b06efba75a41fbce14ed2f4584f93f6330274bb24444e88ec1a89e256",
+  "offset": 114088
+ },
+ {
+  "target": "assets/mascot/chibi_generating.webp",
+  "size": 33680,
+  "sha256": "f8882c2bfe4d898b6c68b508fac44b4fe17f54d9b3977f317d3d8f98485f7db8",
+  "offset": 145126
+ },
+ {
+  "target": "assets/mascot/chibi_idle.webp",
+  "size": 34544,
+  "sha256": "020e2692b811ef70d7492baba5d981726f348901dbfb2a8bbbf0c56a62217b58",
+  "offset": 178806
+ },
+ {
+  "target": "assets/mascot/chibi_night.webp",
+  "size": 33484,
+  "sha256": "5f7fb318a427b059eb668b22b72c3d374894d1a69bc2b24023b97d58acdbc5f1",
+  "offset": 213350
+ },
+ {
+  "target": "assets/mascot/chibi_upscale.webp",
+  "size": 33046,
+  "sha256": "067469bc3e76982ba98ad1972f6b4b102d4a43af5b3e9fcea516baf18881d8b7",
+  "offset": 246834
+ },
+ {
+  "target": "assets/mascot/face.webp",
+  "size": 22848,
+  "sha256": "671e3ac668fa7c97a66662d26b3b204581d58da772a7ea2a967e134d17211196",
+  "offset": 279880
+ },
+ {
+  "target": "assets/mascot/face_t.webp",
+  "size": 31092,
+  "sha256": "de8d18c0dc3add4bf44d3bbd1929809d60f69d54a6627237c2e3bab82b34180f",
+  "offset": 302728
+ },
+ {
+  "target": "assets/mascot/full.webp",
+  "size": 111384,
+  "sha256": "23f0269ee8279b0974d0f77e179527ce9e729ba771f565fcc7f9290860ccbbaf",
+  "offset": 333820
+ },
+ {
+  "target": "assets/mascot/splash.webp",
+  "size": 52280,
+  "sha256": "b13c142c2a35b5794cd92a86bad82eb36cdca79597e605954e42bff797ac9006",
+  "offset": 445204
+ }
+]

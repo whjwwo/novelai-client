@@ -138,6 +138,9 @@ class AppSettings {
   /// 是否已主动申请过通知权限（首次开启/首次生成申请一次，拒绝后走设置跳转）。
   bool notifyPermAsked;
 
+  /// 水苍玉看板娘：主页 Q 版陪伴小人 + 空状态/关于页展示。
+  bool showMascot;
+
   AppSettings({
     this.cancelMode = CancelMode.tap,
     this.autoCollapseSheet = false,
@@ -174,6 +177,7 @@ class AppSettings {
     this.backgroundGenerate = true,
     this.notifyOnComplete = true,
     this.notifyPermAsked = false,
+    this.showMascot = true,
   });
 
   AppSettings copyWith({
@@ -212,6 +216,7 @@ class AppSettings {
     bool? backgroundGenerate,
     bool? notifyOnComplete,
     bool? notifyPermAsked,
+    bool? showMascot,
   }) {
     return AppSettings(
       cancelMode: cancelMode ?? this.cancelMode,
@@ -249,6 +254,7 @@ class AppSettings {
       backgroundGenerate: backgroundGenerate ?? this.backgroundGenerate,
       notifyOnComplete: notifyOnComplete ?? this.notifyOnComplete,
       notifyPermAsked: notifyPermAsked ?? this.notifyPermAsked,
+      showMascot: showMascot ?? this.showMascot,
     );
   }
 
@@ -288,6 +294,7 @@ class AppSettings {
         'backgroundGenerate': backgroundGenerate,
         'notifyOnComplete': notifyOnComplete,
         'notifyPermAsked': notifyPermAsked,
+        'showMascot': showMascot,
         'schemaVersion': SettingsStore.schemaVersion,
       };
 
@@ -373,6 +380,7 @@ class AppSettings {
           _parseBool(json['notifyOnComplete']) ?? defaults.notifyOnComplete,
       notifyPermAsked:
           _parseBool(json['notifyPermAsked']) ?? defaults.notifyPermAsked,
+      showMascot: _parseBool(json['showMascot']) ?? defaults.showMascot,
     );
   }
 
