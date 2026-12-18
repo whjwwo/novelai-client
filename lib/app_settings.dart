@@ -102,6 +102,21 @@ class AppSettings {
   /// 灵感图库默认分级：g / s / q / e。
   String exploreRating;
 
+  /// 生图完自动超分（沿用超分面板模型/倍率）。
+  bool autoUpscale;
+
+  /// 生图完自动超分并擦除元数据（层级开关：开启必含自动超分）。
+  bool autoUpscaleStrip;
+
+  /// 超分模型目录名（面板与自动超分共用）。
+  String upscaleModel;
+
+  /// 超分倍率（面板与自动超分共用）。
+  int upscaleScale;
+
+  /// 超分深度去水印（面板与自动超分共用，擦除时生效）。
+  bool upscaleDeep;
+
   AppSettings({
     this.cancelMode = CancelMode.tap,
     this.autoCollapseSheet = false,
@@ -126,6 +141,11 @@ class AppSettings {
     this.exportQuality = 92,
     this.exploreSource = 'danbooru',
     this.exploreRating = 'g',
+    this.autoUpscale = false,
+    this.autoUpscaleStrip = false,
+    this.upscaleModel = 'models-Real-ESRGANv3-anime',
+    this.upscaleScale = 2,
+    this.upscaleDeep = true,
   });
 
   AppSettings copyWith({
@@ -152,6 +172,11 @@ class AppSettings {
     int? exportQuality,
     String? exploreSource,
     String? exploreRating,
+    bool? autoUpscale,
+    bool? autoUpscaleStrip,
+    String? upscaleModel,
+    int? upscaleScale,
+    bool? upscaleDeep,
   }) {
     return AppSettings(
       cancelMode: cancelMode ?? this.cancelMode,
@@ -177,6 +202,11 @@ class AppSettings {
       exportQuality: exportQuality ?? this.exportQuality,
       exploreSource: exploreSource ?? this.exploreSource,
       exploreRating: exploreRating ?? this.exploreRating,
+      autoUpscale: autoUpscale ?? this.autoUpscale,
+      autoUpscaleStrip: autoUpscaleStrip ?? this.autoUpscaleStrip,
+      upscaleModel: upscaleModel ?? this.upscaleModel,
+      upscaleScale: upscaleScale ?? this.upscaleScale,
+      upscaleDeep: upscaleDeep ?? this.upscaleDeep,
     );
   }
 
@@ -204,6 +234,11 @@ class AppSettings {
         'exportQuality': exportQuality,
         'exploreSource': exploreSource,
         'exploreRating': exploreRating,
+        'autoUpscale': autoUpscale,
+        'autoUpscaleStrip': autoUpscaleStrip,
+        'upscaleModel': upscaleModel,
+        'upscaleScale': upscaleScale,
+        'upscaleDeep': upscaleDeep,
         'schemaVersion': SettingsStore.schemaVersion,
       };
 
@@ -232,14 +267,15 @@ class AppSettings {
       showCnName: _parseBool(json['showCnName']) ?? defaults.showCnName,
       showHeat: _parseBool(json['showHeat']) ?? defaults.showHeat,
       codexEnabled: _parseBool(json['codexEnabled']) ?? defaults.codexEnabled,
-      dictSource: const ['ffdkj', 'amenorira', 'both'].contains(json['dictSource'])
-          ? json['dictSource'] as String
-          : defaults.dictSource,
+      dictSource:
+          const ['ffdkj', 'amenorira', 'both'].contains(json['dictSource'])
+              ? json['dictSource'] as String
+              : defaults.dictSource,
       highRefreshRate:
           _parseBool(json['highRefreshRate']) ?? defaults.highRefreshRate,
       ambientTint: _parseBool(json['ambientTint']) ?? defaults.ambientTint,
-      promptFloatPreview: _parseBool(json['promptFloatPreview']) ??
-          defaults.promptFloatPreview,
+      promptFloatPreview:
+          _parseBool(json['promptFloatPreview']) ?? defaults.promptFloatPreview,
       streamPreview:
           _parseBool(json['streamPreview']) ?? defaults.streamPreview,
       exportFormat: const ['png', 'jpg', 'webp'].contains(json['exportFormat'])
@@ -253,9 +289,26 @@ class AppSettings {
           const ['danbooru', 'gelbooru'].contains(json['exploreSource'])
               ? json['exploreSource'] as String
               : defaults.exploreSource,
-      exploreRating: const ['all', 'g', 's', 'q', 'e'].contains(json['exploreRating'])
-          ? json['exploreRating'] as String
-          : defaults.exploreRating,
+      exploreRating:
+          const ['all', 'g', 's', 'q', 'e'].contains(json['exploreRating'])
+              ? json['exploreRating'] as String
+              : defaults.exploreRating,
+      // 层级一致性：擦除开关开启则自动超分必开（旧数据/手改文件兜底）
+      autoUpscale: (_parseBool(json['autoUpscale']) ?? defaults.autoUpscale) ||
+          (_parseBool(json['autoUpscaleStrip']) ?? false),
+      autoUpscaleStrip:
+          _parseBool(json['autoUpscaleStrip']) ?? defaults.autoUpscaleStrip,
+      upscaleModel: const [
+        'models-Real-ESRGANv3-anime',
+        'models-Real-ESRGAN-anime',
+        'models-RealeSR-general-v3'
+      ].contains(json['upscaleModel'])
+          ? json['upscaleModel'] as String
+          : defaults.upscaleModel,
+      upscaleScale: const [2, 3, 4].contains(_parseInt(json['upscaleScale']))
+          ? _parseInt(json['upscaleScale'])!
+          : defaults.upscaleScale,
+      upscaleDeep: _parseBool(json['upscaleDeep']) ?? defaults.upscaleDeep,
     );
   }
 

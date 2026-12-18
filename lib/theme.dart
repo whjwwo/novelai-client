@@ -277,7 +277,8 @@ ThemeData buildAppTheme() {
 /// 蓝色对勾、可带费用徽标，下落淡入，约 1.6 秒自动消失。
 OverlayEntry? _topToastEntry;
 
-void showTopToast(BuildContext context, String message, {String? badge}) {
+void showTopToast(BuildContext context, String message,
+    {String? badge, String? actionLabel, VoidCallback? onAction}) {
   final overlay = Overlay.maybeOf(context, rootOverlay: true);
   if (overlay == null) return;
   _topToastEntry?.remove();
@@ -287,6 +288,8 @@ void showTopToast(BuildContext context, String message, {String? badge}) {
     builder: (context) => _TopToast(
       message: message,
       badge: badge,
+      actionLabel: actionLabel,
+      onAction: onAction,
       onDone: () {
         if (_topToastEntry == entry) _topToastEntry = null;
         entry.remove();
@@ -300,8 +303,15 @@ void showTopToast(BuildContext context, String message, {String? badge}) {
 class _TopToast extends StatefulWidget {
   final String message;
   final String? badge;
+  final String? actionLabel;
+  final VoidCallback? onAction;
   final VoidCallback onDone;
-  const _TopToast({required this.message, this.badge, required this.onDone});
+  const _TopToast(
+      {required this.message,
+      this.badge,
+      this.actionLabel,
+      this.onAction,
+      required this.onDone});
   @override
   State<_TopToast> createState() => _TopToastState();
 }
@@ -314,10 +324,12 @@ class _TopToastState extends State<_TopToast> {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) setState(() => _shown = true);
     });
-    Future.delayed(const Duration(milliseconds: 1500), () {
+    // 带撤销等操作时停留更久，给足点按时间
+    final hold = widget.actionLabel != null ? 3200 : 1500;
+    Future.delayed(Duration(milliseconds: hold), () {
       if (mounted) setState(() => _shown = false);
     });
-    Future.delayed(const Duration(milliseconds: 1850), widget.onDone);
+    Future.delayed(Duration(milliseconds: hold + 350), widget.onDone);
   }
 
   @override
@@ -328,6 +340,7 @@ class _TopToastState extends State<_TopToast> {
       left: 16,
       right: 16,
       child: IgnorePointer(
+        ignoring: widget.actionLabel == null,
         child: Center(
           child: AnimatedSlide(
             offset: _shown ? Offset.zero : const Offset(0, -0.6),
@@ -359,6 +372,31 @@ class _TopToastState extends State<_TopToast> {
                               color: AppColors.ink,
                               decoration: TextDecoration.none)),
                     ),
+                    if (widget.actionLabel != null) ...[
+                      const SizedBox(width: 10),
+                      GestureDetector(
+                        onTap: () {
+                          widget.onAction?.call();
+                          if (mounted) setState(() => _shown = false);
+                          Future.delayed(
+                              const Duration(milliseconds: 300), widget.onDone);
+                        },
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 11, vertical: 5),
+                          decoration: BoxDecoration(
+                            color: AppColors.blue.withValues(alpha: 0.12),
+                            borderRadius: BorderRadius.circular(99),
+                          ),
+                          child: Text(widget.actionLabel!,
+                              style: const TextStyle(
+                                  fontSize: 12.5,
+                                  fontWeight: FontWeight.w700,
+                                  color: AppColors.blueDeep,
+                                  decoration: TextDecoration.none)),
+                        ),
+                      ),
+                    ],
                     if (widget.badge != null) ...[
                       const SizedBox(width: 8),
                       Container(
@@ -531,7 +569,8 @@ class SettingSwitchRow extends StatelessWidget {
       child: ConstrainedBox(
         constraints: BoxConstraints(minHeight: compact ? 46 : 52),
         child: Padding(
-          padding: EdgeInsets.fromLTRB(16, compact ? 6 : 8, 12, compact ? 6 : 8),
+          padding:
+              EdgeInsets.fromLTRB(16, compact ? 6 : 8, 12, compact ? 6 : 8),
           child: Row(children: [
             Expanded(
               child: Column(

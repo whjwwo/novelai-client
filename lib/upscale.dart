@@ -17,6 +17,7 @@ const Color _blueDark = AppColors.blueDeep;
 const Color _ink = AppColors.ink;
 const Color _gray = AppColors.ink2;
 const Color _card = AppColors.fillSolid;
+
 class UpscaleModel {
   final String dirName; // assets/realsr 下的模型目录名
   final String label;
@@ -49,8 +50,7 @@ class UpscaleResult {
 /// 协议见 docs/realsr-native.md；二进制以 jniLibs lib*.so 形式从
 /// nativeLibraryDir 执行，模型首次释放到 filesDir。
 class RealsrEngine {
-  static const MethodChannel _method =
-      MethodChannel('novelai_client/realsr');
+  static const MethodChannel _method = MethodChannel('novelai_client/realsr');
   static const EventChannel _progress =
       EventChannel('novelai_client/realsr_progress');
 
@@ -108,8 +108,9 @@ class RealsrEngine {
 class UpscaleSheet extends StatefulWidget {
   final String inputPath;
   final String outputPath;
-  final void Function(UpscaleResult result, UpscaleModel model, int scale,
-      bool stripped) onDone;
+  final void Function(
+          UpscaleResult result, UpscaleModel model, int scale, bool stripped)
+      onDone;
   const UpscaleSheet({
     super.key,
     required this.inputPath,
@@ -126,6 +127,9 @@ class _UpscaleSheetState extends State<UpscaleSheet> {
   int _scale = 2;
   bool _strip = true;
   bool _deep = true;
+  // 生图后自动超分（层级开关，持久化于设置；模型/倍率/深度与本面板共用）
+  bool _auto = false;
+  bool _autoStrip = false;
   bool _running = false;
   bool? _supported;
   String _stage = '';
@@ -139,6 +143,16 @@ class _UpscaleSheetState extends State<UpscaleSheet> {
   @override
   void initState() {
     super.initState();
+    // 面板与自动超分共用同一份模型/倍率/深度设置，改哪边都同步
+    final st = SettingsStore.instance.settings;
+    _model = kUpscaleModels.firstWhere((m) => m.dirName == st.upscaleModel,
+        orElse: () => kUpscaleModels.first);
+    _scale = _model.scales.contains(st.upscaleScale)
+        ? st.upscaleScale
+        : _model.scales.first;
+    _deep = st.upscaleDeep;
+    _autoStrip = st.autoUpscaleStrip;
+    _auto = st.autoUpscale || _autoStrip;
     RealsrEngine.isSupported().then((v) {
       if (mounted) setState(() => _supported = v);
     });
@@ -165,6 +179,35 @@ class _UpscaleSheetState extends State<UpscaleSheet> {
   void dispose() {
     _sub?.cancel();
     super.dispose();
+  }
+
+  void _persistChoice() {
+    final st = SettingsStore.instance.settings;
+    st.upscaleModel = _model.dirName;
+    st.upscaleScale = _scale;
+    st.upscaleDeep = _deep;
+    SettingsStore.instance.save();
+  }
+
+  /// 层级联动：开「自动超分并擦除」自动开「自动超分」；
+  /// 关「自动超分」连带关擦除；关擦除保留自动超分（不擦除）。
+  void _setAuto({bool? auto, bool? autoStrip}) {
+    setState(() {
+      if (autoStrip != null) {
+        _autoStrip = autoStrip;
+        if (autoStrip) _auto = true;
+      }
+      if (auto != null) {
+        _auto = auto;
+        if (!auto) _autoStrip = false;
+      }
+    });
+    final st = SettingsStore.instance.settings;
+    st.autoUpscale = _auto;
+    st.autoUpscaleStrip = _autoStrip;
+    SettingsStore.instance.save();
+    AppLog.instance.info('超分',
+        '自动超分开关 auto=$_auto autoStrip=$_autoStrip 模型=${_model.label} x$_scale');
   }
 
   Future<void> _run() async {
@@ -231,273 +274,309 @@ class _UpscaleSheetState extends State<UpscaleSheet> {
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-          Row(children: [
-            const Text('超分放大',
-                style: TextStyle(
-                    fontSize: 17,
-                    fontWeight: FontWeight.w700,
-                    letterSpacing: -0.3)),
-            const SizedBox(width: 8),
-            Container(
-              padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
-              decoration: BoxDecoration(
-                color: _card,
-                borderRadius: BorderRadius.circular(99),
-              ),
-              child: const Text('RealSR 本地引擎',
-                  style: TextStyle(color: _gray, fontSize: 11)),
-            ),
-          ]),
-          if (_inW > 0) ...[
-            const SizedBox(height: 5),
-            Text('$_inW×$_inH → $outW×$outH',
-                style: const TextStyle(
-                    color: _blueDark,
-                    fontSize: 12,
-                    fontFeatures: [FontFeature.tabularFigures()])),
-          ],
-          const SizedBox(height: 14),
-          if (_supported == false)
-            Container(
-              padding: const EdgeInsets.all(14),
-              decoration: BoxDecoration(
-                color: _card,
-                borderRadius: BorderRadius.circular(14),
-              ),
-              child: const Text(
-                '当前设备不支持本地超分（需要 arm64 设备）。',
-                style: TextStyle(color: _gray, fontSize: 13.5),
-              ),
-            )
-          else if (_result != null) ...[
-            CompareView(
-              originalPath: widget.inputPath,
-              upscaledPath: _result!.outputPath,
-              scaleLabel: 'x$_scale',
-              aspectRatio: _inH > 0 ? _inW / _inH : 832 / 1216,
-            ),
-            const SizedBox(height: 8),
-            const Text('左右拖动分割线查看细节差异',
-                style: TextStyle(color: _gray, fontSize: 12.5)),
-            const SizedBox(height: 12),
-            Row(children: [
-              const Text('保存格式',
-                  style: TextStyle(fontWeight: FontWeight.w600)),
-              const SizedBox(width: 12),
-              for (final f in ['png', 'jpg', 'webp'])
-                Padding(
-                  padding: const EdgeInsets.only(right: 8),
-                  child: _chip(
-                    f.toUpperCase(),
-                    SettingsStore.instance.settings.exportFormat == f,
-                    () async {
-                      SettingsStore.instance.settings.exportFormat = f;
-                      await SettingsStore.instance.save();
-                      if (mounted) setState(() {});
-                    },
+              Row(children: [
+                const Text('超分放大',
+                    style: TextStyle(
+                        fontSize: 17,
+                        fontWeight: FontWeight.w700,
+                        letterSpacing: -0.3)),
+                const SizedBox(width: 8),
+                Container(
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+                  decoration: BoxDecoration(
+                    color: _card,
+                    borderRadius: BorderRadius.circular(99),
                   ),
+                  child: const Text('RealSR 本地引擎',
+                      style: TextStyle(color: _gray, fontSize: 11)),
                 ),
-              if (SettingsStore.instance.settings.exportFormat != 'png')
-                Expanded(
-                  child: Row(children: [
-                    const Text('质量',
-                        style: TextStyle(color: _gray, fontSize: 12.5)),
-                    Expanded(
-                      child: Slider(
-                        value: SettingsStore
-                            .instance.settings.exportQuality
-                            .toDouble(),
-                        min: 50,
-                        max: 100,
-                        divisions: 50,
-                        activeColor: _blue,
-                        onChanged: (v) {
-                          SettingsStore.instance.settings.exportQuality =
-                              v.round();
-                          setState(() {});
+              ]),
+              if (_inW > 0) ...[
+                const SizedBox(height: 5),
+                Text('$_inW×$_inH → $outW×$outH',
+                    style: const TextStyle(
+                        color: _blueDark,
+                        fontSize: 12,
+                        fontFeatures: [FontFeature.tabularFigures()])),
+              ],
+              const SizedBox(height: 14),
+              if (_supported == false)
+                Container(
+                  padding: const EdgeInsets.all(14),
+                  decoration: BoxDecoration(
+                    color: _card,
+                    borderRadius: BorderRadius.circular(14),
+                  ),
+                  child: const Text(
+                    '当前设备不支持本地超分（需要 arm64 设备）。',
+                    style: TextStyle(color: _gray, fontSize: 13.5),
+                  ),
+                )
+              else if (_result != null) ...[
+                CompareView(
+                  originalPath: widget.inputPath,
+                  upscaledPath: _result!.outputPath,
+                  scaleLabel: 'x$_scale',
+                  aspectRatio: _inH > 0 ? _inW / _inH : 832 / 1216,
+                ),
+                const SizedBox(height: 8),
+                const Text('左右拖动分割线查看细节差异',
+                    style: TextStyle(color: _gray, fontSize: 12.5)),
+                const SizedBox(height: 12),
+                Row(children: [
+                  const Text('保存格式',
+                      style: TextStyle(fontWeight: FontWeight.w600)),
+                  const SizedBox(width: 12),
+                  for (final f in ['png', 'jpg', 'webp'])
+                    Padding(
+                      padding: const EdgeInsets.only(right: 8),
+                      child: _chip(
+                        f.toUpperCase(),
+                        SettingsStore.instance.settings.exportFormat == f,
+                        () async {
+                          SettingsStore.instance.settings.exportFormat = f;
+                          await SettingsStore.instance.save();
+                          if (mounted) setState(() {});
                         },
-                        onChangeEnd: (_) => SettingsStore.instance.save(),
                       ),
                     ),
-                    Text(
-                        '${SettingsStore.instance.settings.exportQuality}',
-                        style: const TextStyle(
-                            color: _blueDark, fontSize: 12.5)),
-                  ]),
-                ),
-            ]),
-            const SizedBox(height: 12),
-            Row(children: [
-              Expanded(
-                child: FilledButton(
-                  style: FilledButton.styleFrom(
-                      backgroundColor: _blue,
-                      minimumSize: const Size.fromHeight(46),
-                      shape: RoundedRectangleBorder(
-                          borderRadius: BorderRadius.circular(14))),
-                  onPressed: () async {
-                    try {
-                      await SaveExport.saveToGallery(_result!.outputPath,
-                          format:
-                              SettingsStore.instance.settings.exportFormat,
-                          quality:
-                              SettingsStore.instance.settings.exportQuality);
-                      if (mounted) showTopToast(context, '已保存到相册');
-                    } catch (e) {
-                      if (mounted) showTopToast(context, '保存失败：$e');
-                    }
-                  },
-                  child: const Text('保存到相册'),
-                ),
-              ),
-              const SizedBox(width: 10),
-              Expanded(
-                child: OutlinedButton(
+                  if (SettingsStore.instance.settings.exportFormat != 'png')
+                    Expanded(
+                      child: Row(children: [
+                        const Text('质量',
+                            style: TextStyle(color: _gray, fontSize: 12.5)),
+                        Expanded(
+                          child: Slider(
+                            value: SettingsStore.instance.settings.exportQuality
+                                .toDouble(),
+                            min: 50,
+                            max: 100,
+                            divisions: 50,
+                            activeColor: _blue,
+                            onChanged: (v) {
+                              SettingsStore.instance.settings.exportQuality =
+                                  v.round();
+                              setState(() {});
+                            },
+                            onChangeEnd: (_) => SettingsStore.instance.save(),
+                          ),
+                        ),
+                        Text('${SettingsStore.instance.settings.exportQuality}',
+                            style: const TextStyle(
+                                color: _blueDark, fontSize: 12.5)),
+                      ]),
+                    ),
+                ]),
+                const SizedBox(height: 12),
+                Row(children: [
+                  Expanded(
+                    child: FilledButton(
+                      style: FilledButton.styleFrom(
+                          backgroundColor: _blue,
+                          minimumSize: const Size.fromHeight(46),
+                          shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(14))),
+                      onPressed: () async {
+                        try {
+                          await SaveExport.saveToGallery(_result!.outputPath,
+                              format:
+                                  SettingsStore.instance.settings.exportFormat,
+                              quality: SettingsStore
+                                  .instance.settings.exportQuality);
+                          if (mounted) showTopToast(context, '已保存到相册');
+                        } catch (e) {
+                          if (mounted) showTopToast(context, '保存失败：$e');
+                        }
+                      },
+                      child: const Text('保存到相册'),
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: OutlinedButton(
+                      style: OutlinedButton.styleFrom(
+                          minimumSize: const Size.fromHeight(46),
+                          shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(14))),
+                      onPressed: () async {
+                        try {
+                          final done = await SaveExport.exportFile(
+                              _result!.outputPath,
+                              format:
+                                  SettingsStore.instance.settings.exportFormat,
+                              quality: SettingsStore
+                                  .instance.settings.exportQuality);
+                          if (mounted && done) showTopToast(context, '已导出');
+                        } catch (e) {
+                          if (mounted) showTopToast(context, '导出失败：$e');
+                        }
+                      },
+                      child: const Text('导出到…'),
+                    ),
+                  ),
+                ]),
+                const SizedBox(height: 10),
+                OutlinedButton(
                   style: OutlinedButton.styleFrom(
                       minimumSize: const Size.fromHeight(46),
                       shape: RoundedRectangleBorder(
                           borderRadius: BorderRadius.circular(14))),
-                  onPressed: () async {
-                    try {
-                      final done =
-                          await SaveExport.exportFile(_result!.outputPath,
-                              format: SettingsStore
-                                  .instance.settings.exportFormat,
-                              quality: SettingsStore
-                                  .instance.settings.exportQuality);
-                      if (mounted && done) showTopToast(context, '已导出');
-                    } catch (e) {
-                      if (mounted) showTopToast(context, '导出失败：$e');
-                    }
-                  },
-                  child: const Text('导出到…'),
+                  onPressed: () => Navigator.pop(context),
+                  child: const Text('完成'),
                 ),
-              ),
-            ]),
-            const SizedBox(height: 10),
-            OutlinedButton(
-              style: OutlinedButton.styleFrom(
-                  minimumSize: const Size.fromHeight(46),
-                      shape: RoundedRectangleBorder(
-                          borderRadius: BorderRadius.circular(14))),
-              onPressed: () => Navigator.pop(context),
-              child: const Text('完成'),
-            ),
-          ]
-          else ...[
-            const Text('模型',
-                style: TextStyle(
-                    fontSize: 13,
-                    fontWeight: FontWeight.w600,
-                    color: _gray)),
-            const SizedBox(height: 7),
-            Align(
-              alignment: Alignment.centerLeft,
-              child: Wrap(spacing: 7, runSpacing: 7, children: [
-                for (final m in kUpscaleModels)
-                  _chip(m.label, m == _model, () {
-                    setState(() {
-                      _model = m;
-                      if (!m.scales.contains(_scale)) {
-                        _scale = m.scales.first;
-                      }
-                    });
-                  }),
-              ]),
-            ),
-            const SizedBox(height: 14),
-            Row(children: [
-              const Text('倍数',
-                  style: TextStyle(
-                      fontSize: 13,
-                      fontWeight: FontWeight.w600,
-                      color: _gray)),
-              const SizedBox(width: 10),
-              for (final s in [2, 3, 4])
-                Padding(
-                  padding: const EdgeInsets.only(right: 8),
-                  child: _chip(
-                    'x$s',
-                    _scale == s,
-                    _model.scales.contains(s)
-                        ? () => setState(() => _scale = s)
-                        : null,
+              ] else ...[
+                const Text('模型',
+                    style: TextStyle(
+                        fontSize: 13,
+                        fontWeight: FontWeight.w600,
+                        color: _gray)),
+                const SizedBox(height: 7),
+                Align(
+                  alignment: Alignment.centerLeft,
+                  child: Wrap(spacing: 7, runSpacing: 7, children: [
+                    for (final m in kUpscaleModels)
+                      _chip(m.label, m == _model, () {
+                        setState(() {
+                          _model = m;
+                          if (!m.scales.contains(_scale)) {
+                            _scale = m.scales.first;
+                          }
+                        });
+                        _persistChoice();
+                      }),
+                  ]),
+                ),
+                const SizedBox(height: 14),
+                Row(children: [
+                  const Text('倍数',
+                      style: TextStyle(
+                          fontSize: 13,
+                          fontWeight: FontWeight.w600,
+                          color: _gray)),
+                  const SizedBox(width: 10),
+                  for (final s in [2, 3, 4])
+                    Padding(
+                      padding: const EdgeInsets.only(right: 8),
+                      child: _chip(
+                        'x$s',
+                        _scale == s,
+                        _model.scales.contains(s)
+                            ? () {
+                                setState(() => _scale = s);
+                                _persistChoice();
+                              }
+                            : null,
+                      ),
+                    ),
+                ]),
+                const SizedBox(height: 14),
+                Container(
+                  decoration: BoxDecoration(
+                    color: _card,
+                    borderRadius: BorderRadius.circular(14),
                   ),
+                  child: Column(children: [
+                    SettingSwitchRow(
+                      compact: true,
+                      title: '擦除元数据',
+                      subtitle: '含 NovelAI Stealth 隐写；原图保留元数据',
+                      value: _strip,
+                      onChanged:
+                          _running ? null : (v) => setState(() => _strip = v),
+                    ),
+                    const Padding(
+                      padding: EdgeInsets.only(left: 16),
+                      child: Divider(height: 0.5, thickness: 0.5),
+                    ),
+                    SettingSwitchRow(
+                      compact: true,
+                      title: '深度去水印',
+                      subtitle: '微裁剪重采样 + 感知抖动',
+                      value: _deep,
+                      onChanged: _running || !_strip
+                          ? null
+                          : (v) {
+                              setState(() => _deep = v);
+                              _persistChoice();
+                            },
+                    ),
+                  ]),
                 ),
+                const SizedBox(height: 14),
+                // 生图后自动超分：层级开关，沿用上方模型/倍率/深度设置
+                Container(
+                  decoration: BoxDecoration(
+                    color: _blue.withOpacity(0.05),
+                    borderRadius: BorderRadius.circular(14),
+                    border:
+                        Border.all(color: _blue.withOpacity(0.14), width: 0.5),
+                  ),
+                  child: Column(children: [
+                    SettingSwitchRow(
+                      compact: true,
+                      title: '生图完自动超分',
+                      subtitle: '每次生成完成自动按上方模型 x$_scale 超分入画廊',
+                      value: _auto,
+                      onChanged: _running ? null : (v) => _setAuto(auto: v),
+                    ),
+                    const Padding(
+                      padding: EdgeInsets.only(left: 16),
+                      child: Divider(height: 0.5, thickness: 0.5),
+                    ),
+                    SettingSwitchRow(
+                      compact: true,
+                      title: '生图完自动超分并擦除元数据',
+                      subtitle: '含 Stealth 隐写与深度去水印；原图保留元数据',
+                      value: _autoStrip,
+                      onChanged:
+                          _running ? null : (v) => _setAuto(autoStrip: v),
+                    ),
+                  ]),
+                ),
+                const SizedBox(height: 14),
+                if (_running) ...[
+                  LinearProgressIndicator(
+                    value: _percent >= 0 ? _percent.clamp(0, 1) : null,
+                    minHeight: 6,
+                    backgroundColor: _card,
+                    color: _blue,
+                    borderRadius: BorderRadius.circular(3),
+                  ),
+                  const SizedBox(height: 8),
+                  Align(
+                    alignment: Alignment.centerLeft,
+                    child: Text(
+                      _percent >= 0
+                          ? '$_stage · ${(_percent * 100).toStringAsFixed(0)}%'
+                          : '$_stage中…（引擎未报告百分比）',
+                      style: const TextStyle(color: _gray, fontSize: 12.5),
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                  OutlinedButton(
+                    style: OutlinedButton.styleFrom(
+                        minimumSize: const Size.fromHeight(46),
+                        shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(14))),
+                    onPressed: () async {
+                      await RealsrEngine.cancel();
+                      if (mounted) setState(() => _running = false);
+                    },
+                    child: const Text('取消超分'),
+                  ),
+                ] else
+                  FilledButton(
+                    style: FilledButton.styleFrom(
+                        backgroundColor: _blue,
+                        minimumSize: const Size.fromHeight(46),
+                        shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(14))),
+                    onPressed: _supported == null ? null : _run,
+                    child: Text('开始超分 x$_scale'),
+                  ),
+              ],
             ]),
-            const SizedBox(height: 14),
-            Container(
-              decoration: BoxDecoration(
-                color: _card,
-                borderRadius: BorderRadius.circular(14),
-              ),
-              child: Column(children: [
-                SettingSwitchRow(
-                  compact: true,
-                  title: '擦除元数据',
-                  subtitle: '含 NovelAI Stealth 隐写；原图保留元数据',
-                  value: _strip,
-                  onChanged:
-                      _running ? null : (v) => setState(() => _strip = v),
-                ),
-                const Padding(
-                  padding: EdgeInsets.only(left: 16),
-                  child: Divider(height: 0.5, thickness: 0.5),
-                ),
-                SettingSwitchRow(
-                  compact: true,
-                  title: '深度去水印',
-                  subtitle: '微裁剪重采样 + 感知抖动',
-                  value: _deep,
-                  onChanged: _running || !_strip
-                      ? null
-                      : (v) => setState(() => _deep = v),
-                ),
-              ]),
-            ),
-            const SizedBox(height: 14),
-            if (_running) ...[
-              LinearProgressIndicator(
-                value: _percent >= 0 ? _percent.clamp(0, 1) : null,
-                minHeight: 6,
-                backgroundColor: _card,
-                color: _blue,
-                borderRadius: BorderRadius.circular(3),
-              ),
-              const SizedBox(height: 8),
-              Align(
-                alignment: Alignment.centerLeft,
-                child: Text(
-                  _percent >= 0
-                      ? '$_stage · ${(_percent * 100).toStringAsFixed(0)}%'
-                      : '$_stage中…（引擎未报告百分比）',
-                  style: const TextStyle(color: _gray, fontSize: 12.5),
-                ),
-              ),
-              const SizedBox(height: 12),
-              OutlinedButton(
-                style: OutlinedButton.styleFrom(
-                    minimumSize: const Size.fromHeight(46),
-                      shape: RoundedRectangleBorder(
-                          borderRadius: BorderRadius.circular(14))),
-                onPressed: () async {
-                  await RealsrEngine.cancel();
-                  if (mounted) setState(() => _running = false);
-                },
-                child: const Text('取消超分'),
-              ),
-            ] else
-              FilledButton(
-                style: FilledButton.styleFrom(
-                    backgroundColor: _blue,
-                    minimumSize: const Size.fromHeight(46),
-                      shape: RoundedRectangleBorder(
-                          borderRadius: BorderRadius.circular(14))),
-                onPressed: _supported == null ? null : _run,
-                child: Text('开始超分 x$_scale'),
-              ),
-          ],
-        ]),
       ),
     );
   }
