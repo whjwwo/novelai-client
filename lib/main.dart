@@ -402,14 +402,31 @@ class HighlightController extends TextEditingController {
     required bool withComposing,
   }) {
     final spans = <TextSpan>[];
-    final pattern = RegExp(r'-?\d+(?:\.\d+)?::[^:]*?::');
+    // 权重段高亮底色：正权重浅蓝、负权重浅橙红；{{}}/[[ ]] 浅紫
+    final pattern = RegExp(
+        r'(-?\d+(?:\.\d+)?::[^:]*?::)|(\{\{[^}]*?\}\})|(\[\[[^\]]*?\]\])');
     var last = 0;
     for (final m in pattern.allMatches(text)) {
       if (m.start > last)
         spans.add(TextSpan(text: text.substring(last, m.start)));
+      final seg = m.group(0)!;
+      final isWeight = m.group(1) != null;
+      final isNegative = isWeight && seg.startsWith('-');
       spans.add(TextSpan(
-        text: m.group(0),
-        style: const TextStyle(color: kBlueDark, fontWeight: FontWeight.w600),
+        text: seg,
+        style: TextStyle(
+          color: isNegative
+              ? const Color(0xFFB5472A)
+              : isWeight
+                  ? kBlueDark
+                  : const Color(0xFF6B4FA1),
+          fontWeight: FontWeight.w600,
+          backgroundColor: isNegative
+              ? const Color(0x2EE8836B)
+              : isWeight
+                  ? const Color(0x2E0071E3)
+                  : const Color(0x2E8B6FC7),
+        ),
       ));
       last = m.end;
     }
@@ -3365,6 +3382,7 @@ class _HomePageState extends State<HomePage> {
     var floatBig = false;
     var dictSuggestions = <TagItem>[];
     var dictQuery = '';
+    var completionArmed = false; // 打开页面不弹补全，开始输入/修改后才显示
 
     HighlightController controllerFor(int t) => t == 0
         ? _prompt
@@ -3396,8 +3414,10 @@ class _HomePageState extends State<HomePage> {
             final before = text.substring(0, cursor.clamp(0, text.length));
             final segStart = before.lastIndexOf(',') + 1;
             final segment = before.substring(segStart).trim();
-            final showCompletion =
-                _settings.completionEnabled && tab < 3 && segment.isNotEmpty;
+            final showCompletion = _settings.completionEnabled &&
+                tab < 3 &&
+                completionArmed &&
+                segment.isNotEmpty;
             final liteAll =
                 showCompletion ? searchTags(segment, null) : const <TagItem>[];
             // 完整词库异步合并（已下载时，按设置来源查对照表/amenorira/合并）
@@ -3503,6 +3523,7 @@ class _HomePageState extends State<HomePage> {
                               setSheet(() {
                                 tab = i;
                                 category = null;
+                                completionArmed = false;
                               });
                             })),
                             IconButton(
@@ -3561,7 +3582,7 @@ class _HomePageState extends State<HomePage> {
                                             hintStyle: const TextStyle(
                                                 color: kGray, fontSize: 13),
                                           ),
-                                          onChanged: (_) => setSheet(() {}),
+                                          onChanged: (_) => setSheet(() => completionArmed = true),
                                         ),
                                       ),
                                     ),
