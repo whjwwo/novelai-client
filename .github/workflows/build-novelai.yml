@@ -1,4 +1,4 @@
-# NovelAI 客户端构建 workflow（docs 副本；实际 .github/workflows 文件由主代理提交）
+# NovelAI 客户端构建 workflow（docs 副本；实际 .github/workflows/build-novelai.yml 内容与本文件保持一致）
 # 第三阶段：仓库新增 android-overlay/ 镜像 build_app 结构，脚手架后覆盖注入
 # RealSR 原生层 Kotlin 通道；二进制（jniLibs/*.so + assets 模型）不直接进仓库，
 # 以 native-blobs/ 的 xz+base64 分块存放，CI 里用 tools/decode_native_blobs.py 还原。
@@ -6,13 +6,15 @@
 name: Build NovelAI Client APK
 on:
   push:
-    branches: [main]
+    branches: [novelai-client-build, main]
   workflow_dispatch:
-permissions:
-  contents: read
 jobs:
   build:
     runs-on: ubuntu-latest
+    env:
+      ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+      ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+      ANDROID_KEY_ALIAS: novelai-client
     steps:
       - uses: actions/checkout@v4
       - uses: subosito/flutter-action@v2
@@ -41,7 +43,13 @@ jobs:
           ls -lh build_app/android/app/src/main/jniLibs/arm64-v8a/ || true
           ls -lh build_app/assets/ || true
           du -sh build_app/android/app/src/main/jniLibs build_app/assets || true
-      - name: Patch AndroidManifest / Gradle (INTERNET, extractNativeLibs, useLegacyPackaging)
+      - name: Restore signing keystore (signing/keystore.enc is base64, not openssl)
+        run: |
+          mkdir -p build_app/android/signing
+          base64 -d signing/keystore.enc > build_app/android/signing/release.keystore
+          ls -l build_app/android/signing/release.keystore
+          keytool -list -keystore build_app/android/signing/release.keystore -storepass "$ANDROID_KEYSTORE_PASSWORD" -alias novelai-client | head -20
+      - name: Patch AndroidManifest / Gradle / pubspec (label, INTERNET, extractNativeLibs, useLegacyPackaging, signing, assets)
         run: |
           python3 - <<'PY'
           import re, pathlib
@@ -49,12 +57,11 @@ jobs:
           s = m.read_text()
           print('--- patch 前 AndroidManifest.xml ---')
           print(s)
-          # INTERNET 权限（Dio / http 请求必需；缺失会导致 release 包无法联网）
           if 'android.permission.INTERNET' not in s:
               s = s.replace('<application', '<uses-permission android:name="android.permission.INTERNET"/>\n    <application', 1)
-          # 去掉 android:extractNativeLibs="true"：新版 AGP 在 packageRelease 阶段直接报错，
-          # 改由 packaging.jniLibs.useLegacyPackaging = true 控制（见下）
           s = re.sub(r'\s*android:extractNativeLibs\s*=\s*"[^"]*"', '', s)
+          if 'android:label' not in s:
+              s = s.replace('<application', '<application android:label="NovelAI Client"', 1)
           m.write_text(s)
           print('--- patch 后 AndroidManifest.xml ---')
           print(m.read_text())
@@ -66,48 +73,34 @@ jobs:
           print(t)
           if 'useLegacyPackaging' not in t:
               t = t.replace('    buildTypes {', '    packaging {\n        jniLibs {\n            useLegacyPackaging = true\n        }\n    }\n    buildTypes {', 1)
+          t = re.sub(r'minSdk\s*=\s*flutter\.minSdkVersion', 'minSdk = 26', t)
+          t = t.replace('applicationId = "com.xie.novelai_client"', 'applicationId = "com.xie.novelai"')
+          if 'signingConfigs' not in t:
+              signing = (
+                  '    signingConfigs {\n'
+                  '        create("release") {\n'
+                  '            storeFile = file("../signing/release.keystore")\n'
+                  '            storePassword = System.getenv("ANDROID_KEYSTORE_PASSWORD")\n'
+                  '            keyAlias = System.getenv("ANDROID_KEY_ALIAS") ?: "novelai-client"\n'
+                  '            keyPassword = System.getenv("ANDROID_KEY_PASSWORD")\n'
+                  '        }\n'
+                  '    }\n'
+              )
+              t = t.replace('    buildTypes {', signing + '    buildTypes {', 1)
+          t = t.replace('signingConfig = signingConfigs.getByName("debug")', 'signingConfig = signingConfigs.getByName("release")')
           g.write_text(t)
           print('--- patch 后 build.gradle.kts ---')
           print(g.read_text())
           assert 'useLegacyPackaging = true' in g.read_text(), 'useLegacyPackaging missing after patch'
-          PY
-      - name: Restore signing keystore
-        env:
-          SIGNING_KEYSTORE_PASSWORD: ${{ secrets.SIGNING_KEYSTORE_PASSWORD }}
-        run: |
-          mkdir -p build_app/android/signing
-          openssl enc -d -aes-256-cbc -pbkdf2 -in signing/keystore.enc -out build_app/android/signing/release.keystore -pass env:SIGNING_KEYSTORE_PASSWORD
-          ls -l build_app/android/signing/
-          keytool -list -keystore build_app/android/signing/release.keystore -storepass "$SIGNING_KEYSTORE_PASSWORD" | head -20
-      - name: Configure release signing in build.gradle.kts
-        env:
-          SIGNING_KEYSTORE_PASSWORD: ${{ secrets.SIGNING_KEYSTORE_PASSWORD }}
-          SIGNING_KEY_PASSWORD: ${{ secrets.SIGNING_KEY_PASSWORD }}
-        run: |
-          python3 - <<'PY'
-          import os, pathlib
-          g = pathlib.Path('build_app/android/app/build.gradle.kts')
-          t = g.read_text()
-          store_pw = os.environ['SIGNING_KEYSTORE_PASSWORD']
-          key_pw = os.environ.get('SIGNING_KEY_PASSWORD') or store_pw
-          signing = '''    signingConfigs {
-              create("release") {
-                  storeFile = file("../signing/release.keystore")
-                  storePassword = "''' + store_pw + '''"
-                  keyAlias = "novelai-client"
-                  keyPassword = "''' + key_pw + '''"
-              }
-          }
-      '''
-          if 'signingConfigs' not in t:
-              t = t.replace('    buildTypes {', signing + '    buildTypes {', 1)
-          t = t.replace('signingConfig = signingConfigs.getByName("debug")', 'signingConfig = signingConfigs.getByName("release")')
-          g.write_text(t)
-          print('--- signing 配置后 build.gradle.kts（密码已脱敏） ---')
-          import re
-          print(re.sub(r'(storePassword|keyPassword) = ".*"', r'\1 = "***"', g.read_text()))
-          assert 'keyAlias = "novelai-client"' in g.read_text()
+          assert 'keyAlias' in g.read_text() and 'novelai-client' in g.read_text()
           assert 'getByName("release")' in g.read_text()
+          p = pathlib.Path('build_app/pubspec.yaml')
+          u = p.read_text()
+          if 'assets:' not in u:
+              u = u.replace('flutter:\n', 'flutter:\n  assets:\n    - assets/\n', 1)
+          p.write_text(u)
+          print('--- pubspec flutter 段 ---')
+          print('\n'.join([l for l in p.read_text().splitlines() if 'flutter' in l or 'assets' in l or 'uses-material' in l]))
           PY
       - name: Generate launcher icons
         working-directory: build_app
@@ -130,7 +123,7 @@ jobs:
           ${BT}aapt2 dump permissions "$APK" | tee /tmp/permissions.txt
           grep -q 'android.permission.INTERNET' /tmp/permissions.txt || { echo 'ERROR: INTERNET permission missing in APK'; exit 1; }
           echo 'INTERNET permission OK'
-          echo '--- native libs in APK ---'
+          echo '--- native libs / assets in APK ---'
           unzip -l "$APK" | grep -E 'lib/|assets/' | head -40
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
