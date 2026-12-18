@@ -2729,3 +2729,5 @@ class _DetailBodyState extends State<_DetailBody> {
     );
   }
 }
+
+// v0.8.35
