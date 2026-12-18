@@ -174,12 +174,7 @@ class _ExplorePageState extends State<ExplorePage> {
 
   void _toast(String msg) {
     if (!mounted) return;
-    ScaffoldMessenger.of(context).hideCurrentSnackBar();
-    ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-      content: Text(msg),
-      margin: const EdgeInsets.fromLTRB(16, 0, 16, 16),
-      duration: const Duration(milliseconds: 1600),
-    ));
+    showTopToast(context, msg);
   }
 
   Future<List<BooruPost>> _fetch(int page) {
@@ -651,14 +646,7 @@ class _BooruDetailPageState extends State<_BooruDetailPage> {
   }
 
   void _toast(String msg) {
-    ScaffoldMessenger.of(context).hideCurrentSnackBar();
-    ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-      content: Text(msg, style: const TextStyle(color: _kInk)),
-      backgroundColor: Colors.white,
-      behavior: SnackBarBehavior.floating,
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
-      duration: const Duration(milliseconds: 1600),
-    ));
+    showTopToast(context, msg);
   }
 
   Future<void> _send(bool precise) async {

@@ -268,3 +268,174 @@ ThemeData buildAppTheme() {
     ),
   );
 }
+
+/// 顶部居中浮动毛玻璃胶囊 Toast（原型形态）：白毛玻璃、圆角 99、
+/// 蓝色对勾、可带费用徽标，下落淡入，约 1.6 秒自动消失。
+OverlayEntry? _topToastEntry;
+
+void showTopToast(BuildContext context, String message, {String? badge}) {
+  final overlay = Overlay.maybeOf(context, rootOverlay: true);
+  if (overlay == null) return;
+  _topToastEntry?.remove();
+  _topToastEntry = null;
+  late OverlayEntry entry;
+  entry = OverlayEntry(
+    builder: (context) => _TopToast(
+      message: message,
+      badge: badge,
+      onDone: () {
+        if (_topToastEntry == entry) _topToastEntry = null;
+        entry.remove();
+      },
+    ),
+  );
+  _topToastEntry = entry;
+  overlay.insert(entry);
+}
+
+class _TopToast extends StatefulWidget {
+  final String message;
+  final String? badge;
+  final VoidCallback onDone;
+  const _TopToast({required this.message, this.badge, required this.onDone});
+  @override
+  State<_TopToast> createState() => _TopToastState();
+}
+
+class _TopToastState extends State<_TopToast> {
+  bool _shown = false;
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) setState(() => _shown = true);
+    });
+    Future.delayed(const Duration(milliseconds: 1500), () {
+      if (mounted) setState(() => _shown = false);
+    });
+    Future.delayed(const Duration(milliseconds: 1850), widget.onDone);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final top = MediaQuery.of(context).padding.top + 62;
+    return Positioned(
+      top: top,
+      left: 16,
+      right: 16,
+      child: IgnorePointer(
+        child: Center(
+          child: AnimatedSlide(
+            offset: _shown ? Offset.zero : const Offset(0, -0.6),
+            duration: const Duration(milliseconds: 340),
+            curve: AppMotion.toastSpring,
+            child: AnimatedOpacity(
+              opacity: _shown ? 1 : 0,
+              duration: const Duration(milliseconds: 260),
+              child: Frosted(
+                blur: 24,
+                color: const Color(0xD9FFFFFF),
+                borderRadius: BorderRadius.circular(99),
+                shadows: AppShadow.md,
+                child: Padding(
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 14, vertical: 9),
+                  child: Row(mainAxisSize: MainAxisSize.min, children: [
+                    const Icon(Icons.check_circle,
+                        size: 17, color: AppColors.blue),
+                    const SizedBox(width: 7),
+                    Flexible(
+                      child: Text(widget.message,
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                              fontSize: 13,
+                              fontWeight: FontWeight.w600,
+                              letterSpacing: -0.13,
+                              color: AppColors.ink,
+                              decoration: TextDecoration.none)),
+                    ),
+                    if (widget.badge != null) ...[
+                      const SizedBox(width: 8),
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 8, vertical: 3),
+                        decoration: BoxDecoration(
+                          color: AppColors.fill,
+                          borderRadius: BorderRadius.circular(99),
+                        ),
+                        child: Text(widget.badge!,
+                            style: const TextStyle(
+                                fontSize: 11,
+                                fontWeight: FontWeight.w600,
+                                color: AppColors.ink2,
+                                decoration: TextDecoration.none)),
+                      ),
+                    ],
+                  ]),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// 圆角 28 毛玻璃浮动面板（原型功能面板形态，替代底部抽屉）：
+/// 四周留边、底部悬浮、弹簧上浮淡入，点遮罩关闭。
+Future<T?> showFrostedPanel<T>(
+  BuildContext context, {
+  required WidgetBuilder builder,
+  double maxHeightFactor = 0.88,
+}) {
+  return showGeneralDialog<T>(
+    context: context,
+    barrierDismissible: true,
+    barrierLabel: '关闭',
+    barrierColor: const Color(0x33000000),
+    transitionDuration: const Duration(milliseconds: 420),
+    pageBuilder: (context, animation, secondary) {
+      final media = MediaQuery.of(context);
+      return Align(
+        alignment: Alignment.bottomCenter,
+        child: Padding(
+          padding: EdgeInsets.fromLTRB(
+              12, media.padding.top + 12, 12, 12 + media.viewInsets.bottom),
+          child: ConstrainedBox(
+            constraints:
+                BoxConstraints(maxHeight: media.size.height * maxHeightFactor),
+            child: Frosted(
+              blur: 28,
+              color: const Color(0xEBFFFFFF),
+              borderRadius: BorderRadius.circular(AppRadius.panel),
+              shadows: AppShadow.lg,
+              child: Material(
+                type: MaterialType.transparency,
+                child: builder(context),
+              ),
+            ),
+          ),
+        ),
+      );
+    },
+    transitionBuilder: (context, animation, secondary, child) {
+      final curved =
+          CurvedAnimation(parent: animation, curve: AppMotion.fluidSpring);
+      return FadeTransition(
+        opacity: animation,
+        child: SlideTransition(
+          position: Tween<Offset>(
+                  begin: const Offset(0, 0.08), end: Offset.zero)
+              .animate(curved),
+          child: ScaleTransition(
+            scale: Tween<double>(begin: 0.96, end: 1).animate(curved),
+            alignment: Alignment.bottomCenter,
+            child: child,
+          ),
+        ),
+      );
+    },
+  );
+}

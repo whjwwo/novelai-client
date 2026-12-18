@@ -314,9 +314,7 @@ class _InpaintPageState extends State<InpaintPage> {
       await widget.onGenerate(maskPng, _promptController.text.trim());
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('生成失败：$e'), margin: const EdgeInsets.fromLTRB(16, 0, 16, 16), duration: const Duration(milliseconds: 1600)),
-        );
+        showTopToast(context, '生成失败：$e');
       }
     } finally {
       if (mounted) setState(() => _generating = false);

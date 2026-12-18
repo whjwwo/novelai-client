@@ -67,6 +67,9 @@ class GenImage {
   String sourcePath; // 超分/重绘的原图路径（删除不级联）
   String scaleLabel; // 超分倍数标记，如 x2
   bool stripped; // 超分副本已擦除元数据
+  int steps; // 生成步数（详情参数行）
+  double cfg; // 生成 CFG
+  String title; // 作品名（导入元数据/生成时写入，可空）
   GenImage({
     required this.path,
     required this.prompt,
@@ -83,6 +86,9 @@ class GenImage {
     this.sourcePath = '',
     this.scaleLabel = '',
     this.stripped = false,
+    this.steps = 23,
+    this.cfg = 5,
+    this.title = '',
   });
   Map<String, dynamic> toJson() => {
         'path': path,
@@ -100,6 +106,9 @@ class GenImage {
         'sourcePath': sourcePath,
         'scaleLabel': scaleLabel,
         'stripped': stripped,
+        'steps': steps,
+        'cfg': cfg,
+        'title': title,
       };
   factory GenImage.fromJson(Map<String, dynamic> j) => GenImage(
         path: j['path'] as String,
@@ -117,7 +126,41 @@ class GenImage {
         sourcePath: (j['sourcePath'] ?? '') as String,
         scaleLabel: (j['scaleLabel'] ?? '') as String,
         stripped: j['stripped'] == true,
+        steps: (j['steps'] as num?)?.toInt() ?? 23,
+        cfg: (j['cfg'] as num?)?.toDouble() ?? 5,
+        title: (j['title'] ?? '') as String,
       );
+}
+
+extension GenImageDisplay on GenImage {
+  String get modelLabel => switch (model) {
+        'nai-diffusion-5-full' => 'V5 Full',
+        'nai-diffusion-5-curated' => 'V5 Curated',
+        'nai-diffusion-4-5-full' => 'V4.5 Full',
+        'nai-diffusion-4-5-curated' => 'V4.5 Curated',
+        _ => model.isEmpty ? '外部图片' : model,
+      };
+  String get ratioLabel {
+    final r = height == 0 ? 1.0 : width / height;
+    if (r < 0.62) return '长';
+    if (r < 0.9) return '竖';
+    if (r <= 1.1) return '方';
+    return '横';
+  }
+
+  String get displayTitle {
+    if (title.isNotEmpty) return title;
+    if (prompt.contains('cold jade') || prompt.contains('porcelain glaze')) {
+      return '冷玉暖烛';
+    }
+    return switch (kind) {
+      '超分' => '超分图片',
+      '导入' => '导入图片',
+      '图生图' => '图生图作品',
+      '局部重绘' => '局部重绘作品',
+      _ => '生成作品',
+    };
+  }
 }
 
 class ModelOption {
@@ -292,14 +335,9 @@ class _HomePageState extends State<HomePage> {
     }
   }
 
-  void _toast(String msg) {
+  void _toast(String msg, {String? badge}) {
     if (!mounted) return;
-    ScaffoldMessenger.of(context).hideCurrentSnackBar();
-    ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-      content: Text(msg),
-      margin: const EdgeInsets.fromLTRB(16, 0, 16, 16),
-      duration: const Duration(milliseconds: 1600),
-    ));
+    showTopToast(context, msg, badge: badge);
   }
 
   bool get _inQuota =>
@@ -417,6 +455,8 @@ class _HomePageState extends State<HomePage> {
           createdAt: DateTime.now().millisecondsSinceEpoch,
           kind: _img2img != null ? '图生图' : '文生图',
           refCount: _activeRefCount,
+          steps: _steps,
+          cfg: _cfg,
         );
         _records.add(GenRecord(
           createdAt: img.createdAt,
@@ -455,7 +495,10 @@ class _HomePageState extends State<HomePage> {
         _genDoneFlash = completed > 0 && !_batchCancel;
       });
       if (completed > 0 && !_batchCancel) {
-        _toast(batch > 1 ? '批量生成完成 $completed/$batch 张' : '生成完成');
+        _toast(batch > 1 ? '批量生成完成 $completed/$batch 张' : '生成完成',
+            badge: _inQuota && _activeRefCount == 0
+                ? 'V5额度 −0.06%'
+                : '−$_costAnlas Anlas');
         Timer(const Duration(milliseconds: 900), () {
           if (mounted) setState(() => _genDoneFlash = false);
         });
@@ -1357,6 +1400,9 @@ class _HomePageState extends State<HomePage> {
           sourcePath: img.path,
           scaleLabel: 'x$scale',
           stripped: stripped,
+          steps: img.steps,
+          cfg: img.cfg,
+          title: img.title,
         );
         setState(() {
           _images.add(up);
@@ -1380,17 +1426,34 @@ class _HomePageState extends State<HomePage> {
       _openSettings();
       return;
     }
-    Navigator.push(
-      context,
-      MaterialPageRoute(
-        builder: (context) => InpaintPage(
+    showGeneralDialog(
+      context: context,
+      barrierDismissible: false,
+      barrierColor: const Color(0x40000000),
+      transitionDuration: const Duration(milliseconds: 420),
+      pageBuilder: (context, animation, secondary) => Padding(
+        padding: const EdgeInsets.fromLTRB(8, 44, 8, 8),
+        child: ClipRRect(
+          borderRadius: BorderRadius.circular(AppRadius.panel),
+          child: InpaintPage(
           imagePath: img.path,
           initialPrompt: _prompt.text,
           costText: '约 −18 Anlas · 顺序单图',
           isV5: _model.isV5,
           hasPreciseRefs: _activeRefCount > 0,
-          onGenerate: (maskPng, prompt) =>
-              _generateInpaint(img, maskPng, prompt),
+            onGenerate: (maskPng, prompt) =>
+                _generateInpaint(img, maskPng, prompt),
+          ),
+        ),
+      ),
+      transitionBuilder: (context, animation, secondary, child) =>
+          FadeTransition(
+        opacity: animation,
+        child: SlideTransition(
+          position: Tween<Offset>(begin: const Offset(0, 0.05), end: Offset.zero)
+              .animate(CurvedAnimation(
+                  parent: animation, curve: AppMotion.fluidSpring)),
+          child: child,
         ),
       ),
     );
@@ -1432,6 +1495,8 @@ class _HomePageState extends State<HomePage> {
       createdAt: DateTime.now().millisecondsSinceEpoch,
       kind: '局部重绘',
       sourcePath: img.path,
+      steps: _steps,
+      cfg: _cfg,
     );
     _records.add(GenRecord(
       createdAt: out.createdAt,
@@ -1534,12 +1599,8 @@ class _HomePageState extends State<HomePage> {
   }
 
   void _openImg2ImgPanel() {
-    showModalBottomSheet(
-      context: context,
-      isScrollControlled: true,
-      backgroundColor: Colors.white,
-      shape: const RoundedRectangleBorder(
-          borderRadius: BorderRadius.vertical(top: Radius.circular(22))),
+    showFrostedPanel(
+      context,
       builder: (sheetContext) => StatefulBuilder(
         builder: (context, setSheet) {
           final cfg = _img2img;
@@ -1676,12 +1737,8 @@ class _HomePageState extends State<HomePage> {
   }
 
   void _openPrecisePanel() {
-    showModalBottomSheet(
-      context: context,
-      isScrollControlled: true,
-      backgroundColor: Colors.white,
-      shape: const RoundedRectangleBorder(
-          borderRadius: BorderRadius.vertical(top: Radius.circular(22))),
+    showFrostedPanel(
+      context,
       builder: (sheetContext) => StatefulBuilder(
         builder: (context, setSheet) {
           final isV5 = _model.isV5;
@@ -2416,12 +2473,154 @@ class _HomePageState extends State<HomePage> {
     );
   }
 
+
+  /// 从相册导入图片入库；PNG 若带 NovelAI 元数据（tEXt/iTXt Comment JSON）
+  /// 一并解析提示词/种子/参数。返回是否导入成功。
+  Future<bool> _importToGallery() async {
+    final picked = await ImagePicker().pickImage(source: ImageSource.gallery);
+    if (picked == null) return false;
+    try {
+      final bytes = await picked.readAsBytes();
+      final dir = Directory('${_docsDir!.path}/images');
+      await dir.create(recursive: true);
+      final ext = picked.path.contains('.')
+          ? picked.path.split('.').last.toLowerCase()
+          : 'png';
+      final file = File(
+          '${dir.path}/import_${DateTime.now().millisecondsSinceEpoch}.$ext');
+      await file.writeAsBytes(bytes);
+      var width = 832, height = 1216;
+      try {
+        final codec = await ui.instantiateImageCodec(bytes);
+        final frame = await codec.getNextFrame();
+        width = frame.image.width;
+        height = frame.image.height;
+        frame.image.dispose();
+        codec.dispose();
+      } catch (_) {}
+      final meta = _parseNovelAiMetadata(bytes);
+      final img = GenImage(
+        path: file.path,
+        prompt: (meta['prompt'] ?? '') as String,
+        uc: (meta['uc'] ?? '') as String,
+        charPrompt: '',
+        seed: (meta['seed'] as num?)?.toInt() ?? 0,
+        model: (meta['model'] ?? '') as String,
+        width: (meta['width'] as num?)?.toInt() ?? width,
+        height: (meta['height'] as num?)?.toInt() ?? height,
+        createdAt: DateTime.now().millisecondsSinceEpoch,
+        kind: '导入',
+        steps: (meta['steps'] as num?)?.toInt() ?? 23,
+        cfg: (meta['scale'] as num?)?.toDouble() ?? 5,
+      );
+      setState(() {
+        _images.add(img);
+        _current = _images.length - 1;
+      });
+      await _saveIndex();
+      _toast(meta.isEmpty ? '已导入图片（无元数据）' : '已导入并解析 NovelAI 元数据');
+      return true;
+    } catch (e) {
+      _toast('导入失败：$e');
+      return false;
+    }
+  }
+
+  /// 解析 PNG tEXt/iTXt 文本块中的 NovelAI Comment JSON。
+  Map<String, dynamic> _parseNovelAiMetadata(Uint8List bytes) {
+    try {
+      if (bytes.length < 8 ||
+          bytes[0] != 0x89 ||
+          bytes[1] != 0x50 ||
+          bytes[2] != 0x4E ||
+          bytes[3] != 0x47) {
+        return {};
+      }
+      var offset = 8;
+      String? comment;
+      while (offset + 12 <= bytes.length) {
+        final len = (bytes[offset] << 24) |
+            (bytes[offset + 1] << 16) |
+            (bytes[offset + 2] << 8) |
+            bytes[offset + 3];
+        final type = String.fromCharCodes(bytes.sublist(offset + 4, offset + 8));
+        final dataStart = offset + 8;
+        final dataEnd = dataStart + len;
+        if (dataEnd > bytes.length) break;
+        if (type == 'tEXt' || type == 'iTXt') {
+          final data = bytes.sublist(dataStart, dataEnd);
+          final zero = data.indexOf(0);
+          if (zero > 0) {
+            final keyword = String.fromCharCodes(data.sublist(0, zero));
+            String text;
+            if (type == 'tEXt') {
+              text = utf8.decode(data.sublist(zero + 1),
+                  allowMalformed: true);
+            } else {
+              // iTXt: keyword\0 compFlag compMethod lang\0 translated\0 text
+              var pos = zero + 3;
+              while (pos < data.length && data[pos] != 0) pos++;
+              pos++;
+              while (pos < data.length && data[pos] != 0) pos++;
+              pos++;
+              text = pos < data.length
+                  ? utf8.decode(data.sublist(pos), allowMalformed: true)
+                  : '';
+            }
+            if (keyword == 'Comment' || keyword == 'Description') {
+              comment = text;
+            }
+          }
+        }
+        if (type == 'IEND') break;
+        offset = dataEnd + 4; // 跳过 CRC
+      }
+      if (comment == null) return {};
+      final decoded = jsonDecode(comment);
+      if (decoded is! Map<String, dynamic>) return {};
+      // Source 字段形如 NovelAI Diffusion V5 Full ...，映射回模型 id
+      final source = (decoded['source'] ?? decoded['Source'] ?? '') as String;
+      if ((decoded['model'] ?? '') == '' && source.isNotEmpty) {
+        decoded['model'] = source.contains('V5 Full')
+            ? 'nai-diffusion-5-full'
+            : source.contains('V5 Curated')
+                ? 'nai-diffusion-5-curated'
+                : source.contains('V4.5 Full')
+                    ? 'nai-diffusion-4-5-full'
+                    : source.contains('V4.5 Curated')
+                        ? 'nai-diffusion-4-5-curated'
+                        : '';
+      }
+      return decoded;
+    } catch (_) {
+      return {};
+    }
+  }
+
   Future<void> _openGallery() async {
     final result = await Navigator.push<GenImage>(
       context,
       MaterialPageRoute(
         builder: (context) => GalleryPage(
           images: _images,
+          onImport: _importToGallery,
+          onRegenerate: (img) {
+            setState(() {
+              _prompt.text = img.prompt;
+              _uc.text = img.uc;
+              _charPrompt.text = img.charPrompt;
+              _seed = img.seed;
+              _seedLocked = true;
+              _width = img.width;
+              _height = img.height;
+            });
+            _saveIndex();
+            _generate();
+          },
+          onImg2Img: (img) {
+            setState(() => _img2img = Img2ImgConfig(path: img.path));
+            _openImg2ImgPanel();
+          },
           onUpscale: (img) => _openUpscale(img),
           onInpaint: (img) => _openInpaint(img),
           onChanged: () {
@@ -3075,7 +3274,7 @@ class _SettingsPageState extends State<SettingsPage> {
   }
 
   void _snack(String msg) {
-    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(msg), margin: const EdgeInsets.fromLTRB(16, 0, 16, 16), duration: const Duration(milliseconds: 1600)));
+    showTopToast(context, msg);
   }
 
   Future<void> _saveSettings() async {
@@ -3716,24 +3915,30 @@ class GalleryPage extends StatefulWidget {
   final List<GenImage> images;
   final VoidCallback onChanged;
   final void Function(GenImage img) onReuse;
+  final void Function(GenImage img) onRegenerate;
+  final void Function(GenImage img) onImg2Img;
   final void Function(GenImage img) onUpscale;
   final void Function(GenImage img) onInpaint;
+  final Future<bool> Function() onImport;
   const GalleryPage({
     super.key,
     required this.images,
     required this.onChanged,
     required this.onReuse,
+    required this.onRegenerate,
+    required this.onImg2Img,
     required this.onUpscale,
     required this.onInpaint,
+    required this.onImport,
   });
   @override
   State<GalleryPage> createState() => _GalleryPageState();
 }
 
 class _GalleryPageState extends State<GalleryPage> {
-  int _tab = 1; // 0 全部 1 收藏 2 超分
+  int _tab = 0; // 0 全部 1 收藏 2 超分（原型默认全部；空状态截图亦为全部）
   String _query = '';
-  String _modelFilter = '全部模型';
+  String _modelFilter = '全部模型'; // 存模型 id 或「全部模型」
   String _ratioFilter = '全部比例';
   bool _newestFirst = true;
   bool _selecting = false;
@@ -3744,7 +3949,13 @@ class _GalleryPageState extends State<GalleryPage> {
   double _lastOffset = 0;
 
   bool get _filterActive =>
-      _query.isNotEmpty || _modelFilter != '全部模型' || _ratioFilter != '全部比例' || !_newestFirst;
+      _query.isNotEmpty ||
+      _modelFilter != '全部模型' ||
+      _ratioFilter != '全部比例' ||
+      !_newestFirst;
+
+  int get _favCount => widget.images.where((e) => e.favorite).length;
+  int get _srCount => widget.images.where((e) => e.kind == '超分').length;
 
   @override
   void initState() {
@@ -3791,25 +4002,16 @@ class _GalleryPageState extends State<GalleryPage> {
           .toList();
     }
     if (_modelFilter != '全部模型') {
-      list = list.where((e) => e.model.contains(_modelFilter)).toList();
+      list = list.where((e) => e.model == _modelFilter).toList();
     }
     if (_ratioFilter != '全部比例') {
-      list = list.where((e) {
-        final r = e.height == 0 ? 1.0 : e.width / e.height;
-        return switch (_ratioFilter) {
-          '竖图' => r < 0.9,
-          '方图' => r >= 0.9 && r <= 1.1,
-          '横图' => r > 1.1,
-          _ => true,
-        };
-      }).toList();
+      list = list.where((e) => e.ratioLabel == _ratioFilter).toList();
     }
     list.sort((a, b) => _newestFirst
         ? b.createdAt.compareTo(a.createdAt)
         : a.createdAt.compareTo(b.createdAt));
     return list;
   }
-
 
   Widget _galleryMasonry(List<GenImage> list) {
     final cols = <List<GenImage>>[[], []];
@@ -3862,7 +4064,10 @@ class _GalleryPageState extends State<GalleryPage> {
       }),
       child: Container(
         decoration: BoxDecoration(
-          borderRadius: BorderRadius.circular(14),
+          borderRadius: BorderRadius.circular(16),
+          border: (_selecting && selected)
+              ? Border.all(color: kBlue, width: 2.5)
+              : null,
           boxShadow: const [
             BoxShadow(
                 color: Color(0x0F000000),
@@ -3882,45 +4087,43 @@ class _GalleryPageState extends State<GalleryPage> {
               Positioned.fill(
                 child: Image.file(File(img.path), fit: BoxFit.cover),
               ),
-              if (img.kind != '文生图' || img.refCount > 0)
-                Positioned(
-                  left: 8,
-                  bottom: 8,
-                  child: Container(
-                    padding:
-                        const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-                    decoration: BoxDecoration(
-                      color: Colors.white.withOpacity(0.85),
-                      borderRadius: BorderRadius.circular(99),
-                    ),
-                    child: Text(
-                      [
+              // 左下比例尺寸胶囊（原型）+ 功能角标叠在其上
+              Positioned(
+                left: 8,
+                bottom: 8,
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    if (img.kind != '文生图' || img.refCount > 0) ...[
+                      _cardBadge([
                         if (img.kind == '超分')
                           '超分 ${img.scaleLabel}${img.stripped ? ' · 已擦除' : ''}'
                         else if (img.kind != '文生图')
                           img.kind,
                         if (img.refCount > 0) '参考 ×${img.refCount}',
-                      ].join(' · '),
-                      style: const TextStyle(
-                          fontSize: 9.5,
-                          fontWeight: FontWeight.w700,
-                          color: kBlue),
-                    ),
-                  ),
+                      ].join(' · '), blue: true),
+                      const SizedBox(height: 5),
+                    ],
+                    _cardBadge(
+                        '${img.ratioLabel} · ${img.width}×${img.height}'),
+                  ],
                 ),
+              ),
               if (_selecting)
                 Positioned(
                   top: 8,
                   left: 8,
                   child: Container(
-                    padding: const EdgeInsets.all(3),
+                    width: 26,
+                    height: 26,
                     decoration: BoxDecoration(
                       color:
                           selected ? kBlue : Colors.white.withOpacity(0.85),
                       shape: BoxShape.circle,
                     ),
                     child: Icon(Icons.check,
-                        size: 15, color: selected ? Colors.white : kGray),
+                        size: 16, color: selected ? Colors.white : kGray),
                   ),
                 ),
               Positioned(
@@ -3932,14 +4135,16 @@ class _GalleryPageState extends State<GalleryPage> {
                     widget.onChanged();
                   },
                   child: Container(
-                    padding: const EdgeInsets.all(7),
+                    width: 38,
+                    height: 38,
                     decoration: BoxDecoration(
                       color: Colors.white.withOpacity(0.85),
                       shape: BoxShape.circle,
+                      boxShadow: AppShadow.sm,
                     ),
                     child: Icon(
                       img.favorite ? Icons.favorite : Icons.favorite_border,
-                      size: 16,
+                      size: 19,
                       color: img.favorite ? kBlue : kGray,
                     ),
                   ),
@@ -3952,184 +4157,347 @@ class _GalleryPageState extends State<GalleryPage> {
     );
   }
 
+  Widget _cardBadge(String text, {bool blue = false}) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
+      decoration: BoxDecoration(
+        color: Colors.white.withOpacity(0.85),
+        borderRadius: BorderRadius.circular(99),
+      ),
+      child: Text(
+        text,
+        style: TextStyle(
+            fontSize: 10.5,
+            fontWeight: FontWeight.w600,
+            color: blue ? kBlue : kGray),
+      ),
+    );
+  }
+
+  /// 原型三枚下拉胶囊：白底、圆角 99、右侧 chevron；选中非默认时蓝 tint+蓝描边。
+  Widget _filterPill(String label, bool active, VoidCallback onTap) {
+    return Expanded(
+      child: GestureDetector(
+        onTap: onTap,
+        child: Container(
+          height: 38,
+          decoration: BoxDecoration(
+            color: active ? kBlue.withOpacity(0.10) : Colors.white,
+            borderRadius: BorderRadius.circular(99),
+            border: Border.all(
+                color: active ? kBlue.withOpacity(0.35) : AppColors.line),
+            boxShadow: AppShadow.sm,
+          ),
+          child: Row(mainAxisAlignment: MainAxisAlignment.center, children: [
+            Flexible(
+              child: Text(label,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                      fontSize: 13,
+                      fontWeight: active ? FontWeight.w600 : FontWeight.w500,
+                      color: active ? kBlue : kInk)),
+            ),
+            const SizedBox(width: 2),
+            Icon(Icons.expand_more,
+                size: 17, color: active ? kBlue : kGray),
+          ]),
+        ),
+      ),
+    );
+  }
+
+  Future<void> _pickFilter({
+    required String title,
+    required List<(String, String)> options, // (value, label)
+    required String current,
+    required void Function(String) onPick,
+  }) async {
+    final picked = await showFrostedPanel<String>(
+      context,
+      maxHeightFactor: 0.6,
+      builder: (context) => SafeArea(
+        top: false,
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(20, 18, 20, 14),
+          child: Column(mainAxisSize: MainAxisSize.min, children: [
+            Align(
+              alignment: Alignment.centerLeft,
+              child: Text(title,
+                  style: const TextStyle(
+                      fontSize: 17, fontWeight: FontWeight.w600)),
+            ),
+            const SizedBox(height: 8),
+            for (final (value, label) in options)
+              ListTile(
+                contentPadding: EdgeInsets.zero,
+                title: Text(label,
+                    style: TextStyle(
+                        fontSize: 15,
+                        fontWeight: value == current
+                            ? FontWeight.w600
+                            : FontWeight.w400,
+                        color: value == current ? kBlue : kInk)),
+                trailing: value == current
+                    ? const Icon(Icons.check, color: kBlue, size: 20)
+                    : null,
+                onTap: () => Navigator.pop(context, value),
+              ),
+          ]),
+        ),
+      ),
+    );
+    if (picked != null && mounted) setState(() => onPick(picked));
+  }
+
+  String get _modelLabel => _modelFilter == '全部模型'
+      ? '全部模型'
+      : kModels
+          .firstWhere((m) => m.id == _modelFilter,
+              orElse: () => ModelOption(_modelFilter, _modelFilter))
+          .label;
+
+  Widget _emptyState() {
+    final totallyEmpty = widget.images.isEmpty;
+    final (icon, text) = totallyEmpty
+        ? (Icons.photo_library_outlined, '还没有图片，去生成第一张吧')
+        : _tab == 2
+            ? (Icons.zoom_in, '还没有超分图片\n在详情或功能列表里对图片超分')
+            : _tab == 1
+                ? (Icons.favorite_border, '还没有收藏\n长按主页图片或点卡片爱心收藏')
+                : (Icons.search_off, '没有符合筛选的图片');
+    return Center(
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 32),
+        child: Column(mainAxisSize: MainAxisSize.min, children: [
+          Container(
+            width: 72,
+            height: 72,
+            decoration: const BoxDecoration(
+                color: AppColors.fill, shape: BoxShape.circle),
+            child: Icon(icon, size: 32, color: kGray),
+          ),
+          const SizedBox(height: 16),
+          Text(text,
+              textAlign: TextAlign.center,
+              style: const TextStyle(color: kGray, height: 1.6, fontSize: 14)),
+          const SizedBox(height: 20),
+          if (totallyEmpty) ...[
+            FilledButton(
+              style: FilledButton.styleFrom(
+                  backgroundColor: kBlue,
+                  minimumSize: const Size(168, 48),
+                  shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(99))),
+              onPressed: () => Navigator.pop(context),
+              child: const Text('去生成'),
+            ),
+            const SizedBox(height: 10),
+            OutlinedButton.icon(
+              style: OutlinedButton.styleFrom(
+                  minimumSize: const Size(168, 48),
+                  shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(99)),
+                  side: BorderSide(color: kBlue.withOpacity(0.4))),
+              onPressed: () async {
+                final ok = await widget.onImport();
+                if (ok && mounted) setState(() => _tab = 0);
+              },
+              icon: const Icon(Icons.add_photo_alternate_outlined,
+                  size: 18, color: kBlue),
+              label: const Text('导入图片', style: TextStyle(color: kBlue)),
+            ),
+          ] else if (_filterActive)
+            TextButton(
+              onPressed: () => setState(() {
+                _query = '';
+                _modelFilter = '全部模型';
+                _ratioFilter = '全部比例';
+                _newestFirst = true;
+              }),
+              child: const Text('清除筛选', style: TextStyle(color: kBlue)),
+            ),
+        ]),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final list = _filtered;
+    final totallyEmpty = widget.images.isEmpty;
     return Scaffold(
-      appBar: AppBar(
-        title: Text(_selecting ? '已选 ${_selected.length} 张' : '画廊',
-            style: const TextStyle(
-                fontSize: 24,
-                height: 1.18,
-                fontWeight: FontWeight.w700,
-                letterSpacing: -0.48)),
-        toolbarHeight: 58,
-        backgroundColor: kBg,
-        elevation: 0,
-        foregroundColor: kInk,
-        actions: [
-          TextButton(
-            onPressed: () => setState(() {
-              _selecting = !_selecting;
-              if (!_selecting) _selected.clear();
-            }),
-            child: Text(_selecting ? '取消' : '选择',
-                style: const TextStyle(color: kBlue, fontSize: 13.5, fontWeight: FontWeight.w600)),
-          ),
-        ],
-      ),
-      body: Column(children: [
-        Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 16),
-          child: Row(children: [
-            Expanded(
-              child: DragSegmented<int>(
-                items: [
-                  (0, '全部 ${widget.images.length}'),
-                  (1, '收藏 ${widget.images.where((e) => e.favorite).length}'),
-                  (2, '超分 ${widget.images.where((e) => e.kind == '超分').length}'),
-                ],
-                selected: _tab,
-                onChanged: (v) => setState(() => _tab = v),
+      body: SafeArea(
+        bottom: false,
+        child: Column(children: [
+          // 原型头部：大标题 + 计数副标题，右侧选择 + 关闭圆钮
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 8, 12, 4),
+            child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Expanded(
+                child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(_selecting ? '已选 ${_selected.length} 张' : '画廊',
+                          style: const TextStyle(
+                              fontSize: 28,
+                              height: 1.15,
+                              fontWeight: FontWeight.w700,
+                              letterSpacing: -0.56)),
+                      const SizedBox(height: 3),
+                      Text(
+                          '共 ${widget.images.length} 张 · 已收藏 $_favCount 张 · 超分 $_srCount 张',
+                          style:
+                              const TextStyle(fontSize: 13, color: kGray)),
+                    ]),
               ),
-            ),
-            if (_headerCollapsed)
-              Stack(children: [
-                IconButton(
-                  tooltip: '展开搜索与筛选',
-                  onPressed: () => setState(() => _headerCollapsed = false),
-                  icon: Icon(Icons.tune,
-                      color: _filterActive ? kBlue : kGray),
+              TextButton(
+                onPressed: totallyEmpty
+                    ? null
+                    : () => setState(() {
+                          _selecting = !_selecting;
+                          if (!_selecting) _selected.clear();
+                        }),
+                child: Text(_selecting ? '取消' : '选择',
+                    style: TextStyle(
+                        color: totallyEmpty ? kGray.withOpacity(0.5) : kBlue,
+                        fontSize: 15,
+                        fontWeight: FontWeight.w600)),
+              ),
+              GestureDetector(
+                onTap: () => Navigator.pop(context),
+                child: Container(
+                  width: 38,
+                  height: 38,
+                  decoration: const BoxDecoration(
+                      color: AppColors.fill, shape: BoxShape.circle),
+                  child: const Icon(Icons.close, size: 19, color: kGray),
                 ),
-                if (_filterActive)
-                  Positioned(
-                    right: 10,
-                    top: 10,
-                    child: Container(
-                      width: 7,
-                      height: 7,
-                      decoration: const BoxDecoration(
-                          color: kBlue, shape: BoxShape.circle),
-                    ),
-                  ),
-              ]),
-          ]),
-        ),
-        AnimatedSize(
-          duration: const Duration(milliseconds: 290),
-          curve: AppMotion.ease,
-          alignment: Alignment.topCenter,
-          child: (_headerCollapsed && !_selecting)
-              ? const SizedBox(width: double.infinity, height: 6)
-              : Column(children: [
-        Padding(
-          padding: const EdgeInsets.fromLTRB(16, 10, 16, 6),
-          child: TextField(
-            focusNode: _searchFocus,
-            decoration: InputDecoration(
-              hintText: '搜索提示词或种子',
-              prefixIcon: const Icon(Icons.search, color: kGray),
-              filled: true,
-              fillColor: AppColors.fill,
-              contentPadding: const EdgeInsets.symmetric(horizontal: 12),
-              constraints: const BoxConstraints.tightFor(height: 40),
-              border: OutlineInputBorder(
-                borderRadius: BorderRadius.circular(12),
-                borderSide: BorderSide.none,
               ),
-              isDense: true,
-            ),
-            onChanged: (v) => setState(() => _query = v.trim()),
+            ]),
           ),
-        ),
-        SizedBox(
-          height: 38,
-          child: ListView(
-            scrollDirection: Axis.horizontal,
+          const SizedBox(height: 8),
+          Padding(
             padding: const EdgeInsets.symmetric(horizontal: 16),
-            children: [
-              for (final m in ['全部模型', '5-full', '5-curated', '4-5-full', '4-5-curated'])
-                Padding(
-                  padding: const EdgeInsets.only(right: 8),
-                  child: ChoiceChip(
-                    label: Text(m == '全部模型' ? m : m.replaceAll('-', ' ')),
-                    selected: _modelFilter == m,
-                    selectedColor: kBlue.withOpacity(0.10),
-                    backgroundColor: Colors.white,
-                    side: BorderSide(
-                        color: _modelFilter == m
-                            ? kBlue.withOpacity(0.30)
-                            : AppColors.line),
-                    shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(99)),
-                    labelStyle: TextStyle(
-                        fontSize: 12.5,
-                        fontWeight: _modelFilter == m
-                            ? FontWeight.w600
-                            : FontWeight.w500,
-                        color: _modelFilter == m ? kBlue : kGray),
-                    onSelected: (_) => setState(() => _modelFilter = m),
-                  ),
+            child: Row(children: [
+              Expanded(
+                child: DragSegmented<int>(
+                  items: [
+                    (0, '全部 ${widget.images.length}'),
+                    (1, '收藏 $_favCount'),
+                    (2, '超分 $_srCount'),
+                  ],
+                  selected: _tab,
+                  onChanged: (v) => setState(() => _tab = v),
                 ),
-              for (final r in ['全部比例', '竖图', '方图', '横图'])
-                Padding(
-                  padding: const EdgeInsets.only(right: 8),
-                  child: ChoiceChip(
-                    label: Text(r),
-                    selected: _ratioFilter == r,
-                    selectedColor: kBlue.withOpacity(0.10),
-                    backgroundColor: Colors.white,
-                    side: BorderSide(
-                        color: _ratioFilter == r
-                            ? kBlue.withOpacity(0.30)
-                            : AppColors.line),
-                    shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(99)),
-                    labelStyle: TextStyle(
-                        fontSize: 12.5,
-                        fontWeight: _ratioFilter == r
-                            ? FontWeight.w600
-                            : FontWeight.w500,
-                        color: _ratioFilter == r ? kBlue : kGray),
-                    onSelected: (_) => setState(() => _ratioFilter = r),
-                  ),
-                ),
-              ChoiceChip(
-                label: Text(_newestFirst ? '最新优先' : '最旧优先'),
-                selected: true,
-                selectedColor: kBlue.withOpacity(0.10),
-                backgroundColor: Colors.white,
-                side: BorderSide(color: kBlue.withOpacity(0.30)),
-                shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(99)),
-                labelStyle: const TextStyle(
-                    fontSize: 12.5,
-                    fontWeight: FontWeight.w600,
-                    color: kBlue),
-                onSelected: (_) =>
-                    setState(() => _newestFirst = !_newestFirst),
               ),
-            ],
-          ),
-        ),
-              ]),
-        ),
-        Expanded(
-          child: list.isEmpty
-              ? Center(
-                  child: Text(
-                    _tab == 2
-                        ? '还没有超分图片\n在详情或功能列表里对图片超分'
-                        : _tab == 1
-                            ? '还没有收藏\n长按主页图片或在详情里点爱心'
-                            : '还没有图片，去生成第一张吧',
-                    textAlign: TextAlign.center,
-                    style: const TextStyle(color: kGray, height: 1.6),
+              if (_headerCollapsed && !totallyEmpty)
+                Stack(children: [
+                  IconButton(
+                    tooltip: '展开搜索与筛选',
+                    onPressed: () => setState(() => _headerCollapsed = false),
+                    icon:
+                        Icon(Icons.tune, color: _filterActive ? kBlue : kGray),
                   ),
-                )
-              : _galleryMasonry(list),
-        ),
-      ]),
+                  if (_filterActive)
+                    Positioned(
+                      right: 10,
+                      top: 10,
+                      child: Container(
+                        width: 7,
+                        height: 7,
+                        decoration: const BoxDecoration(
+                            color: kBlue, shape: BoxShape.circle),
+                      ),
+                    ),
+                ]),
+            ]),
+          ),
+          // 空画廊时搜索/筛选收起不占位（截图对照）
+          AnimatedSize(
+            duration: const Duration(milliseconds: 290),
+            curve: AppMotion.ease,
+            alignment: Alignment.topCenter,
+            child: (totallyEmpty || (_headerCollapsed && !_selecting))
+                ? const SizedBox(width: double.infinity, height: 6)
+                : Column(children: [
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(16, 10, 16, 8),
+                      child: TextField(
+                        focusNode: _searchFocus,
+                        decoration: InputDecoration(
+                          hintText: '搜索提示词或种子',
+                          prefixIcon:
+                              const Icon(Icons.search, color: kGray),
+                          filled: true,
+                          fillColor: AppColors.fill,
+                          contentPadding:
+                              const EdgeInsets.symmetric(horizontal: 12),
+                          constraints:
+                              const BoxConstraints.tightFor(height: 40),
+                          border: OutlineInputBorder(
+                            borderRadius: BorderRadius.circular(12),
+                            borderSide: BorderSide.none,
+                          ),
+                          isDense: true,
+                        ),
+                        onChanged: (v) => setState(() => _query = v.trim()),
+                      ),
+                    ),
+                    Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 16),
+                      child: Row(children: [
+                        _filterPill(_modelLabel, _modelFilter != '全部模型',
+                            () {
+                          _pickFilter(
+                            title: '模型',
+                            options: [
+                              ('全部模型', '全部模型'),
+                              for (final m in kModels) (m.id, m.label),
+                            ],
+                            current: _modelFilter,
+                            onPick: (v) => _modelFilter = v,
+                          );
+                        }),
+                        const SizedBox(width: 8),
+                        _filterPill(
+                            _ratioFilter, _ratioFilter != '全部比例', () {
+                          _pickFilter(
+                            title: '比例',
+                            options: const [
+                              ('全部比例', '全部比例'),
+                              ('竖', '竖图'),
+                              ('方', '方图'),
+                              ('横', '横图'),
+                              ('长', '长图'),
+                            ],
+                            current: _ratioFilter,
+                            onPick: (v) => _ratioFilter = v,
+                          );
+                        }),
+                        const SizedBox(width: 8),
+                        _filterPill(
+                            _newestFirst ? '最新优先' : '最旧优先', !_newestFirst,
+                            () {
+                          _pickFilter(
+                            title: '排序',
+                            options: const [
+                              ('new', '最新优先'),
+                              ('old', '最旧优先'),
+                            ],
+                            current: _newestFirst ? 'new' : 'old',
+                            onPick: (v) => _newestFirst = v == 'new',
+                          );
+                        }),
+                      ]),
+                    ),
+                  ]),
+          ),
+          Expanded(
+            child: list.isEmpty ? _emptyState() : _galleryMasonry(list),
+          ),
+        ]),
+      ),
       bottomNavigationBar: _selecting
           ? SafeArea(
               child: Padding(
@@ -4223,26 +4591,39 @@ class _GalleryPageState extends State<GalleryPage> {
   }
 
   void _openDetail(GenImage img) {
+    final list = _filtered;
+    final index = list.indexOf(img);
     Navigator.push(
       context,
       MaterialPageRoute(
         builder: (context) => ImageDetailPage(
-          img: img,
+          images: list,
+          initialIndex: index < 0 ? 0 : index,
           onChanged: () {
             widget.onChanged();
             if (mounted) setState(() {});
           },
-          onReuse: () {
+          onReuse: (im) {
             Navigator.pop(context); // 关详情
             Navigator.pop(context); // 关画廊
-            widget.onReuse(img);
+            widget.onReuse(im);
           },
-          onUpscale: () => widget.onUpscale(img),
-          onInpaint: () => widget.onInpaint(img),
-          onDelete: () {
-            widget.images.remove(img);
+          onRegenerate: (im) {
+            Navigator.pop(context);
+            Navigator.pop(context);
+            widget.onRegenerate(im);
+          },
+          onImg2Img: (im) {
+            Navigator.pop(context);
+            Navigator.pop(context);
+            widget.onImg2Img(im);
+          },
+          onUpscale: (im) => widget.onUpscale(im),
+          onInpaint: (im) => widget.onInpaint(im),
+          onDelete: (im) {
+            widget.images.remove(im);
             try {
-              File(img.path).deleteSync();
+              File(im.path).deleteSync();
             } catch (_) {}
             widget.onChanged();
             if (mounted) setState(() {});
@@ -4254,17 +4635,23 @@ class _GalleryPageState extends State<GalleryPage> {
 }
 
 class ImageDetailPage extends StatefulWidget {
-  final GenImage img;
+  final List<GenImage> images;
+  final int initialIndex;
   final VoidCallback onChanged;
-  final VoidCallback onReuse;
-  final VoidCallback onUpscale;
-  final VoidCallback onInpaint;
-  final VoidCallback onDelete;
+  final void Function(GenImage img) onReuse;
+  final void Function(GenImage img) onRegenerate;
+  final void Function(GenImage img) onImg2Img;
+  final void Function(GenImage img) onUpscale;
+  final void Function(GenImage img) onInpaint;
+  final void Function(GenImage img) onDelete;
   const ImageDetailPage({
     super.key,
-    required this.img,
+    required this.images,
+    required this.initialIndex,
     required this.onChanged,
     required this.onReuse,
+    required this.onRegenerate,
+    required this.onImg2Img,
     required this.onUpscale,
     required this.onInpaint,
     required this.onDelete,
@@ -4274,132 +4661,295 @@ class ImageDetailPage extends StatefulWidget {
 }
 
 class _ImageDetailPageState extends State<ImageDetailPage> {
+  late int _index = widget.initialIndex;
+  late final PageController _page =
+      PageController(initialPage: widget.initialIndex);
+  bool _expanded = false;
+
+  GenImage get img => widget.images[_index.clamp(0, widget.images.length - 1)];
+
+  @override
+  void dispose() {
+    _page.dispose();
+    super.dispose();
+  }
+
+  String _dateText(int ms) {
+    if (ms <= 0) return '';
+    final d = DateTime.fromMillisecondsSinceEpoch(ms);
+    String two(int v) => v.toString().padLeft(2, '0');
+    return '${d.month}月${d.day}日 ${two(d.hour)}:${two(d.minute)}';
+  }
+
+  Widget _action(IconData icon, String label, VoidCallback? onTap,
+      {bool active = false}) {
+    return Expanded(
+      child: GestureDetector(
+        onTap: onTap,
+        behavior: HitTestBehavior.opaque,
+        child: Column(mainAxisSize: MainAxisSize.min, children: [
+          Icon(icon,
+              size: 23,
+              color: onTap == null
+                  ? kGray.withOpacity(0.4)
+                  : active
+                      ? kBlue
+                      : kInk),
+          const SizedBox(height: 4),
+          Text(label,
+              style: TextStyle(
+                  fontSize: 12,
+                  fontWeight: active ? FontWeight.w600 : FontWeight.w500,
+                  color: onTap == null
+                      ? kGray.withOpacity(0.4)
+                      : active
+                          ? kBlue
+                          : kInk)),
+        ]),
+      ),
+    );
+  }
+
+  Future<void> _moreMenu() async {
+    final im = img;
+    await showFrostedPanel<void>(
+      context,
+      maxHeightFactor: 0.55,
+      builder: (context) => SafeArea(
+        top: false,
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(20, 18, 20, 14),
+          child: Column(mainAxisSize: MainAxisSize.min, children: [
+            ListTile(
+              contentPadding: EdgeInsets.zero,
+              leading: const Icon(Icons.copy_outlined, color: kBlue),
+              title: const Text('复制提示词'),
+              onTap: () {
+                Navigator.pop(context);
+                Clipboard.setData(ClipboardData(text: im.prompt));
+                showTopToast(this.context, '提示词已复制');
+              },
+            ),
+            ListTile(
+              contentPadding: EdgeInsets.zero,
+              leading: const Icon(Icons.casino_outlined, color: kBlue),
+              title: const Text('复制种子'),
+              onTap: () {
+                Navigator.pop(context);
+                Clipboard.setData(ClipboardData(text: '${im.seed}'));
+                showTopToast(this.context, '种子已复制');
+              },
+            ),
+            ListTile(
+              contentPadding: EdgeInsets.zero,
+              leading: const Icon(Icons.brush_outlined, color: kBlue),
+              title: const Text('局部重绘'),
+              onTap: () {
+                Navigator.pop(context);
+                widget.onInpaint(im);
+              },
+            ),
+            ListTile(
+              contentPadding: EdgeInsets.zero,
+              leading:
+                  const Icon(Icons.delete_outline, color: AppColors.red),
+              title: const Text('删除图片',
+                  style: TextStyle(color: AppColors.red)),
+              onTap: () async {
+                Navigator.pop(context);
+                final ok = await showDialog<bool>(
+                  context: this.context,
+                  builder: (context) => AlertDialog(
+                    title: const Text('删除这张图片？'),
+                    actions: [
+                      TextButton(
+                          onPressed: () => Navigator.pop(context, false),
+                          child: const Text('取消')),
+                      FilledButton(
+                          onPressed: () => Navigator.pop(context, true),
+                          child: const Text('删除')),
+                    ],
+                  ),
+                );
+                if (ok == true && mounted) {
+                  widget.onDelete(im);
+                  if (widget.images.length <= 1) {
+                    Navigator.pop(this.context);
+                  } else {
+                    setState(() {
+                      widget.images.remove(im);
+                      _index = _index.clamp(0, widget.images.length - 1);
+                    });
+                  }
+                }
+              },
+            ),
+          ]),
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
-    final img = widget.img;
+    final im = img;
     return Scaffold(
-      appBar: AppBar(
-        backgroundColor: kBg,
-        elevation: 0,
-        foregroundColor: kInk,
-        actions: [
-          IconButton(
-            onPressed: () {
-              setState(() => img.favorite = !img.favorite);
-              widget.onChanged();
-            },
-            icon: Icon(img.favorite ? Icons.favorite : Icons.favorite_border,
-                color: img.favorite ? kBlue : kGray),
+      body: SafeArea(
+        child: Column(children: [
+          // 原型顶部：返回圆钮 + 居中计数
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 8, 16, 4),
+            child: Row(children: [
+              GestureDetector(
+                onTap: () => Navigator.pop(context),
+                child: Container(
+                  width: 44,
+                  height: 44,
+                  decoration: BoxDecoration(
+                    color: Colors.white.withOpacity(0.85),
+                    shape: BoxShape.circle,
+                    boxShadow: AppShadow.sm,
+                  ),
+                  child: const Icon(Icons.chevron_left, size: 26, color: kInk),
+                ),
+              ),
+              Expanded(
+                child: Text('${_index + 1} / ${widget.images.length}',
+                    textAlign: TextAlign.center,
+                    style: const TextStyle(
+                        fontSize: 15,
+                        fontWeight: FontWeight.w500,
+                        color: kGray)),
+              ),
+              const SizedBox(width: 44),
+            ]),
           ),
-        ],
-      ),
-      body: ListView(
-        padding: const EdgeInsets.fromLTRB(16, 4, 16, 32),
-        children: [
-          ClipRRect(
-            borderRadius: BorderRadius.circular(18),
-            child: Image.file(File(img.path), fit: BoxFit.contain),
-          ),
-          const SizedBox(height: 14),
-          Text(
-              '${img.model} · ${img.width}×${img.height} · 种子 ${img.seed} · ${img.kind}${img.kind == '超分' ? ' ${img.scaleLabel}${img.stripped ? ' · 已擦除元数据' : ''}' : ''}${img.refCount > 0 ? ' · 精确参考 ×${img.refCount}' : ''}',
-              style: const TextStyle(color: kGray, fontSize: 12.5)),
-          const SizedBox(height: 10),
-          const Text('正面提示词',
-              style: TextStyle(fontWeight: FontWeight.w600)),
-          const SizedBox(height: 4),
-          SelectableText(img.prompt,
-              style: const TextStyle(fontSize: 13, height: 1.5)),
-          if (img.uc.isNotEmpty) ...[
-            const SizedBox(height: 12),
-            const Text('负面提示词',
-                style: TextStyle(fontWeight: FontWeight.w600)),
-            const SizedBox(height: 4),
-            SelectableText(img.uc,
-                style: const TextStyle(
-                    fontSize: 13, height: 1.5, color: kGray)),
-          ],
-          const SizedBox(height: 20),
-          if (img.kind != '超分')
-            FilledButton(
-              style: FilledButton.styleFrom(
-                  backgroundColor: kBlue,
-                  minimumSize: const Size.fromHeight(48)),
-              onPressed: widget.onReuse,
-              child: const Text('复用提示词'),
-            )
-          else
-            const Text('超分副本已擦除元数据，复用提示词请到原图详情',
-                style: TextStyle(color: kGray, fontSize: 12.5)),
-          const SizedBox(height: 10),
-          Row(children: [
-            Expanded(
-              child: OutlinedButton.icon(
-                onPressed: widget.onUpscale,
-                icon: const Icon(Icons.zoom_in, size: 18),
-                label: const Text('超分放大'),
-              ),
-            ),
-            const SizedBox(width: 10),
-            Expanded(
-              child: OutlinedButton.icon(
-                onPressed: widget.onInpaint,
-                icon: const Icon(Icons.brush_outlined, size: 18),
-                label: const Text('局部重绘'),
-              ),
-            ),
-          ]),
-          const SizedBox(height: 10),
-          Row(children: [
-            Expanded(
-              child: OutlinedButton(
-                onPressed: () {
-                  Clipboard.setData(ClipboardData(text: img.prompt));
-                  ScaffoldMessenger.of(context).showSnackBar(
-                      const SnackBar(content: Text('提示词已复制'), margin: EdgeInsets.fromLTRB(16, 0, 16, 16), duration: Duration(milliseconds: 1600)));
-                },
-                child: const Text('复制提示词'),
-              ),
-            ),
-            const SizedBox(width: 10),
-            Expanded(
-              child: OutlinedButton(
-                onPressed: () {
-                  Clipboard.setData(ClipboardData(text: '${img.seed}'));
-                  ScaffoldMessenger.of(context).showSnackBar(
-                      const SnackBar(content: Text('种子已复制'), margin: EdgeInsets.fromLTRB(16, 0, 16, 16), duration: Duration(milliseconds: 1600)));
-                },
-                child: const Text('复制种子'),
-              ),
-            ),
-            const SizedBox(width: 10),
-            Expanded(
-              child: OutlinedButton(
-                onPressed: () async {
-                  final ok = await showDialog<bool>(
-                    context: context,
-                    builder: (context) => AlertDialog(
-                      title: const Text('删除这张图片？'),
-                      actions: [
-                        TextButton(
-                            onPressed: () => Navigator.pop(context, false),
-                            child: const Text('取消')),
-                        FilledButton(
-                            onPressed: () => Navigator.pop(context, true),
-                            child: const Text('删除')),
-                      ],
+          Expanded(
+            child: PageView.builder(
+              controller: _page,
+              itemCount: widget.images.length,
+              onPageChanged: (i) => setState(() {
+                _index = i;
+                _expanded = false;
+              }),
+              itemBuilder: (context, i) {
+                final e = widget.images[i];
+                return Padding(
+                  padding: const EdgeInsets.fromLTRB(28, 10, 28, 14),
+                  child: Container(
+                    decoration: BoxDecoration(
+                      borderRadius: BorderRadius.circular(20),
+                      boxShadow: AppShadow.md,
                     ),
-                  );
-                  if (ok == true && mounted) {
-                    widget.onDelete();
-                    Navigator.pop(context);
-                  }
-                },
-                child: const Text('删除'),
-              ),
+                    child: ClipRRect(
+                      borderRadius: BorderRadius.circular(20),
+                      child: Image.file(File(e.path), fit: BoxFit.cover),
+                    ),
+                  ),
+                );
+              },
             ),
-          ]),
-        ],
+          ),
+          // 原型底部信息卡
+          Container(
+            margin: const EdgeInsets.fromLTRB(12, 0, 12, 12),
+            padding: const EdgeInsets.fromLTRB(18, 16, 18, 14),
+            decoration: BoxDecoration(
+              color: Colors.white.withOpacity(0.92),
+              borderRadius: BorderRadius.circular(28),
+              boxShadow: AppShadow.md,
+            ),
+            child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Row(children: [
+                    Expanded(
+                      child: Text(im.displayTitle,
+                          style: const TextStyle(
+                              fontSize: 20,
+                              fontWeight: FontWeight.w700,
+                              letterSpacing: -0.4)),
+                    ),
+                    Text(_dateText(im.createdAt),
+                        style:
+                            const TextStyle(fontSize: 13, color: kGray)),
+                  ]),
+                  const SizedBox(height: 8),
+                  if (im.prompt.isNotEmpty) ...[
+                    Text(
+                      im.prompt,
+                      maxLines: _expanded ? null : 2,
+                      overflow:
+                          _expanded ? null : TextOverflow.ellipsis,
+                      style: const TextStyle(
+                          fontFamily: 'monospace',
+                          fontSize: 13,
+                          height: 1.55,
+                          color: kGray),
+                    ),
+                    const SizedBox(height: 4),
+                    GestureDetector(
+                      onTap: () => setState(() => _expanded = !_expanded),
+                      child: Text(_expanded ? '收起' : '展开全文',
+                          style: const TextStyle(
+                              fontSize: 14,
+                              fontWeight: FontWeight.w600,
+                              color: kBlue)),
+                    ),
+                    if (_expanded && im.uc.isNotEmpty) ...[
+                      const SizedBox(height: 8),
+                      Text('负面：${im.uc}',
+                          style: const TextStyle(
+                              fontFamily: 'monospace',
+                              fontSize: 12.5,
+                              height: 1.5,
+                              color: kGray)),
+                    ],
+                  ] else
+                    const Text('无提示词元数据（外部图片）',
+                        style: TextStyle(fontSize: 13, color: kGray)),
+                  const SizedBox(height: 8),
+                  Text(
+                    '${im.modelLabel} · ${im.width}×${im.height} · ${im.steps} 步 · CFG ${im.cfg.toStringAsFixed(1)} · seed ${im.seed}'
+                    '${im.kind == '超分' ? ' · 超分 ${im.scaleLabel}${im.stripped ? ' · 已擦除' : ''}' : ''}'
+                    '${im.refCount > 0 ? ' · 参考 ×${im.refCount}' : ''}',
+                    style: const TextStyle(
+                        fontFamily: 'monospace',
+                        fontSize: 12.5,
+                        height: 1.5,
+                        color: kGray),
+                  ),
+                  const Padding(
+                    padding: EdgeInsets.symmetric(vertical: 12),
+                    child: Divider(height: 1, color: AppColors.line),
+                  ),
+                  Row(children: [
+                    _action(
+                        im.favorite ? Icons.favorite : Icons.favorite_border,
+                        im.favorite ? '已收藏' : '收藏', () {
+                      setState(() => im.favorite = !im.favorite);
+                      widget.onChanged();
+                    }, active: im.favorite),
+                    _action(Icons.edit_outlined, '复用',
+                        im.kind == '超分' ? null : () => widget.onReuse(im)),
+                    _action(Icons.refresh, '再生成',
+                        im.kind == '超分'
+                            ? null
+                            : () => widget.onRegenerate(im)),
+                    _action(Icons.open_in_full, '超分',
+                        () => widget.onUpscale(im)),
+                    _action(Icons.photo_library_outlined, '图生图',
+                        () => widget.onImg2Img(im)),
+                    _action(Icons.download_outlined, '保存', () async {
+                      await SharePlus.instance.share(ShareParams(
+                          files: [XFile(im.path)], text: 'NovelAI 客户端图片'));
+                    }),
+                    _action(Icons.more_horiz, '更多', _moreMenu),
+                  ]),
+                ]),
+          ),
+        ]),
       ),
     );
   }

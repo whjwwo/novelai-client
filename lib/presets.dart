@@ -341,9 +341,7 @@ class _PresetsPageState extends State<PresetsPage> {
 
   void _snack(String msg) {
     if (!mounted) return;
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(content: Text(msg), behavior: SnackBarBehavior.floating),
-    );
+    showTopToast(context, msg);
   }
 
   /// 对话框关闭动画期间控制器仍被引用，延迟释放避免 used-after-dispose。

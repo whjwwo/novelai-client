@@ -190,14 +190,12 @@ class _UpscaleSheetState extends State<UpscaleSheet> {
       await _sub?.cancel();
       if (!mounted) return;
       setState(() => _running = false);
-      ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('超分失败：${e.message ?? e.code}'), margin: const EdgeInsets.fromLTRB(16, 0, 16, 16), duration: const Duration(milliseconds: 1600)));
+      showTopToast(context, '超分失败：${e.message ?? e.code}');
     } catch (e) {
       await _sub?.cancel();
       if (!mounted) return;
       setState(() => _running = false);
-      ScaffoldMessenger.of(context)
-          .showSnackBar(SnackBar(content: Text('超分失败：$e'), margin: const EdgeInsets.fromLTRB(16, 0, 16, 16), duration: const Duration(milliseconds: 1600)));
+      showTopToast(context, '超分失败：$e');
     }
   }
 
@@ -365,12 +363,8 @@ void showUpscaleSheet(
           UpscaleResult result, UpscaleModel model, int scale, bool stripped)
       onDone,
 }) {
-  showModalBottomSheet(
-    context: context,
-    isScrollControlled: true,
-    backgroundColor: Colors.white,
-    shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(22))),
+  showFrostedPanel(
+    context,
     builder: (context) => UpscaleSheet(
       inputPath: inputPath,
       outputPath: outputPath,
