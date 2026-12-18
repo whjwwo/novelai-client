@@ -155,7 +155,8 @@ class BooruApi {
     }
   }
 
-  /// rating: g(eneral) / s / q / e 上限；sort: new / score / fav
+  /// rating: g(eneral) / s / q / e 上限；sort: new / score / fav / random
+  /// 随机：Danbooru order:random、Gelbooru sort:random，与搜索标签/分级组合。
   Future<List<BooruPost>> fetchPosts({
     required String source,
     required String query,
@@ -172,8 +173,12 @@ class BooruApi {
         tags.addAll(query.trim().split(RegExp(r'\s+')));
       }
       if (ratingMax != 'all') tags.add('rating:$ratingMax');
+      if (sort != 'new') {
+        tags.removeWhere((t) => t.startsWith('order:'));
+      }
       if (sort == 'score') tags.add('order:score');
       if (sort == 'fav') tags.add('order:favcount');
+      if (sort == 'random') tags.add('order:random');
       final params = <String, String>{
         'limit': '40',
         'page': '$page',
@@ -219,7 +224,11 @@ class BooruApi {
         tags.addAll(query.trim().split(RegExp(r'\s+')));
       }
       if (ratingName != null) tags.add('rating:$ratingName');
+      if (sort == 'score' || sort == 'random') {
+        tags.removeWhere((t) => t.startsWith('sort:'));
+      }
       if (sort == 'score') tags.add('sort:score');
+      if (sort == 'random') tags.add('sort:random');
       final params = <String, String>{
         'page': 'dapi',
         's': 'post',

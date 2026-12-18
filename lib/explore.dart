@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
@@ -178,6 +179,7 @@ class _ExplorePageState extends State<ExplorePage> {
 
   String _source = 'danbooru';
   String _ratingMax = 'g';
+  Timer? _ratingRefreshTimer; // 分级拖动切换防抖，避免跨段连刷请求
   String _sort = 'new';
   int _page = 1;
   List<BooruPost> _posts = [];
@@ -312,6 +314,7 @@ class _ExplorePageState extends State<ExplorePage> {
 
   @override
   void dispose() {
+    _ratingRefreshTimer?.cancel();
     _search.dispose();
     _scroll.dispose();
     super.dispose();
@@ -1112,21 +1115,34 @@ class _ExplorePageState extends State<ExplorePage> {
         Padding(
           padding: const EdgeInsets.fromLTRB(16, 10, 16, 4),
           child: Row(children: [
-            _chip('全部', _ratingMax == 'all',
-                () => setState(() => _ratingMax = 'all')),
-            const SizedBox(width: 7),
-            _chip('安全', _ratingMax == 'g',
-                () => setState(() => _ratingMax = 'g')),
-            const SizedBox(width: 7),
-            _chip('敏感', _ratingMax == 's',
-                () => setState(() => _ratingMax = 's')),
-            const SizedBox(width: 7),
-            _chip('擦边', _ratingMax == 'q',
-                () => setState(() => _ratingMax = 'q')),
-            const SizedBox(width: 7),
-            _chip('露骨', _ratingMax == 'e',
-                () => setState(() => _ratingMax = 'e')),
-            const Spacer(),
+            // 分级等宽分段条占满剩余宽度，排序胶囊固定右侧，
+            // 窄屏不再互相挤压/截断；支持点按 + 长按拖动切换。
+            Expanded(
+              child: DragSegmented<String>(
+                height: 34,
+                items: const [
+                  ('all', '全部'),
+                  ('g', '安全'),
+                  ('s', '敏感'),
+                  ('q', '擦边'),
+                  ('e', '露骨'),
+                ],
+                selected: _ratingMax,
+                onChanged: (v) {
+                  if (v == _ratingMax) return;
+                  setState(() => _ratingMax = v);
+                  SettingsStore.instance
+                      .update((s) => s.exploreRating = v);
+                  _favOnly = false;
+                  _ratingRefreshTimer?.cancel();
+                  _ratingRefreshTimer =
+                      Timer(const Duration(milliseconds: 350), () {
+                    if (mounted) _refresh();
+                  });
+                },
+              ),
+            ),
+            const SizedBox(width: 8),
             PopupMenuButton<String>(
               tooltip: '排序',
               shape: RoundedRectangleBorder(
@@ -1139,34 +1155,77 @@ class _ExplorePageState extends State<ExplorePage> {
                 PopupMenuItem(value: 'new', child: Text('最新优先')),
                 PopupMenuItem(value: 'score', child: Text('评分优先')),
                 PopupMenuItem(value: 'fav', child: Text('收藏数优先')),
+                PopupMenuItem(value: 'random', child: Text('随机刷图')),
               ],
               child: Container(
-                height: 30,
+                height: 34,
                 padding: const EdgeInsets.symmetric(horizontal: 10),
                 decoration: BoxDecoration(
-                  color: Colors.white,
+                  color: _sort == 'random'
+                      ? _kBlue.withOpacity(0.10)
+                      : Colors.white,
                   borderRadius: BorderRadius.circular(99),
-                  border: Border.all(color: AppColors.line),
+                  border: Border.all(
+                      color: _sort == 'random'
+                          ? _kBlue.withOpacity(0.30)
+                          : AppColors.line),
                 ),
                 child: Row(mainAxisSize: MainAxisSize.min, children: [
-                  const Icon(Icons.swap_vert, size: 14, color: _kGray),
+                  Icon(
+                      _sort == 'random'
+                          ? Icons.shuffle
+                          : Icons.swap_vert,
+                      size: 14,
+                      color: _sort == 'random' ? _kBlue : _kGray),
                   const SizedBox(width: 3),
                   Text(
                       _sort == 'new'
                           ? '最新'
                           : _sort == 'score'
                               ? '评分'
-                              : '收藏数',
-                      style: const TextStyle(
+                              : _sort == 'random'
+                                  ? '随机'
+                                  : '收藏数',
+                      style: TextStyle(
                           fontSize: 12.5,
-                          fontWeight: FontWeight.w500,
-                          color: _kInk)),
+                          fontWeight: _sort == 'random'
+                              ? FontWeight.w600
+                              : FontWeight.w500,
+                          color: _sort == 'random' ? _kBlue : _kInk)),
                   const Icon(Icons.expand_more, size: 14, color: _kGray),
                 ]),
               ),
             ),
           ]),
         ),
+        if (_sort == 'random' && !_favOnly)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 4, 16, 2),
+            child: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
+              decoration: BoxDecoration(
+                color: _kBlue.withOpacity(0.08),
+                borderRadius: BorderRadius.circular(14),
+                border: Border.all(color: _kBlue.withOpacity(0.20)),
+              ),
+              child: Row(children: [
+                const Icon(Icons.shuffle, size: 15, color: _kBlue),
+                const SizedBox(width: 7),
+                const Expanded(
+                  child: Text('随机刷图 · 下拉刷新换一批，带标签/分级组合随机',
+                      style: TextStyle(fontSize: 12.5, color: _kInk)),
+                ),
+                GestureDetector(
+                  onTap: _loading ? null : _refresh,
+                  child: const Text('换一批',
+                      style: TextStyle(
+                          fontSize: 12.5,
+                          fontWeight: FontWeight.w600,
+                          color: _kBlue)),
+                ),
+              ]),
+            ),
+          ),
         if (_favOnly || _pendingCount(_source) > 0)
           Padding(
             padding: const EdgeInsets.fromLTRB(16, 4, 16, 2),
@@ -1377,36 +1436,6 @@ class _ExplorePageState extends State<ExplorePage> {
     );
   }
 
-  Widget _chip(String label, bool active, VoidCallback onTap) {
-    return GestureDetector(
-      onTap: () {
-        onTap();
-        SettingsStore.instance.update((s) => s.exploreRating = _ratingMax);
-        _favOnly = false;
-        _refresh();
-      },
-      child: Container(
-        height: 30,
-        alignment: Alignment.center,
-        padding: const EdgeInsets.symmetric(horizontal: 12),
-        decoration: BoxDecoration(
-          color: active ? _kBlue.withOpacity(0.10) : Colors.white,
-          borderRadius: BorderRadius.circular(99),
-          border: Border.all(
-              color: active ? _kBlue.withOpacity(0.30) : AppColors.line),
-          boxShadow: const [
-            BoxShadow(
-                color: Color(0x0D000000), blurRadius: 3, offset: Offset(0, 1))
-          ],
-        ),
-        child: Text(label,
-            style: TextStyle(
-                fontSize: 12.5,
-                fontWeight: active ? FontWeight.w600 : FontWeight.w500,
-                color: active ? _kBlue : _kGray)),
-      ),
-    );
-  }
 
   Widget _emptyState(IconData icon, String title, String sub,
       {String? action, VoidCallback? onAction}) {

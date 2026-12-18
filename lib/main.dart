@@ -51,7 +51,7 @@ void main() {
   runZonedGuarded(() async {
     WidgetsFlutterBinding.ensureInitialized();
     await AppLog.instance.init();
-    AppLog.instance.info('启动', 'NovelAI 客户端 v0.8.31 启动');
+    AppLog.instance.info('启动', 'NovelAI 客户端 v0.8.32 启动');
     _startFrameMonitor();
     FlutterError.onError = (details) {
       AppLog.instance
