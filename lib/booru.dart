@@ -18,6 +18,7 @@ class BooruPost {
   final String rating; // g/s/q/e 或 general/sensitive/questionable/explicit
   final int score;
   final int favCount;
+  final String createdAt; // ISO 时间，空串=未知
   final List<String> artistTags;
   final List<String> copyrightTags;
   final List<String> characterTags;
@@ -35,6 +36,7 @@ class BooruPost {
     required this.rating,
     required this.score,
     required this.favCount,
+    this.createdAt = '',
     required this.artistTags,
     required this.copyrightTags,
     required this.characterTags,
@@ -59,6 +61,7 @@ class BooruPost {
         'rating': rating,
         'score': score,
         'favCount': favCount,
+        'createdAt': createdAt,
         'artistTags': artistTags,
         'copyrightTags': copyrightTags,
         'characterTags': characterTags,
@@ -77,6 +80,7 @@ class BooruPost {
         rating: (j['rating'] ?? '') as String,
         score: (j['score'] as num?)?.toInt() ?? 0,
         favCount: (j['favCount'] as num?)?.toInt() ?? 0,
+        createdAt: (j['createdAt'] ?? '') as String,
         artistTags: _strList(j['artistTags']),
         copyrightTags: _strList(j['copyrightTags']),
         characterTags: _strList(j['characterTags']),
@@ -166,6 +170,7 @@ class BooruApi {
                 rating: (j['rating'] ?? 'g') as String,
                 score: (j['score'] as num?)?.toInt() ?? 0,
                 favCount: (j['fav_count'] as num?)?.toInt() ?? 0,
+                createdAt: (j['created_at'] ?? '') as String,
                 artistTags: _splitTags(j['tag_string_artist']),
                 copyrightTags: _splitTags(j['tag_string_copyright']),
                 characterTags: _splitTags(j['tag_string_character']),
@@ -213,6 +218,7 @@ class BooruApi {
           rating: (j['rating'] ?? 'general') as String,
           score: (j['score'] as num?)?.toInt() ?? 0,
           favCount: 0,
+          createdAt: _gelCreatedAt(j['created_at']),
           // Gelbooru dapi 不分类型，全部归常规（详情可再查标签类型，v0.2 先如此）
           artistTags: const [],
           copyrightTags: const [],
@@ -285,6 +291,7 @@ class BooruApi {
               rating: (j['rating'] ?? 'g') as String,
               score: (j['score'] as num?)?.toInt() ?? 0,
               favCount: (j['fav_count'] as num?)?.toInt() ?? 0,
+                createdAt: (j['created_at'] ?? '') as String,
               artistTags: _splitTags(j['tag_string_artist']),
               copyrightTags: _splitTags(j['tag_string_copyright']),
               characterTags: _splitTags(j['tag_string_character']),
@@ -379,4 +386,11 @@ class BooruApi {
       client.close();
     }
   }
+}
+
+String _gelCreatedAt(dynamic v) {
+  final n = v is num ? v.toInt() : int.tryParse('$v');
+  if (n == null || n <= 0) return '';
+  return DateTime.fromMillisecondsSinceEpoch(n * 1000, isUtc: true)
+      .toIso8601String();
 }

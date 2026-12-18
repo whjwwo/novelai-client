@@ -96,6 +96,21 @@ class MainActivity : FlutterActivity() {
                             }
                         }.start()
                     }
+                    "openUrl" -> {
+                        // 系统浏览器打开原作页（只放行 http/https）。
+                        val url = call.argument<String>("url") ?: ""
+                        val uri = Uri.parse(url)
+                        if (uri.scheme != "http" && uri.scheme != "https") {
+                            result.error("BAD_URL", "链接不合法", null)
+                        } else {
+                            try {
+                                startActivity(Intent(Intent.ACTION_VIEW, uri))
+                                result.success(true)
+                            } catch (e: Exception) {
+                                result.error("NO_BROWSER", "没有可用的浏览器", null)
+                            }
+                        }
+                    }
                     else -> result.notImplemented()
                 }
             }

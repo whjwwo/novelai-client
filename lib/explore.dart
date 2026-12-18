@@ -12,6 +12,7 @@ import 'app_settings.dart';
 import 'booru.dart';
 import 'drag_select.dart';
 import 'dict.dart';
+import 'save_export.dart';
 import 'tags.dart';
 
 import 'theme.dart';
@@ -1149,9 +1150,9 @@ class _ExplorePageState extends State<ExplorePage> {
         padding: const EdgeInsets.fromLTRB(16, 6, 16, 22),
         child: Column(children: [
           Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            Expanded(child: _column(cols[0])),
+            Expanded(child: _column(cols[0], shown)),
             const SizedBox(width: 10),
-            Expanded(child: _column(cols[1])),
+            Expanded(child: _column(cols[1], shown)),
           ]),
           if (_loadingMore)
             const Padding(
@@ -1163,13 +1164,13 @@ class _ExplorePageState extends State<ExplorePage> {
     );
   }
 
-  Widget _column(List<BooruPost> posts) {
+  Widget _column(List<BooruPost> posts, List<BooruPost> shown) {
     return Column(children: [
       for (final p in posts)
         Padding(
           padding: const EdgeInsets.only(bottom: 10),
           child: GestureDetector(
-            onTap: () => _openDetail(p),
+            onTap: () => _openDetail(p, shown),
             child: Stack(children: [
               ClipRRect(
                 borderRadius: BorderRadius.circular(14),
@@ -1258,21 +1259,29 @@ class _ExplorePageState extends State<ExplorePage> {
     }
   }
 
-  void _openDetail(BooruPost p) {
+  void _openDetail(BooruPost p, List<BooruPost> shown) {
+    final idx = shown.indexWhere((e) => e.source == p.source && e.id == p.id);
     Navigator.push(
       context,
       MaterialPageRoute(
         builder: (context) => _BooruDetailPage(
-          post: p,
-          isFavorite: _isFav(p),
-          onToggleFavorite: () async {
-            await _toggleFavorite(p);
-            return _isFav(p);
+          posts: shown,
+          initialIndex: idx < 0 ? 0 : idx,
+          isFavorite: _isFav,
+          onToggleFavorite: (post) async {
+            await _toggleFavorite(post);
+            return _isFav(post);
           },
           onUsePrompt: widget.onUsePrompt,
           onSendImg2Img: widget.onSendImg2Img,
           onSendPrecise: widget.onSendPrecise,
           download: _api.downloadImage,
+          onSearchTag: (tag) {
+            final cur = _search.text.trim();
+            _search.text = cur.isEmpty ? tag : '$cur $tag';
+            _favOnly = false;
+            _refresh();
+          },
         ),
       ),
     ).then((_) {
@@ -1281,7 +1290,197 @@ class _ExplorePageState extends State<ExplorePage> {
   }
 }
 
+/// 作品详情：左右滑动切换作品，大图双击/捏合缩放，长按菜单，
+/// 信息 chips、标签分组卡片、醒目的「在浏览器打开原作」。
 class _BooruDetailPage extends StatefulWidget {
+  final List<BooruPost> posts;
+  final int initialIndex;
+  final bool Function(BooruPost) isFavorite;
+  final Future<bool> Function(BooruPost) onToggleFavorite;
+  final void Function(String prompt) onUsePrompt;
+  final Future<void> Function(Uint8List bytes, String name) onSendImg2Img;
+  final Future<void> Function(Uint8List bytes, String name) onSendPrecise;
+  final Future<Uint8List> Function(String url) download;
+  final void Function(String tag) onSearchTag;
+  const _BooruDetailPage({
+    required this.posts,
+    required this.initialIndex,
+    required this.isFavorite,
+    required this.onToggleFavorite,
+    required this.onUsePrompt,
+    required this.onSendImg2Img,
+    required this.onSendPrecise,
+    required this.download,
+    required this.onSearchTag,
+  });
+  @override
+  State<_BooruDetailPage> createState() => _BooruDetailPageState();
+}
+
+class _BooruDetailPageState extends State<_BooruDetailPage> {
+  late final PageController _pager =
+      PageController(initialPage: widget.initialIndex);
+  late final ValueNotifier<int> _index =
+      ValueNotifier<int>(widget.initialIndex);
+
+  BooruPost get _post => widget.posts[_index.value];
+
+  @override
+  void dispose() {
+    _pager.dispose();
+    _index.dispose();
+    super.dispose();
+  }
+
+  void _toast(String msg) => showTopToast(context, msg);
+
+  Future<void> _openOriginal(BooruPost p) async {
+    try {
+      await SaveExport.openUrl(p.pageUrl);
+      AppLog.instance.info('灵感图库', '浏览器打开 ${p.source} 原作 #${p.id}');
+    } catch (_) {
+      Clipboard.setData(ClipboardData(text: p.pageUrl));
+      _toast('打不开浏览器，链接已复制');
+    }
+  }
+
+  Future<void> _saveToGallery(BooruPost p) async {
+    _toast('正在下载原图…');
+    try {
+      final url = p.fileUrl.isNotEmpty ? p.fileUrl : p.sampleUrl;
+      final bytes = await widget.download(url);
+      final ext = url.toLowerCase().contains('.png') ? 'png' : 'jpg';
+      final tmp = File(
+          '${Directory.systemTemp.path}/${p.source}_${p.id}.$ext');
+      await tmp.writeAsBytes(bytes);
+      await SaveExport.saveToGallery(tmp.path);
+      _toast('已保存到相册');
+    } catch (e) {
+      _toast('保存失败：$e');
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      backgroundColor: _kBg,
+      appBar: AppBar(
+        backgroundColor: _kBg,
+        elevation: 0,
+        scrolledUnderElevation: 0,
+        foregroundColor: _kInk,
+        titleSpacing: 0,
+        title: ValueListenableBuilder<int>(
+          valueListenable: _index,
+          builder: (_, i, __) {
+            final p = widget.posts[i];
+            final dan = p.source == 'danbooru';
+            return Row(children: [
+              Container(
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                decoration: BoxDecoration(
+                  color: (dan ? _kBlue : const Color(0xFF7D4FA6))
+                      .withOpacity(0.12),
+                  borderRadius: BorderRadius.circular(99),
+                ),
+                child: Text(dan ? 'Danbooru' : 'Gelbooru',
+                    style: TextStyle(
+                        fontSize: 11.5,
+                        fontWeight: FontWeight.w600,
+                        color: dan ? _kBlueDark : const Color(0xFF7D4FA6))),
+              ),
+              const SizedBox(width: 8),
+              Text('#${p.id}',
+                  style: const TextStyle(
+                      fontSize: 15, fontWeight: FontWeight.w600)),
+              const SizedBox(width: 8),
+              Text('${i + 1} / ${widget.posts.length}',
+                  style: const TextStyle(fontSize: 12, color: _kGray)),
+            ]);
+          },
+        ),
+        actions: [
+          ValueListenableBuilder<int>(
+            valueListenable: _index,
+            builder: (_, i, __) {
+              final p = widget.posts[i];
+              final fav = widget.isFavorite(p);
+              return IconButton(
+                tooltip: fav ? '取消收藏' : '收藏',
+                onPressed: () async {
+                  await widget.onToggleFavorite(p);
+                  _index.value = i; // 刷新顶栏爱心
+                  if (mounted) setState(() {});
+                },
+                icon: Icon(fav ? Icons.favorite : Icons.favorite_border,
+                    color: fav ? _kBlue : _kGray),
+              );
+            },
+          ),
+          PopupMenuButton<String>(
+            icon: const Icon(Icons.more_horiz, color: _kInk),
+            shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(16)),
+            onSelected: (v) {
+              final p = _post;
+              if (v == 'open') _openOriginal(p);
+              if (v == 'copy') {
+                Clipboard.setData(ClipboardData(text: p.pageUrl));
+                _toast('作品链接已复制');
+              }
+              if (v == 'save') _saveToGallery(p);
+            },
+            itemBuilder: (_) => const [
+              PopupMenuItem(
+                  value: 'open',
+                  child: Row(children: [
+                    Icon(Icons.open_in_new, size: 18, color: _kInk),
+                    SizedBox(width: 10),
+                    Text('在浏览器打开原作'),
+                  ])),
+              PopupMenuItem(
+                  value: 'copy',
+                  child: Row(children: [
+                    Icon(Icons.link, size: 18, color: _kInk),
+                    SizedBox(width: 10),
+                    Text('复制作品链接'),
+                  ])),
+              PopupMenuItem(
+                  value: 'save',
+                  child: Row(children: [
+                    Icon(Icons.download_outlined, size: 18, color: _kInk),
+                    SizedBox(width: 10),
+                    Text('保存原图到相册'),
+                  ])),
+            ],
+          ),
+        ],
+      ),
+      body: PageView.builder(
+        controller: _pager,
+        itemCount: widget.posts.length,
+        onPageChanged: (i) => _index.value = i,
+        itemBuilder: (_, i) => _DetailBody(
+          key: ValueKey('${widget.posts[i].source}_${widget.posts[i].id}'),
+          post: widget.posts[i],
+          isFavorite: widget.isFavorite(widget.posts[i]),
+          onToggleFavorite: () =>
+              widget.onToggleFavorite(widget.posts[i]),
+          onUsePrompt: widget.onUsePrompt,
+          onSendImg2Img: widget.onSendImg2Img,
+          onSendPrecise: widget.onSendPrecise,
+          download: widget.download,
+          onSearchTag: widget.onSearchTag,
+          onOpenOriginal: () => _openOriginal(widget.posts[i]),
+          onSaveToGallery: () => _saveToGallery(widget.posts[i]),
+        ),
+      ),
+    );
+  }
+}
+
+class _DetailBody extends StatefulWidget {
   final BooruPost post;
   final bool isFavorite;
   final Future<bool> Function() onToggleFavorite;
@@ -1289,7 +1488,11 @@ class _BooruDetailPage extends StatefulWidget {
   final Future<void> Function(Uint8List bytes, String name) onSendImg2Img;
   final Future<void> Function(Uint8List bytes, String name) onSendPrecise;
   final Future<Uint8List> Function(String url) download;
-  const _BooruDetailPage({
+  final void Function(String tag) onSearchTag;
+  final VoidCallback onOpenOriginal;
+  final VoidCallback onSaveToGallery;
+  const _DetailBody({
+    super.key,
     required this.post,
     required this.isFavorite,
     required this.onToggleFavorite,
@@ -1297,18 +1500,23 @@ class _BooruDetailPage extends StatefulWidget {
     required this.onSendImg2Img,
     required this.onSendPrecise,
     required this.download,
+    required this.onSearchTag,
+    required this.onOpenOriginal,
+    required this.onSaveToGallery,
   });
   @override
-  State<_BooruDetailPage> createState() => _BooruDetailPageState();
+  State<_DetailBody> createState() => _DetailBodyState();
 }
 
-class _BooruDetailPageState extends State<_BooruDetailPage> {
+class _DetailBodyState extends State<_DetailBody> {
   bool _inclArtist = true;
   bool _inclCopyright = false;
   bool _inclMeta = false; // 元数据默认不复制
   late bool _fav = widget.isFavorite;
   Map<String, String> _cn = {};
   bool _busy = false;
+  final _zoom = TransformationController();
+  TapDownDetails? _doubleTapPos;
 
   @override
   void initState() {
@@ -1325,6 +1533,12 @@ class _BooruDetailPageState extends State<_BooruDetailPage> {
     });
   }
 
+  @override
+  void dispose() {
+    _zoom.dispose();
+    super.dispose();
+  }
+
   String _assemble() {
     final p = widget.post;
     final parts = <String>[
@@ -1338,9 +1552,7 @@ class _BooruDetailPageState extends State<_BooruDetailPage> {
     return parts.join(', ');
   }
 
-  void _toast(String msg) {
-    showTopToast(context, msg);
-  }
+  void _toast(String msg) => showTopToast(context, msg);
 
   Future<void> _send(bool precise) async {
     if (_busy) return;
@@ -1367,128 +1579,62 @@ class _BooruDetailPageState extends State<_BooruDetailPage> {
     }
   }
 
-  @override
-  Widget build(BuildContext context) {
+  void _toggleZoom() {
+    final scale = _zoom.value.getMaxScaleOnAxis();
+    if (scale > 1.05) {
+      _zoom.value = Matrix4.identity();
+    } else {
+      final pos = _doubleTapPos?.localPosition ?? Offset.zero;
+      _zoom.value = Matrix4.identity()
+        ..translate(-pos.dx * 1.5, -pos.dy * 1.5)
+        ..scale(2.5);
+    }
+  }
+
+  void _longPressMenu() {
     final p = widget.post;
-    return Scaffold(
-      backgroundColor: _kBg,
-      appBar: AppBar(
-        backgroundColor: _kBg,
-        elevation: 0,
-        foregroundColor: _kInk,
-        title: Text(
-            '${p.source == 'danbooru' ? 'Danbooru' : 'Gelbooru'} #${p.id}',
-            style: const TextStyle(fontSize: 16)),
-        actions: [
-          IconButton(
-            onPressed: () async {
-              final v = await widget.onToggleFavorite();
-              if (mounted) setState(() => _fav = v);
-            },
-            icon: Icon(_fav ? Icons.favorite : Icons.favorite_border,
-                color: _fav ? _kBlue : _kGray),
-          ),
-        ],
-      ),
-      body: ListView(
-        padding: const EdgeInsets.fromLTRB(16, 4, 16, 32),
-        children: [
-          ClipRRect(
-            borderRadius: BorderRadius.circular(18),
-            child: Image.network(
-              p.sampleUrl.isNotEmpty ? p.sampleUrl : p.previewUrl,
-              fit: BoxFit.contain,
-              cacheWidth: 1080,
-              headers: const {'User-Agent': 'NovelAI-Client-Flutter/0.2'},
-              errorBuilder: (_, __, ___) => Container(
-                height: 240,
-                color: _kCard,
-                child: const Icon(Icons.broken_image_outlined, color: _kGray),
-              ),
-            ),
-          ),
-          const SizedBox(height: 12),
-          Wrap(spacing: 7, runSpacing: 7, children: [
-            _infoChip(Icons.photo_size_select_large_outlined,
-                '${p.width}×${p.height}'),
-            _infoChip(Icons.star_border, '评分 ${p.score}'),
-            _infoChip(Icons.favorite_border, '收藏 ${p.favCount}'),
-            _infoChip(Icons.shield_outlined, _ratingText(p.rating)),
-          ]),
-          const SizedBox(height: 4),
-          GestureDetector(
-            onTap: () {
-              Clipboard.setData(ClipboardData(text: p.pageUrl));
-              _toast('原站链接已复制');
-            },
-            child: Text(p.pageUrl,
-                style: const TextStyle(color: _kBlueDark, fontSize: 12.5)),
-          ),
-          const SizedBox(height: 16),
-          const Text('标签长按复制 · 下方选择复制范围',
-              style: TextStyle(fontSize: 11.5, color: _kGray)),
+    showModalBottomSheet<void>(
+      context: context,
+      backgroundColor: Colors.white,
+      shape: const RoundedRectangleBorder(
+          borderRadius: BorderRadius.vertical(top: Radius.circular(22))),
+      builder: (ctx) => SafeArea(
+        child: Column(mainAxisSize: MainAxisSize.min, children: [
           const SizedBox(height: 10),
-          _group('角色', p.characterTags, AppColors.catCharacter),
-          _group('版权', p.copyrightTags, AppColors.catCopyright),
-          _group('画师', p.artistTags, AppColors.catArtist),
-          _group('常规', p.generalTags, _kBlue),
-          _group('元数据', p.metaTags, AppColors.catMeta),
+          Container(
+              width: 36,
+              height: 4,
+              decoration: BoxDecoration(
+                  color: AppColors.separator,
+                  borderRadius: BorderRadius.circular(99))),
           const SizedBox(height: 8),
-          Wrap(spacing: 8, children: [
-            _switchChip(
-                '包含画师', _inclArtist, (v) => setState(() => _inclArtist = v)),
-            _switchChip('包含版权', _inclCopyright,
-                (v) => setState(() => _inclCopyright = v)),
-            _switchChip(
-                '包含元数据', _inclMeta, (v) => setState(() => _inclMeta = v)),
-          ]),
-          const SizedBox(height: 16),
-          FilledButton(
-            style: FilledButton.styleFrom(
-                backgroundColor: _kBlue,
-                minimumSize: const Size.fromHeight(48),
-                shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(16))),
-            onPressed: () {
-              widget.onUsePrompt(_assemble());
-              Navigator.pop(context);
-              Navigator.pop(context);
+          ListTile(
+            leading: const Icon(Icons.open_in_new, color: _kBlue),
+            title: const Text('在浏览器打开原作'),
+            onTap: () {
+              Navigator.pop(ctx);
+              widget.onOpenOriginal();
             },
-            child: const Text('一键生图（填入提示词）'),
           ),
-          const SizedBox(height: 10),
-          Row(children: [
-            Expanded(
-              child: OutlinedButton(
-                onPressed: () {
-                  final text = _assemble();
-                  Clipboard.setData(ClipboardData(text: text));
-                  _toast('已复制 ${text.split(',').length} 个标签');
-                },
-                child: const Text('复制提示词'),
-              ),
-            ),
-            const SizedBox(width: 10),
-            Expanded(
-              child: OutlinedButton(
-                onPressed: _busy ? null : () => _send(false),
-                child: const Text('发送到图生图'),
-              ),
-            ),
-            const SizedBox(width: 10),
-            Expanded(
-              child: OutlinedButton(
-                onPressed: _busy ? null : () => _send(true),
-                child: const Text('发送到精确参考'),
-              ),
-            ),
-          ]),
-          if (_busy)
-            const Padding(
-              padding: EdgeInsets.only(top: 14),
-              child: Center(child: CircularProgressIndicator(color: _kBlue)),
-            ),
-        ],
+          ListTile(
+            leading: const Icon(Icons.download_outlined, color: _kInk),
+            title: const Text('保存原图到相册'),
+            onTap: () {
+              Navigator.pop(ctx);
+              widget.onSaveToGallery();
+            },
+          ),
+          ListTile(
+            leading: const Icon(Icons.link, color: _kInk),
+            title: const Text('复制作品链接'),
+            onTap: () {
+              Navigator.pop(ctx);
+              Clipboard.setData(ClipboardData(text: p.pageUrl));
+              _toast('作品链接已复制');
+            },
+          ),
+          const SizedBox(height: 8),
+        ]),
       ),
     );
   }
@@ -1510,6 +1656,231 @@ class _BooruDetailPageState extends State<_BooruDetailPage> {
       default:
         return r;
     }
+  }
+
+  String _createdText(String iso) {
+    final dt = DateTime.tryParse(iso)?.toLocal();
+    if (dt == null) return '';
+    final now = DateTime.now();
+    final hh = dt.hour.toString().padLeft(2, '0');
+    final mm = dt.minute.toString().padLeft(2, '0');
+    if (dt.year == now.year && dt.month == now.month && dt.day == now.day) {
+      return '今天 $hh:$mm';
+    }
+    if (dt.year == now.year) return '${dt.month}月${dt.day}日 $hh:$mm';
+    return '${dt.year}年${dt.month}月${dt.day}日';
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final p = widget.post;
+    final dan = p.source == 'danbooru';
+    final imgH = (MediaQuery.sizeOf(context).height * 0.58)
+        .clamp(280.0, 640.0);
+    final created = _createdText(p.createdAt);
+    return ListView(
+      padding: const EdgeInsets.fromLTRB(16, 4, 16, 32),
+      children: [
+        // 大图：双击/捏合缩放，长按菜单
+        ClipRRect(
+          borderRadius: BorderRadius.circular(20),
+          child: Container(
+            height: imgH,
+            color: _kCard,
+            child: GestureDetector(
+              onDoubleTapDown: (d) => _doubleTapPos = d,
+              onDoubleTap: _toggleZoom,
+              onLongPress: _longPressMenu,
+              child: InteractiveViewer(
+                transformationController: _zoom,
+                minScale: 1,
+                maxScale: 4,
+                child: Image.network(
+                  p.sampleUrl.isNotEmpty ? p.sampleUrl : p.previewUrl,
+                  fit: BoxFit.contain,
+                  width: double.infinity,
+                  height: imgH,
+                  cacheWidth: 1080,
+                  headers: const {
+                    'User-Agent': 'NovelAI-Client-Flutter/0.2'
+                  },
+                  loadingBuilder: (context, child, progress) =>
+                      progress == null
+                          ? child
+                          : const Center(
+                              child: CircularProgressIndicator(
+                                  color: _kBlue, strokeWidth: 2.5)),
+                  errorBuilder: (_, __, ___) => const Center(
+                      child: Icon(Icons.broken_image_outlined,
+                          color: _kGray, size: 40)),
+                ),
+              ),
+            ),
+          ),
+        ),
+        const SizedBox(height: 6),
+        const Center(
+          child: Text('双击 / 捏合缩放 · 长按菜单 · 左右滑切换作品',
+              style: TextStyle(fontSize: 11, color: AppColors.ink3)),
+        ),
+        const SizedBox(height: 12),
+        // 信息区
+        Wrap(spacing: 7, runSpacing: 7, children: [
+          _infoChip(Icons.photo_size_select_large_outlined,
+              '${p.width}×${p.height}'),
+          _infoChip(Icons.star_border, '评分 ${p.score}'),
+          if (dan) _infoChip(Icons.favorite_border, '收藏 ${p.favCount}'),
+          _infoChip(Icons.shield_outlined, _ratingText(p.rating)),
+          if (created.isNotEmpty)
+            _infoChip(Icons.schedule_outlined, created),
+        ]),
+        const SizedBox(height: 12),
+        // 一键跳转原作（醒目）+ 复制链接
+        Row(children: [
+          Expanded(
+            child: FilledButton.tonalIcon(
+              style: FilledButton.styleFrom(
+                backgroundColor: AppColors.blueTint,
+                foregroundColor: _kBlueDark,
+                minimumSize: const Size.fromHeight(46),
+                shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(15)),
+              ),
+              onPressed: widget.onOpenOriginal,
+              icon: const Icon(Icons.open_in_new, size: 18),
+              label: Text(
+                  '在浏览器打开原作 · ${dan ? 'danbooru.donmai.us' : 'gelbooru.com'}',
+                  style: const TextStyle(
+                      fontSize: 13.5, fontWeight: FontWeight.w600)),
+            ),
+          ),
+          const SizedBox(width: 9),
+          IconButton.filledTonal(
+            style: IconButton.styleFrom(
+              backgroundColor: Colors.white,
+              foregroundColor: _kInk,
+              minimumSize: const Size(46, 46),
+              shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(15),
+                  side: const BorderSide(color: AppColors.line)),
+            ),
+            tooltip: '复制作品链接',
+            onPressed: () {
+              Clipboard.setData(ClipboardData(text: p.pageUrl));
+              _toast('作品链接已复制');
+            },
+            icon: const Icon(Icons.link, size: 19),
+          ),
+        ]),
+        const SizedBox(height: 16),
+        // 标签分组卡片
+        Container(
+          padding: const EdgeInsets.fromLTRB(14, 13, 14, 4),
+          decoration: BoxDecoration(
+            color: Colors.white,
+            borderRadius: BorderRadius.circular(18),
+            border: Border.all(color: AppColors.line),
+          ),
+          child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Row(children: [
+                  Text('标签',
+                      style: TextStyle(
+                          fontSize: 14.5,
+                          fontWeight: FontWeight.w600,
+                          color: _kInk)),
+                  SizedBox(width: 8),
+                  Text('点按加入搜索 · 长按复制',
+                      style: TextStyle(fontSize: 11, color: _kGray)),
+                ]),
+                const SizedBox(height: 10),
+                _group('角色', p.characterTags, AppColors.catCharacter),
+                _group('版权', p.copyrightTags, AppColors.catCopyright),
+                _group('画师', p.artistTags, AppColors.catArtist),
+                _group('常规', p.generalTags, _kBlue),
+                _group('元数据', p.metaTags, AppColors.catMeta),
+              ]),
+        ),
+        const SizedBox(height: 12),
+        Wrap(spacing: 8, runSpacing: 8, children: [
+          _switchChip(
+              '包含画师', _inclArtist, (v) => setState(() => _inclArtist = v)),
+          _switchChip('包含版权', _inclCopyright,
+              (v) => setState(() => _inclCopyright = v)),
+          _switchChip(
+              '包含元数据', _inclMeta, (v) => setState(() => _inclMeta = v)),
+        ]),
+        const SizedBox(height: 16),
+        FilledButton.icon(
+          style: FilledButton.styleFrom(
+              backgroundColor: _kBlue,
+              minimumSize: const Size.fromHeight(50),
+              shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(16))),
+          onPressed: () {
+            widget.onUsePrompt(_assemble());
+            Navigator.pop(context);
+            Navigator.pop(context);
+          },
+          icon: const Icon(Icons.auto_awesome, size: 19),
+          label: const Text('一键生图（填入提示词）',
+              style: TextStyle(fontSize: 15, fontWeight: FontWeight.w600)),
+        ),
+        const SizedBox(height: 10),
+        Row(children: [
+          Expanded(child: _actionBtn(Icons.copy_outlined, '复制提示词', () {
+            final text = _assemble();
+            Clipboard.setData(ClipboardData(text: text));
+            _toast('已复制 ${text.split(',').length} 个标签');
+          })),
+          const SizedBox(width: 9),
+          Expanded(child: _actionBtn(Icons.image_outlined, '图生图',
+              _busy ? null : () => _send(false))),
+          const SizedBox(width: 9),
+          Expanded(child: _actionBtn(Icons.center_focus_strong_outlined,
+              '精确参考', _busy ? null : () => _send(true))),
+        ]),
+        const SizedBox(height: 9),
+        Row(children: [
+          Expanded(
+              child: _actionBtn(
+                  _fav ? Icons.favorite : Icons.favorite_border,
+                  _fav ? '已收藏' : '收藏', () async {
+            final v = await widget.onToggleFavorite();
+            if (mounted) setState(() => _fav = v);
+          }, active: _fav)),
+          const SizedBox(width: 9),
+          Expanded(child: _actionBtn(Icons.download_outlined, '保存原图',
+              widget.onSaveToGallery)),
+        ]),
+        if (_busy)
+          const Padding(
+            padding: EdgeInsets.only(top: 14),
+            child: Center(
+                child: CircularProgressIndicator(color: _kBlue)),
+          ),
+      ],
+    );
+  }
+
+  Widget _actionBtn(IconData icon, String label, VoidCallback? onTap,
+      {bool active = false}) {
+    return OutlinedButton.icon(
+      style: OutlinedButton.styleFrom(
+        foregroundColor: active ? _kBlueDark : _kInk,
+        backgroundColor: active ? AppColors.blueTint : Colors.white,
+        side: BorderSide(
+            color: active ? _kBlue.withOpacity(0.35) : AppColors.line),
+        minimumSize: const Size.fromHeight(44),
+        padding: const EdgeInsets.symmetric(horizontal: 6),
+        shape:
+            RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+      ),
+      onPressed: onTap,
+      icon: Icon(icon, size: 17),
+      label: Text(label, style: const TextStyle(fontSize: 13)),
+    );
   }
 
   Widget _infoChip(IconData icon, String text) {
@@ -1552,7 +1923,7 @@ class _BooruDetailPageState extends State<_BooruDetailPage> {
   Widget _group(String title, List<String> tags, Color color) {
     if (tags.isEmpty) return const SizedBox.shrink();
     return Padding(
-      padding: const EdgeInsets.only(bottom: 14),
+      padding: const EdgeInsets.only(bottom: 13),
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
         Row(children: [
           Container(
@@ -1563,10 +1934,10 @@ class _BooruDetailPageState extends State<_BooruDetailPage> {
           const SizedBox(width: 7),
           Text(title,
               style: const TextStyle(
-                  fontSize: 14, fontWeight: FontWeight.w600, color: _kInk)),
+                  fontSize: 13.5, fontWeight: FontWeight.w600, color: _kInk)),
           const SizedBox(width: 6),
           Text('${tags.length}',
-              style: const TextStyle(fontSize: 12, color: _kGray)),
+              style: const TextStyle(fontSize: 11.5, color: _kGray)),
         ]),
         const SizedBox(height: 8),
         Wrap(
@@ -1575,6 +1946,10 @@ class _BooruDetailPageState extends State<_BooruDetailPage> {
           children: [
             for (final t in tags)
               GestureDetector(
+                onTap: () {
+                  Navigator.pop(context);
+                  widget.onSearchTag(t.replaceAll(' ', '_'));
+                },
                 onLongPress: () {
                   Clipboard.setData(ClipboardData(text: t));
                   _toast('已复制 $t');
@@ -1583,9 +1958,9 @@ class _BooruDetailPageState extends State<_BooruDetailPage> {
                   padding:
                       const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
                   decoration: BoxDecoration(
-                    color: Colors.white,
-                    borderRadius: BorderRadius.circular(13),
-                    border: Border.all(color: Colors.black.withOpacity(0.06)),
+                    color: color.withOpacity(0.07),
+                    borderRadius: BorderRadius.circular(12),
+                    border: Border.all(color: color.withOpacity(0.16)),
                   ),
                   child: Text(
                     (_cn[t]?.isNotEmpty ?? false) ? '$t · ${_cn[t]}' : t,

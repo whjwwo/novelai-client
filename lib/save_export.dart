@@ -43,6 +43,11 @@ class SaveExport {
     }
   }
 
+  /// 系统浏览器打开链接（原作页）。失败抛异常由上层提示。
+  static Future<void> openUrl(String url) async {
+    await _channel.invokeMethod<bool>('openUrl', {'url': url});
+  }
+
   /// 保存单图到系统相册（可指定格式/质量，原生层转码），返回显示名。
   static Future<String> saveToGallery(String path,
       {String? format, int quality = 92}) async {
