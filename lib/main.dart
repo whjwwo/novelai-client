@@ -3541,7 +3541,7 @@ class _HomePageState extends State<HomePage> {
                 : const <TagItem>[];
 
             void insertTag(TagItem t) {
-              final insert = t.category == 1 ? 'artist:${t.en} ' : t.en; // 画师名后带空格防粘连
+              final insert = t.category == 1 ? 'artist:${t.en}' : t.en; // 不自动加空格，粘连只检测提示、手动修复
               final after = text.substring(cursor.clamp(0, text.length));
               final head = before.substring(0, segStart);
               final newText = '$head $insert, $after'.replaceAll('  ', ' ');
