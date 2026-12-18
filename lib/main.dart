@@ -2630,8 +2630,11 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
   }
   Widget _dots() {
     if (_images.length < 2) return const SizedBox(height: 30);
-    final start = max(0, min(_current - 6, _images.length - 13));
-    final end = min(_images.length, start + 13);
+    // 圆点窗口（默认 5）：随当前图滑动，当前胶囊尽量居中，
+    // 两端还有更多图时边缘小点缩小渐隐提示可继续滑。
+    final win = min(_settings.dotsWindow, _images.length);
+    final start = max(0, min(_current - win ~/ 2, _images.length - win));
+    final end = start + win;
     final preview = _scrubPos.round().clamp(0, _images.length - 1);
     return SizedBox(
       height: 30,
@@ -2697,12 +2700,28 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                         child: AnimatedContainer(
                           duration: const Duration(milliseconds: 480),
                           curve: AppMotion.fluidSpring,
-                          width: i == _current ? 18 : 6,
-                          height: 6,
+                          width: i == _current
+                              ? 18
+                              : ((i == start && start > 0) ||
+                                      (i == end - 1 &&
+                                          end < _images.length))
+                                  ? 4
+                                  : 6,
+                          height: i == _current
+                              ? 6
+                              : ((i == start && start > 0) ||
+                                      (i == end - 1 &&
+                                          end < _images.length))
+                                  ? 4
+                                  : 6,
                           decoration: BoxDecoration(
                             color: i == _current
                                 ? (_scrubbing ? kBlue : kInk)
-                                : const Color(0x8C1D1D1F),
+                                : ((i == start && start > 0) ||
+                                        (i == end - 1 &&
+                                            end < _images.length))
+                                    ? const Color(0x471D1D1F)
+                                    : const Color(0x8C1D1D1F),
                             borderRadius: BorderRadius.circular(99),
                             boxShadow: i == _current && _scrubbing
                                 ? [
@@ -7364,6 +7383,23 @@ class _SettingsPageState extends State<SettingsPage> with WidgetsBindingObserver
                 _saveSettings();
               },
             ),
+            settingDivider,
+            _pad(Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              const Text('圆点显示数量', style: TextStyle(fontSize: 15)),
+              const SizedBox(height: 4),
+              const Text('圆点窗口随当前图滑动，当前胶囊居中',
+                  style: TextStyle(fontSize: 12.5, color: kGray)),
+              const SizedBox(height: 10),
+              DragSegmented<int>(
+                items: const [(3, '3'), (5, '5'), (7, '7'), (9, '9')],
+                selected: _settings.dotsWindow,
+                onChanged: (v) {
+                  _settings.dotsWindow = v;
+                  _saveSettings();
+                  setState(() {});
+                },
+              ),
+            ])),
             settingDivider,
             SettingSwitchRow(
               title: '界面感知图片',

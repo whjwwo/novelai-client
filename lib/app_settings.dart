@@ -163,6 +163,9 @@ class AppSettings {
   /// 自定义 API Base URL（apiSite=custom 时生效）。
   String customApiBase;
 
+  /// 历史圆点窗口显示数量（默认 5，奇数 3-9，窗口随当前图滑动）。
+  int dotsWindow;
+
   AppSettings({
     this.cancelMode = CancelMode.tap,
     this.autoCollapseSheet = false,
@@ -207,6 +210,7 @@ class AppSettings {
     this.genUcPreset = 'none',
     this.apiSite = 'official',
     this.customApiBase = '',
+    this.dotsWindow = 5,
   });
 
   AppSettings copyWith({
@@ -253,6 +257,7 @@ class AppSettings {
     String? genUcPreset,
     String? apiSite,
     String? customApiBase,
+    int? dotsWindow,
   }) {
     return AppSettings(
       cancelMode: cancelMode ?? this.cancelMode,
@@ -298,6 +303,7 @@ class AppSettings {
       genUcPreset: genUcPreset ?? this.genUcPreset,
       apiSite: apiSite ?? this.apiSite,
       customApiBase: customApiBase ?? this.customApiBase,
+      dotsWindow: dotsWindow ?? this.dotsWindow,
     );
   }
 
@@ -345,6 +351,7 @@ class AppSettings {
         'genUcPreset': genUcPreset,
         'apiSite': apiSite,
         'customApiBase': customApiBase,
+        'dotsWindow': dotsWindow,
         'schemaVersion': SettingsStore.schemaVersion,
       };
 
@@ -461,6 +468,9 @@ class AppSettings {
       customApiBase: json['customApiBase'] is String
           ? json['customApiBase'] as String
           : defaults.customApiBase,
+      dotsWindow: const [3, 5, 7, 9].contains(_parseInt(json['dotsWindow']))
+          ? _parseInt(json['dotsWindow'])!
+          : defaults.dotsWindow,
     );
   }
 
