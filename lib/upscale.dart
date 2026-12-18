@@ -140,19 +140,31 @@ class _UpscaleSheetState extends State<UpscaleSheet> {
   UpscaleResult? _result;
   bool _doneNotified = false;
 
-  @override
-  void initState() {
-    super.initState();
-    // 面板与自动超分共用同一份模型/倍率/深度设置，改哪边都同步
+  void _applySavedChoice() {
+    // 面板与自动超分共用同一份模型/倍率/擦除/深度设置，改哪边都同步
     final st = SettingsStore.instance.settings;
     _model = kUpscaleModels.firstWhere((m) => m.dirName == st.upscaleModel,
         orElse: () => kUpscaleModels.first);
     _scale = _model.scales.contains(st.upscaleScale)
         ? st.upscaleScale
         : _model.scales.first;
+    _strip = st.upscaleStrip;
     _deep = st.upscaleDeep;
     _autoStrip = st.autoUpscaleStrip;
     _auto = st.autoUpscale || _autoStrip;
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    _applySavedChoice();
+    // 若面板赶在设置加载完成前打开，先读到的是默认值；
+    // 加载完再套一次记忆选择，避免「每次打开回默认」。
+    if (!SettingsStore.instance.initialized) {
+      SettingsStore.instance.init().then((_) {
+        if (mounted) setState(_applySavedChoice);
+      });
+    }
     RealsrEngine.isSupported().then((v) {
       if (mounted) setState(() => _supported = v);
     });
@@ -181,12 +193,19 @@ class _UpscaleSheetState extends State<UpscaleSheet> {
     super.dispose();
   }
 
-  void _persistChoice() {
+  Future<void> _persistChoice() async {
     final st = SettingsStore.instance.settings;
     st.upscaleModel = _model.dirName;
     st.upscaleScale = _scale;
+    st.upscaleStrip = _strip;
     st.upscaleDeep = _deep;
-    SettingsStore.instance.save();
+    try {
+      await SettingsStore.instance.save();
+      AppLog.instance
+          .info('超分', '已记忆模型=${_model.label} x$_scale 擦除=$_strip 深度=$_deep');
+    } catch (e) {
+      AppLog.instance.error('超分', '记忆设置保存失败：$e');
+    }
   }
 
   /// 层级联动：开「自动超分并擦除」自动开「自动超分」；
@@ -482,8 +501,12 @@ class _UpscaleSheetState extends State<UpscaleSheet> {
                       title: '擦除元数据',
                       subtitle: '含 NovelAI Stealth 隐写；原图保留元数据',
                       value: _strip,
-                      onChanged:
-                          _running ? null : (v) => setState(() => _strip = v),
+                      onChanged: _running
+                          ? null
+                          : (v) {
+                              setState(() => _strip = v);
+                              _persistChoice();
+                            },
                     ),
                     const Padding(
                       padding: EdgeInsets.only(left: 16),

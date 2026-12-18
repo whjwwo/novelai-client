@@ -51,7 +51,7 @@ void main() {
   runZonedGuarded(() async {
     WidgetsFlutterBinding.ensureInitialized();
     await AppLog.instance.init();
-    AppLog.instance.info('启动', 'NovelAI 客户端 v0.8.28 启动');
+    AppLog.instance.info('启动', 'NovelAI 客户端 v0.8.29 启动');
     _startFrameMonitor();
     FlutterError.onError = (details) {
       AppLog.instance
@@ -3052,36 +3052,58 @@ class _HomePageState extends State<HomePage> {
                 constraints: BoxConstraints(
                     maxHeight: MediaQuery.of(context).size.height * 0.82),
                 child: Padding(
-                  padding: const EdgeInsets.all(20),
+                  padding: const EdgeInsets.fromLTRB(18, 16, 18, 18),
                   child: Column(mainAxisSize: MainAxisSize.min, children: [
                     Row(children: [
                       const Text('精确参考',
                           style: TextStyle(
-                              fontSize: 18, fontWeight: FontWeight.w600)),
+                              fontSize: 17,
+                              fontWeight: FontWeight.w700,
+                              letterSpacing: -0.3)),
                       const SizedBox(width: 8),
-                      Text(isV5 ? 'V5 · 上限 8 张' : 'V4.5 · 上限 4 张',
-                          style: const TextStyle(color: kGray, fontSize: 12.5)),
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 7, vertical: 2),
+                        decoration: BoxDecoration(
+                          color: kCard,
+                          borderRadius: BorderRadius.circular(99),
+                        ),
+                        child: Text(isV5 ? 'V5 · 上限 8 张' : 'V4.5 · 上限 4 张',
+                            style: const TextStyle(color: kGray, fontSize: 11)),
+                      ),
                       const Spacer(),
-                      Text('−${_activeRefCount * 5} Anlas/张',
-                          style: const TextStyle(
-                              color: kBlue, fontWeight: FontWeight.w600)),
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 8, vertical: 3),
+                        decoration: BoxDecoration(
+                          color: kBlue.withOpacity(0.10),
+                          borderRadius: BorderRadius.circular(99),
+                        ),
+                        child: Text('−${_activeRefCount * 5} Anlas/张',
+                            style: const TextStyle(
+                                color: kBlueDark,
+                                fontSize: 12,
+                                fontWeight: FontWeight.w600,
+                                fontFeatures: [FontFeature.tabularFigures()])),
+                      ),
                     ]),
-                    const SizedBox(height: 6),
+                    const SizedBox(height: 5),
                     const Align(
                       alignment: Alignment.centerLeft,
                       child: Text('每张参考图 5 Anlas（含 Opus），与生成费用叠加',
-                          style: TextStyle(color: kGray, fontSize: 12.5)),
+                          style: TextStyle(color: kGray, fontSize: 12)),
                     ),
-                    const SizedBox(height: 12),
+                    const SizedBox(height: 14),
                     Flexible(
                       child: ListView(
                         shrinkWrap: true,
+                        padding: EdgeInsets.zero,
                         children: [
                           for (var i = 0; i < _preciseRefs.length; i++)
                             _preciseCard(i, isV5, setSheet),
                           if (_preciseRefs.length < maxRefs)
-                            OutlinedButton.icon(
-                              onPressed: () async {
+                            GestureDetector(
+                              onTap: () async {
                                 final path = await _pickImagePath();
                                 if (path != null) {
                                   setState(() =>
@@ -3089,8 +3111,27 @@ class _HomePageState extends State<HomePage> {
                                   setSheet(() {});
                                 }
                               },
-                              icon: const Icon(Icons.add, color: kBlue),
-                              label: const Text('添加参考图'),
+                              child: Container(
+                                height: 46,
+                                decoration: BoxDecoration(
+                                  color: kBlue.withOpacity(0.05),
+                                  borderRadius: BorderRadius.circular(14),
+                                  border: Border.all(
+                                      color: kBlue.withOpacity(0.30), width: 1),
+                                ),
+                                child: const Row(
+                                  mainAxisAlignment: MainAxisAlignment.center,
+                                  children: [
+                                    Icon(Icons.add, color: kBlue, size: 18),
+                                    SizedBox(width: 5),
+                                    Text('添加参考图',
+                                        style: TextStyle(
+                                            color: kBlueDark,
+                                            fontSize: 14,
+                                            fontWeight: FontWeight.w600)),
+                                  ],
+                                ),
+                              ),
                             ),
                         ],
                       ),
@@ -3099,7 +3140,9 @@ class _HomePageState extends State<HomePage> {
                     FilledButton(
                       style: FilledButton.styleFrom(
                           backgroundColor: kBlue,
-                          minimumSize: const Size.fromHeight(48)),
+                          minimumSize: const Size.fromHeight(48),
+                          shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(14))),
                       onPressed: () {
                         setState(() {});
                         Navigator.pop(context);
@@ -3126,110 +3169,183 @@ class _HomePageState extends State<HomePage> {
       ('character&style', '角色与风格'),
       ('costume', '服装'),
     ];
+    Widget valueBadge(String text) => Container(
+          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+          decoration: BoxDecoration(
+            color: kBlue.withOpacity(0.10),
+            borderRadius: BorderRadius.circular(99),
+          ),
+          child: Text(text,
+              style: const TextStyle(
+                  color: kBlueDark,
+                  fontSize: 12,
+                  fontWeight: FontWeight.w600,
+                  fontFeatures: [FontFeature.tabularFigures()])),
+        );
+    Widget sliderRow({
+      required String label,
+      required double value,
+      required double displayValue,
+      required ValueChanged<double> onChanged,
+    }) {
+      return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Row(children: [
+          Text(label,
+              style: const TextStyle(
+                  fontSize: 13, fontWeight: FontWeight.w600, color: kGray)),
+          const Spacer(),
+          valueBadge(displayValue.toStringAsFixed(2)),
+        ]),
+        SliderTheme(
+          data: SliderTheme.of(context).copyWith(
+            trackHeight: 3,
+            thumbShape: const RoundSliderThumbShape(enabledThumbRadius: 9),
+            overlayShape: const RoundSliderOverlayShape(overlayRadius: 16),
+            activeTrackColor: kBlue,
+            inactiveTrackColor: kBlue.withOpacity(0.16),
+            thumbColor: Colors.white,
+            overlayColor: kBlue.withOpacity(0.10),
+          ),
+          child: Slider(
+            value: value.clamp(0, 1).toDouble(),
+            min: 0,
+            max: 1,
+            onChanged: (v) => setSheet(() => onChanged(v)),
+          ),
+        ),
+      ]);
+    }
+
     return Container(
       margin: const EdgeInsets.only(bottom: 12),
-      padding: const EdgeInsets.all(12),
+      padding: const EdgeInsets.fromLTRB(14, 14, 14, 10),
       decoration: BoxDecoration(
         color: kCard,
         borderRadius: BorderRadius.circular(16),
       ),
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        // 头行：缩略图 + 编号/状态 + 小开关 + 删除
         Row(children: [
           ClipRRect(
             borderRadius: BorderRadius.circular(10),
             child: Image.file(File(r.path),
-                width: 54, height: 68, fit: BoxFit.cover, cacheWidth: 162),
+                width: 44, height: 56, fit: BoxFit.cover, cacheWidth: 132),
           ),
           const SizedBox(width: 12),
           Expanded(
-            child: Wrap(spacing: 6, runSpacing: 6, children: [
-              for (final (value, label) in types)
-                GestureDetector(
-                  onTap: (!isV5 && value == 'costume')
-                      ? () => _toast('服装参考是 V5 专属')
-                      : () => setSheet(() => r.type = value),
-                  child: Container(
-                    padding:
-                        const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-                    decoration: BoxDecoration(
-                      color: r.type == value
-                          ? kBlue.withOpacity(0.16)
-                          : Colors.white,
-                      borderRadius: BorderRadius.circular(14),
-                    ),
-                    child: Text(label,
-                        style: TextStyle(
-                            fontSize: 12.5,
-                            color: (!isV5 && value == 'costume')
-                                ? kGray.withOpacity(0.5)
-                                : r.type == value
-                                    ? kBlueDark
-                                    : kInk)),
-                  ),
-                ),
-            ]),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text('参考图 ${i + 1}',
+                    style: const TextStyle(
+                        fontSize: 14.5, fontWeight: FontWeight.w600)),
+                const SizedBox(height: 3),
+                Text(r.enabled ? '已启用 · 生成时发送' : '已停用 · 不发送不收费',
+                    style: const TextStyle(color: kGray, fontSize: 12)),
+              ],
+            ),
           ),
           IosSwitch(
+            compact: true,
             value: r.enabled,
             onChanged: (v) => setSheet(() => r.enabled = v),
           ),
-          IconButton(
-            onPressed: () {
+          const SizedBox(width: 2),
+          GestureDetector(
+            onTap: () {
               setState(() => _preciseRefs.removeAt(i));
               setSheet(() {});
             },
-            icon: const Icon(Icons.delete_outline, color: kGray, size: 20),
+            child: Container(
+              width: 32,
+              height: 32,
+              decoration: const BoxDecoration(
+                color: Colors.white,
+                shape: BoxShape.circle,
+              ),
+              child: const Icon(Icons.delete_outline, color: kGray, size: 17),
+            ),
           ),
         ]),
-        const SizedBox(height: 8),
+        const SizedBox(height: 12),
+        // 类型四选项等宽整齐排列
         Row(children: [
-          Text(isV5 ? '强度（0–5，1 为中点）' : '强度（0–1）',
-              style:
-                  const TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
-          const Spacer(),
-          Text(r.strength.toStringAsFixed(2),
-              style: const TextStyle(color: kBlue)),
+          for (var t = 0; t < types.length; t++) ...[
+            if (t > 0) const SizedBox(width: 6),
+            Expanded(
+              child: GestureDetector(
+                onTap: (!isV5 && types[t].$1 == 'costume')
+                    ? () => _toast('服装参考是 V5 专属')
+                    : () => setSheet(() => r.type = types[t].$1),
+                child: Container(
+                  height: 32,
+                  alignment: Alignment.center,
+                  decoration: BoxDecoration(
+                    color: r.type == types[t].$1
+                        ? kBlue.withOpacity(0.12)
+                        : Colors.white,
+                    borderRadius: BorderRadius.circular(99),
+                    border: Border.all(
+                      color: r.type == types[t].$1
+                          ? kBlue.withOpacity(0.45)
+                          : Colors.transparent,
+                      width: 1,
+                    ),
+                  ),
+                  child: Text(types[t].$2,
+                      maxLines: 1,
+                      style: TextStyle(
+                          fontSize: 12.5,
+                          fontWeight: r.type == types[t].$1
+                              ? FontWeight.w600
+                              : FontWeight.w400,
+                          color: (!isV5 && types[t].$1 == 'costume')
+                              ? kGray.withOpacity(0.45)
+                              : r.type == types[t].$1
+                                  ? kBlueDark
+                                  : kInk)),
+                ),
+              ),
+            ),
+          ],
         ]),
+        const SizedBox(height: 12),
         if (isV5)
           // 非线性：滑杆中点对应强度 1
-          Slider(
+          sliderRow(
+            label: '强度（0–5，1 为中点）',
             value:
                 r.strength <= 1 ? r.strength / 2 : 0.5 + (r.strength - 1) / 8,
-            min: 0,
-            max: 1,
-            activeColor: kBlue,
-            onChanged: (v) => setSheet(() {
-              r.strength = v <= 0.5 ? v * 2 : 1 + (v - 0.5) * 8;
-            }),
+            displayValue: r.strength,
+            onChanged: (v) => r.strength = v <= 0.5 ? v * 2 : 1 + (v - 0.5) * 8,
           )
         else ...[
-          Slider(
+          sliderRow(
+            label: '强度（0–1）',
             value: r.strength.clamp(0, 1).toDouble(),
-            min: 0,
-            max: 1,
-            activeColor: kBlue,
-            onChanged: (v) => setSheet(() => r.strength = v),
+            displayValue: r.strength,
+            onChanged: (v) => r.strength = v,
           ),
-          Row(children: [
-            const Text('保真度',
-                style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
-            const Spacer(),
-            Text(r.fidelity.toStringAsFixed(2),
-                style: const TextStyle(color: kBlue)),
-          ]),
-          Slider(
+          sliderRow(
+            label: '保真度',
             value: r.fidelity,
-            min: 0,
-            max: 1,
-            activeColor: kBlue,
-            onChanged: (v) => setSheet(() => r.fidelity = v),
+            displayValue: r.fidelity,
+            onChanged: (v) => r.fidelity = v,
           ),
         ],
         if (isV5 && (r.type == 'character' || r.type == 'character&style'))
-          SettingSwitchRow(
-            title: '优先同款服装',
-            value: r.preferOutfit,
-            onChanged: (v) => setSheet(() => r.preferOutfit = v),
+          Container(
+            margin: const EdgeInsets.only(bottom: 4),
+            decoration: BoxDecoration(
+              color: Colors.white,
+              borderRadius: BorderRadius.circular(12),
+            ),
+            child: SettingSwitchRow(
+              compact: true,
+              title: '优先同款服装',
+              value: r.preferOutfit,
+              onChanged: (v) => setSheet(() => r.preferOutfit = v),
+            ),
           ),
       ]),
     );

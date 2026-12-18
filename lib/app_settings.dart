@@ -117,6 +117,9 @@ class AppSettings {
   /// 超分深度去水印（面板与自动超分共用，擦除时生效）。
   bool upscaleDeep;
 
+  /// 超分面板「擦除元数据」开关记忆。
+  bool upscaleStrip;
+
   AppSettings({
     this.cancelMode = CancelMode.tap,
     this.autoCollapseSheet = false,
@@ -146,6 +149,7 @@ class AppSettings {
     this.upscaleModel = 'models-Real-ESRGANv3-anime',
     this.upscaleScale = 2,
     this.upscaleDeep = true,
+    this.upscaleStrip = true,
   });
 
   AppSettings copyWith({
@@ -177,6 +181,7 @@ class AppSettings {
     String? upscaleModel,
     int? upscaleScale,
     bool? upscaleDeep,
+    bool? upscaleStrip,
   }) {
     return AppSettings(
       cancelMode: cancelMode ?? this.cancelMode,
@@ -207,6 +212,7 @@ class AppSettings {
       upscaleModel: upscaleModel ?? this.upscaleModel,
       upscaleScale: upscaleScale ?? this.upscaleScale,
       upscaleDeep: upscaleDeep ?? this.upscaleDeep,
+      upscaleStrip: upscaleStrip ?? this.upscaleStrip,
     );
   }
 
@@ -239,6 +245,7 @@ class AppSettings {
         'upscaleModel': upscaleModel,
         'upscaleScale': upscaleScale,
         'upscaleDeep': upscaleDeep,
+        'upscaleStrip': upscaleStrip,
         'schemaVersion': SettingsStore.schemaVersion,
       };
 
@@ -309,6 +316,7 @@ class AppSettings {
           ? _parseInt(json['upscaleScale'])!
           : defaults.upscaleScale,
       upscaleDeep: _parseBool(json['upscaleDeep']) ?? defaults.upscaleDeep,
+      upscaleStrip: _parseBool(json['upscaleStrip']) ?? defaults.upscaleStrip,
     );
   }
 
@@ -389,7 +397,7 @@ class SettingsStore {
               if (!known.contains(e.key)) e.key: e.value,
           };
           AppLog.instance.info('设置',
-              '已加载持久设置 schema=${map['schemaVersion'] ?? 1} 字段=${map.length} 未知保留=${_unknownKeys.length} 导出=${_settings.exportFormat}/q${_settings.exportQuality} 步数=${_settings.defaultSteps} 高刷=${_settings.highRefreshRate}');
+              '已加载持久设置 schema=${map['schemaVersion'] ?? 1} 字段=${map.length} 未知保留=${_unknownKeys.length} 导出=${_settings.exportFormat}/q${_settings.exportQuality} 步数=${_settings.defaultSteps} 高刷=${_settings.highRefreshRate} 超分=${_settings.upscaleModel} x${_settings.upscaleScale} 擦除=${_settings.upscaleStrip} 深度=${_settings.upscaleDeep} 自动超分=${_settings.autoUpscale}/${_settings.autoUpscaleStrip}');
         }
       } else {
         AppLog.instance.info('设置', '无历史设置文件，使用默认值（首次启动）');
@@ -402,18 +410,34 @@ class SettingsStore {
     _initialized = true;
   }
 
+  Future<void> _saveChain = Future<void>.value();
+
   /// 把当前 [settings] 写回 `app_settings.json`。
   /// 未 [init] 时也能调，会自行定位文档目录。
-  Future<void> save() async {
+  ///
+  /// 串行化 + 原子替换：此前多次 save() 并发 writeAsString 会互相
+  /// 截断同一文件，写出损坏 JSON，下次启动解析失败回落默认值
+  /// （超分模型/倍率「记不住」即源于此）。现在所有保存排队执行，
+  /// 先写临时文件再 rename 覆盖，任何时刻文件都完整。
+  Future<void> save() {
+    final task = _saveChain.then((_) => _saveNow());
+    // 链上吞掉单次失败，避免一次写失败堵死后续保存；调用方仍能拿到异常。
+    _saveChain = task.catchError((_) {});
+    return task;
+  }
+
+  Future<void> _saveNow() async {
     final file = await _resolveFile();
     await file.parent.create(recursive: true);
     const encoder = JsonEncoder.withIndent('  ');
     // 未知字段原样保留在前，当前字段覆盖其上：升级/降级都不丢设置。
     final merged = <String, dynamic>{..._unknownKeys, ..._settings.toJson()};
-    await file.writeAsString(
+    final tmp = File('${file.path}.tmp');
+    await tmp.writeAsString(
       encoder.convert(merged),
       flush: true,
     );
+    await tmp.rename(file.path);
   }
 
   /// 便捷改设置：`update((s) => s.showQuota = false)`，改完自动落盘。
