@@ -126,7 +126,7 @@ jobs:
           elif 'arm64-v8a' not in g:
               print('警告：已有 abiFilters 但不含 arm64-v8a，与 RealSR 引擎冲突，请人工处理')
           # ---------- Gradle：固定 release 签名（Secrets 注入，密码不落仓库） ----------
-          if 'signingConfigs' not in g:
+          if 'create("release")' not in g and 'keyAlias' not in g:
               if is_kts:
                   signing = (
                       '    signingConfigs {\n'
@@ -159,6 +159,8 @@ jobs:
                         'signingConfig signingConfigs.release')
           if 'getByName("release")' not in g and 'signingConfigs.release' not in g:
               sys.exit('release buildType 未切换到固定签名，停止构建')
+          if 'keyAlias' not in g or 'novelai-client' not in g:
+              sys.exit('固定签名块未注入（keyAlias novelai-client 缺失），停止构建')
           gradle.write_text(g)
           print(gradle.read_text())
           PY
