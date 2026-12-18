@@ -27,6 +27,7 @@ import 'presets.dart';
 import 'drag_select.dart';
 import 'inpaint.dart';
 import 'mascot.dart';
+import 'official_presets.dart';
 import 'metadata_guard.dart';
 import 'upscale.dart';
 import 'compare.dart';
@@ -54,7 +55,7 @@ void main() {
   runZonedGuarded(() async {
     WidgetsFlutterBinding.ensureInitialized();
     await AppLog.instance.init();
-    AppLog.instance.info('启动', '水苍玉 v0.8.37 启动');
+    AppLog.instance.info('启动', '水苍玉 v0.8.38 启动');
     _startFrameMonitor();
     FlutterError.onError = (details) {
       AppLog.instance
@@ -826,6 +827,8 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
   int _width = 832;
   int _height = 1216;
   String _quality = 'light';
+  String _ucPreset = 'none';
+  Timer? _paramSaveTimer;
   int _seed = 20261217;
   bool _seedLocked = false;
   // 画师替换位（长按框选固定，速测/托盘只替换这一段）
@@ -853,6 +856,31 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
   bool _mascotDone = false;
   bool _mascotFail = false;
   Timer? _mascotTimer;
+
+  /// 参数记忆：模型/尺寸/步数/CFG/采样器/官方正面+负面预设全部落盘
+  /// （设置文件串行原子写），重启保留，不再跳回默认。
+  /// 滑杆拖动高频触发，防抖 400ms 合并写；生成前强制落盘一次。
+  void _persistParams({bool immediate = false}) {
+    void write() {
+      final st = _settings;
+      st.genModel = _model.id;
+      st.defaultWidth = _width;
+      st.defaultHeight = _height;
+      st.defaultSteps = _steps;
+      st.genCfg = _cfg;
+      st.genSampler = _sampler;
+      st.genQuality = _quality;
+      st.genUcPreset = _ucPreset;
+      SettingsStore.instance.save();
+    }
+
+    _paramSaveTimer?.cancel();
+    if (immediate) {
+      write();
+    } else {
+      _paramSaveTimer = Timer(const Duration(milliseconds: 400), write);
+    }
+  }
 
   MascotMood get _mascotMood {
     if (_autoUpscaling) return MascotMood.upscale;
@@ -992,6 +1020,8 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    _paramSaveTimer?.cancel();
+    _persistParams(immediate: true);
     _genTimer?.cancel();
     _mascotTimer?.cancel();
     _prompt.dispose();
@@ -1021,6 +1051,14 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     _width = _settings.defaultWidth;
     _height = _settings.defaultHeight;
     _steps = _settings.defaultSteps;
+    _cfg = _settings.genCfg;
+    _sampler = _settings.genSampler;
+    _quality = _settings.genQuality;
+    _ucPreset = _settings.genUcPreset;
+    _model = kModels.firstWhere((m) => m.id == _settings.genModel,
+        orElse: () => kModels.first);
+    AppLog.instance.info('参数',
+        '已恢复记忆参数 模型=${_model.label} ${_width}x$_height 步数=$_steps CFG=$_cfg 采样器=$_sampler 正面预设=$_quality 负面预设=$_ucPreset');
     final indexFile = File('${_docsDir!.path}/index.json');
     if (await indexFile.exists()) {
       try {
@@ -1330,6 +1368,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
         if (mounted) setState(() {});
       }
     }
+    _persistParams(immediate: true);
     _batchCancel = false;
     _batchTotal = batch;
     var completed = 0;
@@ -1384,6 +1423,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
           sampler: _sampler,
           seed: seed,
           qualityTags: _quality,
+          ucPreset: _ucPreset,
           img2img: _img2img,
           preciseRefs: _preciseRefs,
           streamPreview: _settings.streamPreview,
@@ -3204,6 +3244,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
       sampler: _sampler,
       seed: seed,
       qualityTags: _quality,
+      ucPreset: _ucPreset,
       inpaint: InpaintConfig(path: img.path, maskPng: maskPng, prompt: prompt),
     );
     final dir = Directory('${_docsDir!.path}/images');
@@ -3844,6 +3885,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     );
     if (picked != null && picked.id != _model.id) {
       setState(() => _model = picked);
+      _persistParams();
     }
   }
 
@@ -3903,6 +3945,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
         _width = picked.width;
         _height = picked.height;
       });
+      _persistParams();
       HapticFeedback.selectionClick();
       _toast('生成分辨率 ${picked.label} ${picked.dims}');
     }
@@ -4651,6 +4694,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                     orElse: () => _model);
               }
             });
+            _persistParams();
             _saveIndex();
             _toast('已应用预设「${preset.name}」');
           },
@@ -5336,6 +5380,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
               _width = img.width;
               _height = img.height;
             });
+            _persistParams();
             _saveIndex();
             _generate();
           },
@@ -5361,6 +5406,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
               final idx = _images.indexOf(img);
               if (idx >= 0) _current = idx;
             });
+            _persistParams();
             _saveIndex();
             _toast('已复用提示词并锁定种子');
           },
@@ -6396,10 +6442,26 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     );
   }
 
+  Widget _presetPreview(String text) {
+    return Container(
+      width: double.infinity,
+      margin: const EdgeInsets.only(top: 7),
+      padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 8),
+      decoration: BoxDecoration(
+        color: AppColors.fill,
+        borderRadius: BorderRadius.circular(11),
+      ),
+      child: Text(text,
+          style: const TextStyle(
+              fontSize: 11, color: kGray, height: 1.5)),
+    );
+  }
+
   Widget _paramsTab(StateSetter setSheet) {
     void update(VoidCallback fn) {
       setState(fn);
       setSheet(() {});
+      _persistParams(); // 参数页任何改动都记忆，重启保留
     }
 
     const labelStyle =
@@ -6519,15 +6581,58 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
               () => update(() => _sampler = 'k_euler')),
         ]),
         const SizedBox(height: 16),
-        const Text('质量标签', style: labelStyle),
+        // 官方质量预设：正面与负面分开独立选择，生成时自动拼接，
+        // 不改写提示词、负面文本与固定标签；内容随当前模型切换。
+        const Text('官方质量预设 · 正面', style: labelStyle),
         const SizedBox(height: 7),
         chipRow([
-          chip('关', _quality == 'off', () => update(() => _quality = 'off')),
-          chip('Light', _quality == 'light',
-              () => update(() => _quality = 'light')),
-          chip('Standard', _quality == 'standard',
-              () => update(() => _quality = 'standard')),
+          for (final q in qualityOptionsFor(_model.id))
+            chip(qualityLabel(q), effectiveQuality(_model.id, _quality) == q,
+                () => update(() => _quality = q)),
         ]),
+        if (!_model.isV5)
+          const Padding(
+            padding: EdgeInsets.only(top: 5),
+            child: Text('V4.5 官方无 Light 档，只有 Standard',
+                style: TextStyle(fontSize: 11, color: kGray)),
+          ),
+        _presetPreview(
+            effectiveQuality(_model.id, _quality) == 'off'
+                ? '不添加官方正面质量词'
+                : '生成时拼到正面末尾：${officialQualitySuffix(_model.id, _quality)}'),
+        const SizedBox(height: 14),
+        const Text('官方质量预设 · 负面 UC', style: labelStyle),
+        const SizedBox(height: 7),
+        for (var r = 0; r < ucPresetOptionsFor(_model.id).length; r += 3) ...[
+          if (r > 0) const SizedBox(height: 7),
+          chipRow([
+            for (final u in ucPresetOptionsFor(_model.id).skip(r).take(3))
+              chip(
+                  ucPresetLabel(u),
+                  effectiveUcPreset(_model.id, _ucPreset) == u,
+                  () => update(() => _ucPreset = u)),
+            // 末行不足三枚时补空位保持等宽
+            for (var i = ucPresetOptionsFor(_model.id).skip(r).take(3).length;
+                i < 3;
+                i++)
+              const SizedBox.shrink(),
+          ]),
+        ],
+        if (_model.id == 'nai-diffusion-4-5-curated')
+          const Padding(
+            padding: EdgeInsets.only(top: 5),
+            child: Text('V4.5 Curated 官方无兽人聚焦档',
+                style: TextStyle(fontSize: 11, color: kGray)),
+          ),
+        _presetPreview(
+            effectiveUcPreset(_model.id, _ucPreset) == 'none'
+                ? '不添加官方负面预设，只用你的负面文本'
+                : '生成时拼到负面最前：${officialUcPrefix(_model.id, _ucPreset)}'),
+        const Padding(
+          padding: EdgeInsets.only(top: 6),
+          child: Text('预设只在生成时拼接，不改写你的提示词、负面与固定标签；选择会被记忆。',
+              style: TextStyle(fontSize: 11, color: kGray, height: 1.45)),
+        ),
         const SizedBox(height: 16),
         Container(
           padding: const EdgeInsets.fromLTRB(14, 6, 8, 6),
@@ -7803,7 +7908,7 @@ class _SettingsPageState extends State<SettingsPage> with WidgetsBindingObserver
                 ],
                 const ListTile(
                   contentPadding: EdgeInsets.zero,
-                  title: Text('水苍玉 v0.8.37'),
+                  title: Text('水苍玉 v0.8.38'),
                   subtitle: Text(
                       '仓库：github.com/whjwwo/novelai-client\n数据源致谢：ffdkj Danbooru 中英对照表（MIT）、amenorira danbooru-tags-data-zh 中文标签库、mozillazg pinyin-data 拼音数据、skywind3000 ECDICT 英汉词典、AgIzT NovelAI-Tag 法典（用户自行下载）、Danbooru、Gelbooru'),
                 ),

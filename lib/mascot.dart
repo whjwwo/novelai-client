@@ -29,14 +29,48 @@ extension MascotMoodAssets on MascotMood {
       };
 }
 
+/// 闲时小动作：呼吸 / 左右摆 / 看向你 / 伸懒腰 / 擦玉璧玩水滴 / 托腮发呆。
+/// 素材复用六状态裁切，靠变换组合区分，不新增图片。
+enum _IdleAct { breathe, sway, look, stretch, droplet, daydream }
+
+extension on _IdleAct {
+  String get asset => switch (this) {
+        _IdleAct.stretch => MascotMood.done.asset,
+        _IdleAct.droplet => MascotMood.upscale.asset,
+        _IdleAct.daydream => MascotMood.generating.asset,
+        _ => MascotMood.idle.asset,
+      };
+  String? get line => switch (this) {
+        _IdleAct.stretch => '伸个懒腰～',
+        _IdleAct.droplet => '擦擦玉璧，水光更好',
+        _IdleAct.daydream => '在想下一幅画…',
+        _IdleAct.look => '嗯？看着我做什么',
+        _ => null,
+      };
+}
+
 const List<String> _idleLines = [
   '今天想画什么？',
   '以水为墨，以玉为心',
   '灵感正等着与你相遇',
   '慢慢来，画面会自己浮现',
+  '要不要试试随机刷图找灵感？',
+  '固定标签和画师测试都备好了',
+  '水面很平静，适合画一张',
 ];
 
-/// 主页右下 Q 版陪伴小人：呼吸浮动 + 状态气泡 + 点按互动。
+const List<String> _tapLines = [
+  '嗯？',
+  '被你发现啦',
+  '玉璧亮不亮？',
+  '陪你画画最开心了',
+  '再点一下试试？',
+];
+
+/// 主页右下 Q 版陪伴小人：
+/// - 闲时小动作自动轮换（呼吸/摆动/看向/伸懒腰/擦玉璧/托腮），不单一；
+/// - 气泡短暂出现后必消失，台词轮换不重复，深夜提醒只偶尔出现；
+/// - 点按随机互动（弹跳/转圈/挥手/害羞/擦玉璧），连点反应升级。
 /// 动画只动 Transform/Opacity 并 RepaintBoundary 隔离，不重建主页。
 class MascotCompanion extends StatefulWidget {
   final MascotMood mood;
@@ -47,79 +81,249 @@ class MascotCompanion extends StatefulWidget {
 }
 
 class _MascotCompanionState extends State<MascotCompanion>
-    with SingleTickerProviderStateMixin {
+    with TickerProviderStateMixin {
   late final AnimationController _breath = AnimationController(
     vsync: this,
     duration: const Duration(milliseconds: 1200),
   )..repeat(reverse: true);
+  // 点按互动动画（弹跳/转圈/害羞缩放共用一条曲线驱动）
+  late final AnimationController _tapAnim = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 650),
+  );
   final Random _random = Random();
+
   String? _bubble;
   Timer? _bubbleTimer;
   Timer? _idleTimer;
-  double _tapScale = 1;
+  Timer? _actTimer;
+  Timer? _tapAssetTimer;
+
+  _IdleAct _act = _IdleAct.breathe;
+  String? _tapAsset; // 点按互动临时素材（挥手/擦玉璧），到时还原
+  int _tapKind = 0; // 0 弹跳 1 转圈 2 挥手 3 害羞 4 擦玉璧
+  int _tapStreak = 0;
+  DateTime? _lastTapAt;
+  String? _lastLine;
+  int _nightBubbleCount = 0;
+
+  bool get _isIdle =>
+      widget.mood == MascotMood.idle || widget.mood == MascotMood.night;
 
   @override
   void initState() {
     super.initState();
-    _showBubble(widget.mood.bubble, const Duration(seconds: 4));
+    // 开场只轻轻说一句闲话，深夜也不一上来就催睡
+    _showBubble(_nextIdleLine(), const Duration(milliseconds: 3600));
     _scheduleIdleBubble();
+    _scheduleAct();
   }
 
   @override
   void didUpdateWidget(MascotCompanion old) {
     super.didUpdateWidget(old);
     if (old.mood != widget.mood) {
-      // 状态切换时气泡短暂出现：完成/失败 3.5s，生成/超分 4s 后收起不刷屏
       final hold = switch (widget.mood) {
-        MascotMood.done || MascotMood.fail => const Duration(milliseconds: 3500),
-        _ => const Duration(seconds: 4),
+        MascotMood.done || MascotMood.fail =>
+          const Duration(milliseconds: 3500),
+        MascotMood.generating || MascotMood.upscale =>
+          const Duration(seconds: 4),
+        // 回到闲时/深夜不立刻说话，避免「夜深了」常驻感
+        _ => Duration.zero,
       };
-      _showBubble(widget.mood.bubble, hold);
+      if (hold > Duration.zero) {
+        _showBubble(widget.mood.bubble, hold);
+      } else {
+        _hideBubble();
+      }
+      _scheduleAct();
     }
+  }
+
+  String _nextIdleLine() {
+    var line = _idleLines[_random.nextInt(_idleLines.length)];
+    if (line == _lastLine) {
+      line = _idleLines[(_idleLines.indexOf(line) + 1) % _idleLines.length];
+    }
+    _lastLine = line;
+    return line;
   }
 
   void _scheduleIdleBubble() {
     _idleTimer?.cancel();
-    // 闲时每约 28 秒轻轻说一句，停留 4 秒
-    _idleTimer = Timer(const Duration(seconds: 28), () {
+    // 闲时 32–52 秒随机说一句，停留 3.6 秒必消失，不刷屏
+    final gap = 32 + _random.nextInt(21);
+    _idleTimer = Timer(Duration(seconds: gap), () {
       if (!mounted) return;
-      if (widget.mood == MascotMood.idle || widget.mood == MascotMood.night) {
-        _showBubble(
-            widget.mood == MascotMood.night
-                ? widget.mood.bubble
-                : _idleLines[_random.nextInt(_idleLines.length)],
-            const Duration(seconds: 4));
+      if (_isIdle && _bubble == null) {
+        if (widget.mood == MascotMood.night) {
+          _nightBubbleCount++;
+          // 深夜提醒每 4 次闲话才出现一次，其余轮换普通台词
+          _showBubble(
+              _nightBubbleCount % 4 == 0
+                  ? MascotMood.night.bubble
+                  : _nextIdleLine(),
+              const Duration(milliseconds: 3600));
+        } else {
+          _showBubble(_nextIdleLine(), const Duration(milliseconds: 3600));
+        }
       }
       _scheduleIdleBubble();
+    });
+  }
+
+  /// 闲时小动作轮换：每 6–10 秒换一个，不与上一个重复。
+  void _scheduleAct() {
+    _actTimer?.cancel();
+    if (!_isIdle) return;
+    final gap = 6 + _random.nextInt(5);
+    _actTimer = Timer(Duration(seconds: gap), () {
+      if (!mounted) return;
+      if (_isIdle && _tapAsset == null) {
+        var next = _IdleAct.values[_random.nextInt(_IdleAct.values.length)];
+        if (next == _act) {
+          next = _IdleAct
+              .values[(_IdleAct.values.indexOf(next) + 1) % _IdleAct.values.length];
+        }
+        setState(() => _act = next);
+        // 带台词的动作偶尔配一句气泡（约三成），其余安静地动
+        final line = next.line;
+        if (line != null && _bubble == null && _random.nextInt(10) < 3) {
+          _showBubble(line, const Duration(milliseconds: 3000));
+        }
+      }
+      _scheduleAct();
     });
   }
 
   void _showBubble(String text, Duration hold) {
     _bubbleTimer?.cancel();
     if (mounted) setState(() => _bubble = text);
-    _bubbleTimer = Timer(hold, () {
-      if (mounted) setState(() => _bubble = null);
-    });
+    _bubbleTimer = Timer(hold, _hideBubble);
+  }
+
+  void _hideBubble() {
+    _bubbleTimer?.cancel();
+    if (mounted && _bubble != null) setState(() => _bubble = null);
   }
 
   void _onTap() {
-    setState(() => _tapScale = 1.08);
-    Timer(const Duration(milliseconds: 160), () {
-      if (mounted) setState(() => _tapScale = 1);
+    final now = DateTime.now();
+    _tapStreak = (_lastTapAt != null &&
+            now.difference(_lastTapAt!) < const Duration(milliseconds: 1600))
+        ? _tapStreak + 1
+        : 1;
+    _lastTapAt = now;
+
+    // 连点反应升级：1–2 次随机互动，3–4 次害羞躲，5 次以上缩起来求饶
+    if (_tapStreak >= 5) {
+      _tapKind = 3;
+      _tapAsset = MascotMood.fail.asset;
+      _showBubble('别戳啦，我躲起来了…', const Duration(milliseconds: 3200));
+    } else if (_tapStreak >= 3) {
+      _tapKind = 3;
+      _tapAsset = MascotMood.fail.asset;
+      _showBubble('好痒，别戳啦', const Duration(milliseconds: 3000));
+    } else {
+      _tapKind = _random.nextInt(5);
+      _tapAsset = switch (_tapKind) {
+        2 => MascotMood.done.asset, // 挥手
+        4 => MascotMood.upscale.asset, // 擦玉璧
+        _ => null,
+      };
+      final line = switch (_tapKind) {
+        1 => '转个圈给你看',
+        2 => '嗨～',
+        4 => '玉璧擦亮啦',
+        _ => _tapLines[_random.nextInt(_tapLines.length)],
+      };
+      _showBubble(
+          _isIdle ? line : widget.mood.bubble,
+          const Duration(milliseconds: 3000));
+    }
+    setState(() {});
+    _tapAnim.forward(from: 0);
+    _tapAssetTimer?.cancel();
+    _tapAssetTimer = Timer(const Duration(milliseconds: 1700), () {
+      if (mounted) setState(() => _tapAsset = null);
     });
-    _showBubble(
-        widget.mood == MascotMood.idle
-            ? _idleLines[_random.nextInt(_idleLines.length)]
-            : widget.mood.bubble,
-        const Duration(seconds: 3));
   }
 
   @override
   void dispose() {
     _breath.dispose();
+    _tapAnim.dispose();
     _bubbleTimer?.cancel();
     _idleTimer?.cancel();
+    _actTimer?.cancel();
+    _tapAssetTimer?.cancel();
     super.dispose();
+  }
+
+  String get _asset {
+    if (_tapAsset != null) return _tapAsset!;
+    if (_isIdle) {
+      // 深夜以打哈欠素材为主，伸懒腰/擦玉璧动作时短暂换素材添变化
+      if (widget.mood == MascotMood.night &&
+          _act != _IdleAct.stretch &&
+          _act != _IdleAct.droplet) {
+        return MascotMood.night.asset;
+      }
+      return _act.asset;
+    }
+    return widget.mood.asset;
+  }
+
+  /// 当前动作的变换：呼吸浮动为底，叠加动作与点按互动。
+  Matrix4 _transform(double t) {
+    var dx = 0.0, dy = -4 * t, rot = 0.012 * (t - 0.5), scale = 1.0;
+    if (_isIdle && _tapAsset == null) {
+      switch (_act) {
+        case _IdleAct.sway:
+          rot += 0.05 * (t - 0.5) * 2;
+          dx += 3 * (t - 0.5) * 2;
+        case _IdleAct.look:
+          dx += -5 + 10 * t;
+          rot += 0.03 * (t - 0.5) * 2;
+        case _IdleAct.stretch:
+          dy += -6 * t;
+          scale += 0.03 * t;
+        case _IdleAct.droplet:
+          rot += 0.04 * sin(t * pi * 2);
+          dy += -2 * t;
+        case _IdleAct.daydream:
+          rot += 0.035;
+          dy += -2 * t;
+        case _IdleAct.breathe:
+          scale += 0.012 * t;
+      }
+    }
+    // 点按互动：一条曲线驱动弹跳/转圈/害羞
+    final a = _tapAnim.value;
+    if (a > 0 && a < 1) {
+      final s = sin(a * pi);
+      switch (_tapKind) {
+        case 0: // 弹跳
+          dy -= 14 * s;
+          scale += 0.05 * s;
+        case 1: // 转圈
+          rot += a * pi * 2;
+          dy -= 6 * s;
+        case 2: // 挥手轻晃
+          rot += 0.08 * sin(a * pi * 3);
+        case 3: // 害羞缩躲
+          scale -= 0.10 * s;
+          dx += 6 * s;
+          rot -= 0.05 * s;
+        case 4: // 擦玉璧点头
+          rot += 0.06 * sin(a * pi * 2);
+          dy -= 3 * s;
+      }
+    }
+    return Matrix4.identity()
+      ..translate(dx, dy)
+      ..rotateZ(rot)
+      ..scale(scale);
   }
 
   @override
@@ -138,32 +342,25 @@ class _MascotCompanionState extends State<MascotCompanion>
                 right: 2,
                 bottom: 0,
                 child: AnimatedBuilder(
-                  animation: _breath,
+                  animation: Listenable.merge([_breath, _tapAnim]),
                   builder: (c, child) {
                     final t = Curves.easeInOut.transform(_breath.value);
-                    return Transform.translate(
-                      offset: Offset(0, -4 * t),
-                      child: Transform.rotate(
-                        angle: 0.012 * (t - 0.5),
-                        child: child,
-                      ),
+                    return Transform(
+                      transform: _transform(t),
+                      alignment: Alignment.bottomCenter,
+                      child: child,
                     );
                   },
-                  child: AnimatedScale(
-                    scale: _tapScale,
-                    duration: const Duration(milliseconds: 220),
-                    curve: AppMotion.fluidSpring,
-                    child: AnimatedSwitcher(
-                      duration: const Duration(milliseconds: 380),
-                      switchInCurve: AppMotion.ease,
-                      switchOutCurve: AppMotion.ease,
-                      child: Image.asset(
-                        widget.mood.asset,
-                        key: ValueKey(widget.mood),
-                        height: 122,
-                        fit: BoxFit.contain,
-                        cacheHeight: 366,
-                      ),
+                  child: AnimatedSwitcher(
+                    duration: const Duration(milliseconds: 380),
+                    switchInCurve: AppMotion.ease,
+                    switchOutCurve: AppMotion.ease,
+                    child: Image.asset(
+                      _asset,
+                      key: ValueKey(_asset),
+                      height: 122,
+                      fit: BoxFit.contain,
+                      cacheHeight: 366,
                     ),
                   ),
                 ),
@@ -183,7 +380,7 @@ class _MascotCompanionState extends State<MascotCompanion>
                     ),
                   ),
                   child: _bubble == null
-                      ? const SizedBox.shrink()
+                      ? const SizedBox.shrink(key: ValueKey('no-bubble'))
                       : Container(
                           key: ValueKey(_bubble),
                           constraints: const BoxConstraints(maxWidth: 118),
@@ -225,6 +422,7 @@ class _MascotCompanionState extends State<MascotCompanion>
     );
   }
 }
+
 
 /// 启动页：看板娘立于涟漪 + 水苍玉 + 以水为墨，以玉为心（定稿图整体呈现），
 /// 短暂展示后流体淡入主页，点按可跳过。

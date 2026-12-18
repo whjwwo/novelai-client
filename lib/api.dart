@@ -4,6 +4,7 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'app_log.dart';
+import 'official_presets.dart';
 import 'refs.dart';
 
 class Subscription {
@@ -136,7 +137,8 @@ class NovelAiApi {
     required double scale,
     required String sampler,
     required int seed,
-    required String qualityTags, // off / light / standard
+    required String qualityTags, // 官方正面预设 off / light / standard
+    String ucPreset = 'none', // 官方负面 UC 预设 none/heavy/light/human/furry
     Img2ImgConfig? img2img,
     InpaintConfig? inpaint,
     List<PreciseRef> preciseRefs = const [],
@@ -145,14 +147,15 @@ class NovelAiApi {
   }) async {
     final isV5 = model.contains('diffusion-5');
     var fullPrompt = prompt.trim();
-    final quality = qualityTags == 'light'
-        ? 'very aesthetic, amazing quality, no text'
-        : qualityTags == 'standard'
-            ? 'very aesthetic, masterpiece, no text'
-            : '';
-    if (quality.isNotEmpty) {
+    // 官方正面质量预设：拼到末尾，不改写用户提示词/固定标签
+    final quality = officialQualitySuffix(model, qualityTags);
+    if (quality.isNotEmpty && fullPrompt.isNotEmpty) {
       fullPrompt = '${fullPrompt.replaceAll(RegExp(r'[,\s]+$'), '')}, $quality';
+    } else if (quality.isNotEmpty) {
+      fullPrompt = quality;
     }
+    // 官方负面 UC 预设：拼到用户 UC 之前，用户负面文本原样保留
+    final fullNegative = mergeUcPreset(model, ucPreset, negativePrompt);
     final charCaptions = characterPrompt.trim().isEmpty
         ? <Map<String, dynamic>>[]
         : [
@@ -178,6 +181,7 @@ class NovelAiApi {
         'steps': steps,
         'seed': seed,
         'n_samples': 1,
+        // 预设文本已由客户端按官方内容拼接，服务端开关保持关闭防重复添加
         'ucPreset': 3,
         'qualityToggle': false,
         'sm': false,
@@ -190,8 +194,8 @@ class NovelAiApi {
         'noise_schedule': 'karras',
         'legacy_v3_extend': false,
         'uncond_scale': 1,
-        'negative_prompt': negativePrompt,
-        'uc': negativePrompt,
+        'negative_prompt': fullNegative,
+        'uc': fullNegative,
         'prompt': fullPrompt,
         'reference_image_multiple': <dynamic>[],
         'reference_information_extracted_multiple': <dynamic>[],
@@ -205,7 +209,7 @@ class NovelAiApi {
         'v4_negative_prompt': {
           'use_coords': false,
           'use_order': false,
-          'caption': {'base_caption': negativePrompt, 'char_captions': <dynamic>[]},
+          'caption': {'base_caption': fullNegative, 'char_captions': <dynamic>[]},
         },
     };
     if (inpaint != null) {

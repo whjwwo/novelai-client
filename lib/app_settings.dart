@@ -141,6 +141,21 @@ class AppSettings {
   /// 水苍玉看板娘：主页 Q 版陪伴小人 + 空状态/关于页展示。
   bool showMascot;
 
+  /// 参数页记忆：模型 id（重启保留）。
+  String genModel;
+
+  /// 参数页记忆：CFG。
+  double genCfg;
+
+  /// 参数页记忆：采样器。
+  String genSampler;
+
+  /// 参数页记忆：官方正面质量预设 off / light / standard。
+  String genQuality;
+
+  /// 参数页记忆：官方负面 UC 预设 none / heavy / light / human / furry。
+  String genUcPreset;
+
   AppSettings({
     this.cancelMode = CancelMode.tap,
     this.autoCollapseSheet = false,
@@ -178,6 +193,11 @@ class AppSettings {
     this.notifyOnComplete = true,
     this.notifyPermAsked = false,
     this.showMascot = true,
+    this.genModel = 'nai-diffusion-5-full',
+    this.genCfg = 5,
+    this.genSampler = 'k_euler_ancestral',
+    this.genQuality = 'light',
+    this.genUcPreset = 'none',
   });
 
   AppSettings copyWith({
@@ -217,6 +237,11 @@ class AppSettings {
     bool? notifyOnComplete,
     bool? notifyPermAsked,
     bool? showMascot,
+    String? genModel,
+    double? genCfg,
+    String? genSampler,
+    String? genQuality,
+    String? genUcPreset,
   }) {
     return AppSettings(
       cancelMode: cancelMode ?? this.cancelMode,
@@ -255,6 +280,11 @@ class AppSettings {
       notifyOnComplete: notifyOnComplete ?? this.notifyOnComplete,
       notifyPermAsked: notifyPermAsked ?? this.notifyPermAsked,
       showMascot: showMascot ?? this.showMascot,
+      genModel: genModel ?? this.genModel,
+      genCfg: genCfg ?? this.genCfg,
+      genSampler: genSampler ?? this.genSampler,
+      genQuality: genQuality ?? this.genQuality,
+      genUcPreset: genUcPreset ?? this.genUcPreset,
     );
   }
 
@@ -295,6 +325,11 @@ class AppSettings {
         'notifyOnComplete': notifyOnComplete,
         'notifyPermAsked': notifyPermAsked,
         'showMascot': showMascot,
+        'genModel': genModel,
+        'genCfg': genCfg,
+        'genSampler': genSampler,
+        'genQuality': genQuality,
+        'genUcPreset': genUcPreset,
         'schemaVersion': SettingsStore.schemaVersion,
       };
 
@@ -307,9 +342,9 @@ class AppSettings {
       autoCollapseSheet:
           _parseBool(json['autoCollapseSheet']) ?? defaults.autoCollapseSheet,
       showQuota: _parseBool(json['showQuota']) ?? defaults.showQuota,
-      defaultWidth: _parseInt(json['defaultWidth']) ?? defaults.defaultWidth,
-      defaultHeight: _parseInt(json['defaultHeight']) ?? defaults.defaultHeight,
-      defaultSteps: _parseInt(json['defaultSteps']) ?? defaults.defaultSteps,
+      defaultWidth: ((_parseInt(json['defaultWidth']) ?? defaults.defaultWidth).clamp(64, 4096)).toInt(),
+      defaultHeight: ((_parseInt(json['defaultHeight']) ?? defaults.defaultHeight).clamp(64, 4096)).toInt(),
+      defaultSteps: ((_parseInt(json['defaultSteps']) ?? defaults.defaultSteps).clamp(1, 50)).toInt(),
       autoUpdateDict:
           _parseBool(json['autoUpdateDict']) ?? defaults.autoUpdateDict,
       showHintBar: _parseBool(json['showHintBar']) ?? defaults.showHintBar,
@@ -381,6 +416,29 @@ class AppSettings {
       notifyPermAsked:
           _parseBool(json['notifyPermAsked']) ?? defaults.notifyPermAsked,
       showMascot: _parseBool(json['showMascot']) ?? defaults.showMascot,
+      genModel: const [
+        'nai-diffusion-5-full',
+        'nai-diffusion-5-curated',
+        'nai-diffusion-4-5-full',
+        'nai-diffusion-4-5-curated'
+      ].contains(json['genModel'])
+          ? json['genModel'] as String
+          : defaults.genModel,
+      genCfg: ((_parseDouble(json['genCfg']) ?? defaults.genCfg)
+              .clamp(1, 10))
+          .toDouble(),
+      genSampler: const ['k_euler_ancestral', 'k_dpmpp_2m', 'k_euler']
+              .contains(json['genSampler'])
+          ? json['genSampler'] as String
+          : defaults.genSampler,
+      genQuality: const ['off', 'light', 'standard'].contains(json['genQuality'])
+          ? json['genQuality'] as String
+          : defaults.genQuality,
+      genUcPreset:
+          const ['none', 'heavy', 'light', 'human', 'furry']
+                  .contains(json['genUcPreset'])
+              ? json['genUcPreset'] as String
+              : defaults.genUcPreset,
     );
   }
 
@@ -403,6 +461,12 @@ class AppSettings {
       if (value == 'true') return true;
       if (value == 'false') return false;
     }
+    return null;
+  }
+
+  static double? _parseDouble(Object? value) {
+    if (value is num) return value.toDouble();
+    if (value is String) return double.tryParse(value.trim());
     return null;
   }
 
