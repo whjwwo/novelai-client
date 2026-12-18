@@ -13,6 +13,7 @@ import 'booru.dart';
 import 'drag_select.dart';
 import 'dict.dart';
 import 'amenorira.dart';
+import 'ecdict.dart';
 import 'save_export.dart';
 import 'tags.dart';
 
@@ -2029,7 +2030,7 @@ class _DetailBodyState extends State<_DetailBody> {
                           fontWeight: FontWeight.w600,
                           color: _kInk)),
                   SizedBox(width: 8),
-                  Text('点按加入搜索 · 长按复制',
+                  Text('点按加入搜索 · 长按复制/释义',
                       style: TextStyle(fontSize: 11, color: _kGray)),
                 ]),
                 const SizedBox(height: 10),
@@ -2158,6 +2159,47 @@ class _DetailBodyState extends State<_DetailBody> {
     );
   }
 
+  /// 标签长按：复制 + 释义。标签库有译名显示译名；
+  /// 无译名时 ECDICT 替补释义（标注来源，不覆盖标签库译名）。
+  Future<void> _tagLongPress(String t) async {
+    final cn = _cn[t] ?? '';
+    TagItem? ec;
+    if (cn.isEmpty) {
+      ec = await EcdictManager.instance.lookup(t);
+    }
+    if (!mounted) return;
+    final body = cn.isNotEmpty
+        ? cn
+        : ec != null
+            ? 'ECDICT 替补释义：\n${ec.note}'
+            : EcdictManager.instance.downloaded
+                ? '标签库与 ECDICT 均无此词释义'
+                : '标签库无中文译名；下载 ECDICT 后可替补释义（设置→智能补全）';
+    await showDialog<void>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: Text(t),
+        content: SingleChildScrollView(
+          child: Text(body,
+              style: const TextStyle(fontSize: 13.5, height: 1.5)),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () {
+              Clipboard.setData(ClipboardData(text: t));
+              Navigator.pop(context);
+              _toast('已复制 $t');
+            },
+            child: const Text('复制标签'),
+          ),
+          TextButton(
+              onPressed: () => Navigator.pop(context),
+              child: const Text('关闭')),
+        ],
+      ),
+    );
+  }
+
   Widget _group(String title, List<String> tags, Color color) {
     if (tags.isEmpty) return const SizedBox.shrink();
     return Padding(
@@ -2188,10 +2230,7 @@ class _DetailBodyState extends State<_DetailBody> {
                   Navigator.pop(context);
                   widget.onSearchTag(t.replaceAll(' ', '_'));
                 },
-                onLongPress: () {
-                  Clipboard.setData(ClipboardData(text: t));
-                  _toast('已复制 $t');
-                },
+                onLongPress: () => _tagLongPress(t),
                 child: Container(
                   padding:
                       const EdgeInsets.symmetric(horizontal: 10, vertical: 6),

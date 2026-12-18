@@ -28,6 +28,8 @@ import 'compare.dart';
 import 'save_export.dart';
 import 'dict.dart';
 import 'amenorira.dart';
+import 'ecdict.dart';
+import 'pinyin_data.dart';
 import 'display_mode.dart';
 import 'explore.dart';
 import 'refs.dart';
@@ -47,7 +49,7 @@ void main() {
   runZonedGuarded(() async {
     WidgetsFlutterBinding.ensureInitialized();
     await AppLog.instance.init();
-    AppLog.instance.info('启动', 'NovelAI 客户端 v0.8.14 启动');
+    AppLog.instance.info('启动', 'NovelAI 客户端 v0.8.19 启动');
     _startFrameMonitor();
     FlutterError.onError = (details) {
       AppLog.instance
@@ -506,8 +508,15 @@ class _HomePageState extends State<HomePage> {
 
   Future<void> _load() async {
     _docsDir = await getApplicationDocumentsDirectory();
-    DictManager.instance.init();
-    AmenoriraManager.instance.init();
+    () async {
+      await PinyinDataManager.instance.init();
+      await DictManager.instance.init();
+      await AmenoriraManager.instance.init();
+      await EcdictManager.instance.init();
+      // 拼音索引后台构建/复核，不阻塞界面
+      DictManager.instance.ensurePinyinIndex();
+      AmenoriraManager.instance.ensurePinyinIndex();
+    }();
     await AccountManager.instance.init();
     await SettingsStore.instance.init();
     applyHighRefreshRate(_settings.highRefreshRate);
@@ -3397,8 +3406,9 @@ class _HomePageState extends State<HomePage> {
                 src != 'amenorira' && DictManager.instance.downloaded;
             final wantAme =
                 src != 'ffdkj' && AmenoriraManager.instance.downloaded;
+            final wantEcdict = EcdictManager.instance.downloaded;
             if (showCompletion &&
-                (wantFfdkj || wantAme) &&
+                (wantFfdkj || wantAme || wantEcdict) &&
                 dictQuery != '$segment|${category ?? -1}|$src') {
               dictQuery = '$segment|${category ?? -1}|$src';
               Future.wait([
@@ -3407,6 +3417,9 @@ class _HomePageState extends State<HomePage> {
                       .search(segment, category, limit: 20),
                 if (wantFfdkj)
                   DictManager.instance.search(segment, category, limit: 20),
+                // ECDICT 替补：标签结果优先，同名不覆盖；中文可反查英文词
+                if (wantEcdict && category == null)
+                  EcdictManager.instance.search(segment, limit: 5),
               ]).then((lists) {
                 final merged = <String, TagItem>{};
                 for (final rows in lists) {
@@ -3598,6 +3611,9 @@ class _HomePageState extends State<HomePage> {
                                                       return InkWell(
                                                         onTap: () =>
                                                             insertTag(t),
+                                                        onLongPress: () =>
+                                                            _showTagInfo(
+                                                                context, t),
                                                         child: SizedBox(
                                                           height: 42,
                                                           child: Padding(
@@ -3802,6 +3818,42 @@ class _HomePageState extends State<HomePage> {
     ).whenComplete(_saveIndex);
   }
 
+  /// 补全行长按：标签详情；无中文译名时 ECDICT 替补释义（标注来源）。
+  Future<void> _showTagInfo(BuildContext context, TagItem t) async {
+    TagItem? ec;
+    if (t.cn.isEmpty && t.source != 'ECDICT') {
+      ec = await EcdictManager.instance.lookup(t.en);
+    }
+    if (!context.mounted) return;
+    final body = <String>[
+      if (t.cn.isNotEmpty) t.cn,
+      if (t.note.isNotEmpty) t.note,
+      if (ec != null) 'ECDICT 替补释义：\n${ec.note}',
+      if (t.cn.isEmpty && ec == null)
+        EcdictManager.instance.downloaded
+            ? '标签库与 ECDICT 均无此词释义'
+            : '标签库无中文译名；下载 ECDICT 后可替补释义（设置→智能补全）',
+    ].join('\n\n');
+    await showDialog<void>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: Text(t.en),
+        content: SingleChildScrollView(
+          child: Text(
+            '${categoryName(t.category)} · 来源 ${t.source.isEmpty ? '精简' : t.source}'
+            '${t.count > 0 ? ' · 热度 ${t.count}' : ''}\n\n$body',
+            style: const TextStyle(fontSize: 13.5, height: 1.5),
+          ),
+        ),
+        actions: [
+          TextButton(
+              onPressed: () => Navigator.pop(context),
+              child: const Text('关闭')),
+        ],
+      ),
+    );
+  }
+
   Color _catColor(int c) {
     switch (c) {
       case 1:
@@ -3986,6 +4038,10 @@ class _SettingsPageState extends State<SettingsPage> {
   String? _dictStatus;
   double? _ameProgress;
   String? _ameStatus;
+  double? _pyProgress;
+  String? _pyStatus;
+  double? _ecProgress;
+  String? _ecStatus;
   final _codexUrl = TextEditingController();
   bool _danSaved = false;
   bool _gelSaved = false;
@@ -4038,6 +4094,7 @@ class _SettingsPageState extends State<SettingsPage> {
       await DictManager.instance.download((p) {
         if (mounted) setState(() => _dictProgress = p);
       });
+      DictManager.instance.ensurePinyinIndex();
       if (mounted) {
         setState(() {
           _dictProgress = null;
@@ -4080,6 +4137,7 @@ class _SettingsPageState extends State<SettingsPage> {
       await AmenoriraManager.instance.download((p) {
         if (mounted) setState(() => _ameProgress = p);
       });
+      AmenoriraManager.instance.ensurePinyinIndex();
       if (mounted) {
         setState(() {
           _ameProgress = null;
@@ -4111,6 +4169,97 @@ class _SettingsPageState extends State<SettingsPage> {
       }
     } catch (e) {
       if (mounted) setState(() => _ameStatus = '检查失败：$e');
+    }
+  }
+
+  Future<void> _downloadPinyin() async {
+    setState(() {
+      _pyProgress = 0;
+      _pyStatus = '下载中…';
+    });
+    try {
+      await PinyinDataManager.instance.download((p) {
+        if (mounted) setState(() => _pyProgress = p);
+      });
+      if (mounted) {
+        setState(() {
+          _pyProgress = null;
+          _pyStatus =
+              '已就绪 · ${PinyinDataManager.instance.count} 字（多音字全读音），正在为标签库构建拼音索引…';
+        });
+        _snack('拼音数据下载完成');
+      }
+      await DictManager.instance.ensurePinyinIndex();
+      await AmenoriraManager.instance.ensurePinyinIndex();
+      if (mounted) {
+        setState(() => _pyStatus =
+            '已就绪 · ${PinyinDataManager.instance.count} 字 · 标签库拼音全拼/首字母补全已生效');
+      }
+    } catch (e) {
+      if (mounted) {
+        setState(() {
+          _pyProgress = null;
+          _pyStatus = '$e';
+        });
+      }
+    }
+  }
+
+  Future<void> _checkPinyinUpdate() async {
+    setState(() => _pyStatus = '检查更新中…');
+    try {
+      final has = await PinyinDataManager.instance.checkUpdate();
+      if (!mounted) return;
+      if (has) {
+        setState(() => _pyStatus = '有新版拼音数据，正在下载…');
+        await _downloadPinyin();
+      } else {
+        setState(() => _pyStatus = '已是最新版');
+      }
+    } catch (e) {
+      if (mounted) setState(() => _pyStatus = '检查失败：$e');
+    }
+  }
+
+  Future<void> _downloadEcdict() async {
+    setState(() {
+      _ecProgress = 0;
+      _ecStatus = '下载中…';
+    });
+    try {
+      await EcdictManager.instance.download((p) {
+        if (mounted) setState(() => _ecProgress = p);
+      });
+      if (mounted) {
+        setState(() {
+          _ecProgress = null;
+          _ecStatus = '已就绪 · ${EcdictManager.instance.count} 条词条（替补释义/中文反查）';
+        });
+        _snack('ECDICT 词典下载完成');
+      }
+    } catch (e) {
+      if (mounted) {
+        setState(() {
+          _ecProgress = null;
+          _ecStatus = '$e';
+        });
+      }
+    }
+  }
+
+  Future<void> _checkEcdictUpdate() async {
+    setState(() => _ecStatus = '检查更新中…');
+    try {
+      final has = await EcdictManager.instance.checkUpdate();
+      if (!mounted) return;
+      if (has) {
+        setState(() => _ecStatus = '有新版词典，正在下载…');
+        await _downloadEcdict();
+      } else {
+        setState(() => _ecStatus = '已是最新版');
+      }
+    } catch (e) {
+      if (mounted) setState(() => _ecStatus = '检查失败：$e');
     }
   }
 
@@ -4699,6 +4848,107 @@ class _SettingsPageState extends State<SettingsPage> {
               ),
             ])),
             settingDivider,
+            _pad(
+                Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              const Text('拼音数据（pinyin-data）', style: TextStyle(fontSize: 15)),
+              const SizedBox(height: 3),
+              Text(
+                _pyStatus ??
+                    (PinyinDataManager.instance.downloaded
+                        ? '已下载 · ${PinyinDataManager.instance.count} 字${PinyinDataManager.instance.version.isNotEmpty ? ' · 版本 ${PinyinDataManager.instance.version}' : ''}${PinyinDataManager.instance.downloadedAt != null ? ' · ${PinyinDataManager.instance.downloadedAt!.month}/${PinyinDataManager.instance.downloadedAt!.day} 更新' : ''} · 多音字/生僻字全读音，补全全拼与首字母离线可用'
+                        : '约 1MB、4 万+ 汉字含多音字全部读音；下载后标签库中文译名可按拼音全拼/首字母补全（提示词与灵感图库搜索）'),
+                style: const TextStyle(fontSize: 12, height: 1.4, color: kGray),
+              ),
+              const SizedBox(height: 10),
+              if (_pyProgress != null) ...[
+                LinearProgressIndicator(
+                  value: _pyProgress,
+                  minHeight: 6,
+                  backgroundColor: kCard,
+                  color: kBlue,
+                  borderRadius: BorderRadius.circular(3),
+                ),
+                const SizedBox(height: 8),
+                Text(
+                    _pyProgress! < 0.8
+                        ? '下载中 ${(_pyProgress! * 100).toStringAsFixed(0)}%'
+                        : '解析中…',
+                    style: const TextStyle(
+                        fontSize: 11,
+                        color: kGray,
+                        fontFeatures: [FontFeature.tabularFigures()])),
+                const SizedBox(height: 8),
+              ],
+              Row(children: [
+                Expanded(
+                  child: FilledButton(
+                    style: FilledButton.styleFrom(backgroundColor: kBlue),
+                    onPressed: _pyProgress != null ? null : _downloadPinyin,
+                    child: Text(PinyinDataManager.instance.downloaded
+                        ? '重新下载更新'
+                        : '下载拼音数据'),
+                  ),
+                ),
+                const SizedBox(width: 10),
+                OutlinedButton(
+                  onPressed: _pyProgress != null ? null : _checkPinyinUpdate,
+                  child: const Text('检查更新'),
+                ),
+              ]),
+            ])),
+            settingDivider,
+            _pad(
+                Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              const Text('ECDICT 英汉词典（替补）',
+                  style: TextStyle(fontSize: 15)),
+              const SizedBox(height: 3),
+              Text(
+                _ecStatus ??
+                    (EcdictManager.instance.downloaded
+                        ? '已下载 · ${EcdictManager.instance.count} 条词条${EcdictManager.instance.downloadedAt != null ? ' · ${EcdictManager.instance.downloadedAt!.month}/${EcdictManager.instance.downloadedAt!.day} 更新' : ''} · 离线可用'
+                        : '约 66MB 下载、入库约 40 万词条；标签无中文译名时替补释义（不覆盖标签库译名），补全可中文反查英文词，长按补全行/详情标签看释义'),
+                style: const TextStyle(fontSize: 12, height: 1.4, color: kGray),
+              ),
+              const SizedBox(height: 10),
+              if (_ecProgress != null) ...[
+                LinearProgressIndicator(
+                  value: _ecProgress,
+                  minHeight: 6,
+                  backgroundColor: kCard,
+                  color: kBlue,
+                  borderRadius: BorderRadius.circular(3),
+                ),
+                const SizedBox(height: 8),
+                Text(
+                    _ecProgress! < 0.65
+                        ? '下载中 ${(_ecProgress! * 100).toStringAsFixed(0)}%'
+                        : _ecProgress! < 0.85
+                            ? '解析词典中…'
+                            : '入库中…',
+                    style: const TextStyle(
+                        fontSize: 11,
+                        color: kGray,
+                        fontFeatures: [FontFeature.tabularFigures()])),
+                const SizedBox(height: 8),
+              ],
+              Row(children: [
+                Expanded(
+                  child: FilledButton(
+                    style: FilledButton.styleFrom(backgroundColor: kBlue),
+                    onPressed: _ecProgress != null ? null : _downloadEcdict,
+                    child: Text(EcdictManager.instance.downloaded
+                        ? '重新下载更新'
+                        : '下载词典'),
+                  ),
+                ),
+                const SizedBox(width: 10),
+                OutlinedButton(
+                  onPressed: _ecProgress != null ? null : _checkEcdictUpdate,
+                  child: const Text('检查更新'),
+                ),
+              ]),
+            ])),
+            settingDivider,
             SettingSwitchRow(
               title: '词库自动更新',
               value: _settings.autoUpdateDict,
@@ -4828,7 +5078,7 @@ class _SettingsPageState extends State<SettingsPage> {
                   contentPadding: EdgeInsets.zero,
                   title: Text('NovelAI 客户端 v0.8.14'),
                   subtitle: Text(
-                      '仓库：github.com/whjwwo/novelai-client\n数据源致谢：ffdkj Danbooru 中英对照表（MIT）、amenorira danbooru-tags-data-zh 中文标签库、AgIzT NovelAI-Tag 法典（用户自行下载）、Danbooru、Gelbooru'),
+                      '仓库：github.com/whjwwo/novelai-client\n数据源致谢：ffdkj Danbooru 中英对照表（MIT）、amenorira danbooru-tags-data-zh 中文标签库、mozillazg pinyin-data 拼音数据、skywind3000 ECDICT 英汉词典、AgIzT NovelAI-Tag 法典（用户自行下载）、Danbooru、Gelbooru'),
                 ),
               ]),
         ],

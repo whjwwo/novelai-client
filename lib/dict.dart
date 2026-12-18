@@ -1,10 +1,13 @@
 import 'dart:convert';
 import 'dart:io';
+
+import 'package:flutter/foundation.dart';
 import 'app_log.dart';
 
 import 'package:path_provider/path_provider.dart';
 import 'package:sqflite/sqflite.dart';
 
+import 'pinyin_data.dart';
 import 'tags.dart';
 
 /// ffdkj Danbooru 中英对照表完整版管理：
@@ -22,6 +25,8 @@ class DictManager {
   DateTime? _downloadedAt;
   int _count = 0;
   bool _ready = false;
+  bool _pinyinReady = false;
+  bool _pinyinBuilding = false;
 
   bool get downloaded => _db != null;
   int get count => _count;
@@ -63,9 +68,10 @@ class DictManager {
 
   Future<void> _open(String path) async {
     await _db?.close();
-    _db = await openDatabase(path, readOnly: true);
+    _db = await openDatabase(path); // 可写：拼音索引列迁移需要
     final rows = await _db!.rawQuery('SELECT COUNT(*) AS c FROM tags');
     _count = (rows.first['c'] as num?)?.toInt() ?? 0;
+    _pinyinReady = false; // 新库需重建/复核拼音索引
   }
 
   /// 检查更新：HEAD 对比 ETag。返回 true 表示有新版。
@@ -123,6 +129,61 @@ class DictManager {
     }
   }
 
+  /// 用 pinyin-data 给中文译名建全拼/首字母索引列（多音字变体）。
+  /// 拼音数据未下载或索引已是当前版本时直接返回；后台构建不卡 UI。
+  Future<void> ensurePinyinIndex() async {
+    final db = _db;
+    final py = PinyinDataManager.instance;
+    if (db == null || !py.downloaded || _pinyinBuilding) return;
+    _pinyinBuilding = true;
+    try {
+      final cols = await db.rawQuery('PRAGMA table_info(tags)');
+      final names = cols.map((r) => '${r['name']}').toSet();
+      await db.execute(
+          'CREATE TABLE IF NOT EXISTS _pinyin_meta(k TEXT PRIMARY KEY, v TEXT)');
+      final meta = await db.query('_pinyin_meta',
+          where: 'k = ?', whereArgs: ['etag']);
+      final builtFor = meta.isEmpty ? null : meta.first['v'];
+      if (names.contains('py') && builtFor == (py.etag ?? py.version)) {
+        _pinyinReady = true;
+        return;
+      }
+      if (!names.contains('py')) {
+        await db.execute('ALTER TABLE tags ADD COLUMN py TEXT');
+        await db.execute('ALTER TABLE tags ADD COLUMN pyi TEXT');
+      }
+      final rows =
+          await db.rawQuery('SELECT name, cn_name FROM tags');
+      final fields = await compute(computePinyinFields, <Object?>[
+        rows.map((r) => (r['cn_name'] ?? '') as String).toList(),
+        py.readings,
+      ]);
+      for (var start = 0; start < rows.length; start += 20000) {
+        final end =
+            start + 20000 > rows.length ? rows.length : start + 20000;
+        await db.transaction((txn) async {
+          final batch = txn.batch();
+          for (var i = start; i < end; i++) {
+            batch.update('tags', {'py': fields[i][0], 'pyi': fields[i][1]},
+                where: 'name = ?', whereArgs: [rows[i]['name']]);
+          }
+          await batch.commit(noResult: true);
+        });
+      }
+      await db.execute('CREATE INDEX IF NOT EXISTS idx_py ON tags(py)');
+      await db.execute('CREATE INDEX IF NOT EXISTS idx_pyi ON tags(pyi)');
+      await db.insert(
+          '_pinyin_meta', {'k': 'etag', 'v': py.etag ?? py.version},
+          conflictAlgorithm: ConflictAlgorithm.replace);
+      _pinyinReady = true;
+      AppLog.instance.info('拼音', '对照表拼音索引就绪 ${rows.length} 条');
+    } catch (e) {
+      AppLog.instance.error('拼音', '对照表拼音索引构建失败：$e');
+    } finally {
+      _pinyinBuilding = false;
+    }
+  }
+
   /// 查完整词库；未下载返回空。name 下划线转空格展示。
   Future<List<TagItem>> search(String query, int? category,
       {int limit = 30}) async {
@@ -133,6 +194,18 @@ class DictManager {
     final where = StringBuffer(
         "(name LIKE ? OR name LIKE ? OR cn_name LIKE ?)");
     final args = <Object?>['$like%', '%_$like%', '%$q%'];
+    // 拼音全拼/首字母（pinyin-data 索引就绪时）
+    final isAscii = q.runes.every((r) => r < 128);
+    if (_pinyinReady && isAscii && q.length >= 2) {
+      final pq = q.replaceAll(' ', '').replaceAll('ü', 'v');
+      where.write(
+          ' OR py LIKE ? OR py LIKE ? OR pyi LIKE ? OR pyi LIKE ?');
+      args.addAll(['$pq%', '% $pq%', '$pq%', '% $pq%']);
+      // 上面 OR 与前面的括号组同级，需整体加括号
+      final w = '($where)';
+      where.clear();
+      where.write(w);
+    }
     if (category != null) {
       where.write(' AND category = ?');
       args.add(category);
