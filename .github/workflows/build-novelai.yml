@@ -72,7 +72,7 @@ jobs:
                   create("release") {
                       storeFile = file("release.keystore")
                       storePassword = System.getenv("ANDROID_KEYSTORE_PASSWORD")
-                      keyAlias = "novelai"
+                      keyAlias = "novelai-client"
                       keyPassword = System.getenv("ANDROID_KEYSTORE_PASSWORD")
                   }
               }
