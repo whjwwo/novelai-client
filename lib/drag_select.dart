@@ -521,7 +521,7 @@ class _DragChipsState<T> extends State<DragChips<T>>
   @override
   String bubbleTextFor(int index) {
     final item = widget.items[index];
-    return '${item.$2} · ${item.$3}';
+    return item.$3 < 0 ? item.$2 : '${item.$2} · ${item.$3}';
   }
 
   @override
@@ -610,9 +610,11 @@ class _DragChipsState<T> extends State<DragChips<T>>
                       : _gray,
             ),
           ),
-          const SizedBox(width: 3),
-          Text('${item.$3}',
-              style: const TextStyle(fontSize: 9, color: AppColors.ink3)),
+          if (item.$3 >= 0) ...[
+            const SizedBox(width: 3),
+            Text('${item.$3}',
+                style: const TextStyle(fontSize: 9, color: AppColors.ink3)),
+          ],
         ],
       ),
     );

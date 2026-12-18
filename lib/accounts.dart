@@ -84,14 +84,10 @@ class AccountStatus {
     if (error != null && sub == null) return '查询失败：$error';
     final s = sub;
     if (s == null) return '尚未查询';
-    final t = updatedAt;
-    final time = t == null
-        ? ''
-        : ' · ${t.hour.toString().padLeft(2, '0')}:${t.minute.toString().padLeft(2, '0')} 查询';
     final extra = s.purchasedPercent > 0
         ? ' +${s.purchasedPercent.toStringAsFixed(0)}%'
         : '';
-    return '${s.tierName} · Anlas ${s.anlas} · V5 ${s.usagePercent.toStringAsFixed(0)}%$extra$time';
+    return '${s.tierName} · Anlas ${s.anlas} · V5 ${s.usagePercent.toStringAsFixed(0)}%$extra';
   }
 }
 
@@ -406,7 +402,7 @@ class AccountSwitcher extends StatelessWidget {
       child: InkWell(
         onTap: () => onSwitch(account.id),
         child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 8),
           child: Row(
             children: [
               Container(
@@ -454,7 +450,7 @@ class AccountSwitcher extends StatelessWidget {
                             status?.sub == null;
                         return Text(
                           '${account.masked} · ${status?.summary ?? '尚未查询'}',
-                          maxLines: 1,
+                          maxLines: 2,
                           overflow: TextOverflow.ellipsis,
                           style: TextStyle(
                               fontSize: 11,
@@ -515,7 +511,7 @@ class AccountSwitcher extends StatelessWidget {
                   : DragChips<String>(
                       items: [
                         for (final account in accounts)
-                          (account.id, account.name, 0, null),
+                          (account.id, account.name, -1, null), // -1 不显示计数徽章
                       ],
                       // 无当前账号时传空串：不匹配任何项，即无高亮。
                       selected: activeId ?? '',

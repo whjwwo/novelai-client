@@ -3309,11 +3309,11 @@ class _HomePageState extends State<HomePage> {
                             blurRadius: 36,
                             offset: Offset(0, 16)),
                       ],
-                      child: SingleChildScrollView(
-                        padding: const EdgeInsets.fromLTRB(18, 18, 18, 18),
-                        child:
-                            Column(mainAxisSize: MainAxisSize.min, children: [
-                          Row(children: [
+                      // 标题区固定，内容区独立滚动，滚动时顶部不被切
+                      child: Column(mainAxisSize: MainAxisSize.min, children: [
+                        Padding(
+                          padding: const EdgeInsets.fromLTRB(18, 18, 18, 0),
+                          child: Row(children: [
                             Container(
                               width: 52,
                               height: 52,
@@ -3389,6 +3389,13 @@ class _HomePageState extends State<HomePage> {
                                 icon: const Icon(Icons.refresh,
                                     size: 17, color: kGray)),
                           ]),
+                        ),
+                        Flexible(
+                          child: SingleChildScrollView(
+                            padding: const EdgeInsets.fromLTRB(18, 14, 18, 18),
+                            child: Column(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
                           if (AccountManager.instance.accounts.isNotEmpty) ...[
                             const SizedBox(height: 14),
                             AccountSwitcher(
@@ -3619,8 +3626,10 @@ class _HomePageState extends State<HomePage> {
                               child: const Text('历史统计 ›'),
                             ),
                           ]),
-                        ]),
-                      ),
+                                ]),
+                          ),
+                        ),
+                      ]),
                     ),
                   ),
                 ),
