@@ -36,21 +36,19 @@ jobs:
           grep -rn "realsr" build_app/android/app/src/main/AndroidManifest.xml || true
       - name: Restore native blobs (jniLibs .so + assets models)
         run: |
-          python3 tools/decode_native_blobs.py .
+          python3 tools/decode_native_blobs.py build_app
           echo '--- 还原结果 ---'
           ls -lh build_app/android/app/src/main/jniLibs/arm64-v8a/
           ls -lh build_app/assets/
-      - name: Patch build.gradle.kts and gradle.properties
+      - name: Patch AndroidManifest / Gradle / pubspec
         run: |
           cd build_app
           python3 - <<'PY'
           import pathlib, re, sys
 
-
           def read(p):
               f = pathlib.Path(p)
               return f.read_text(encoding='utf-8') if f.exists() else None
-
 
           # ---- pubspec.yaml：确保 assets/ 声明存在（模型文件随包） ----
           pub = read('pubspec.yaml')
@@ -64,7 +62,6 @@ jobs:
               else:
                   pathlib.Path('pubspec.yaml').write_text(pub.rstrip() + '\n\nflutter:\n  assets:\n    - assets/\n', encoding='utf-8')
                   print('pubspec flutter/assets 段已补')
-
 
           # ---- Gradle / Kotlin / AGP 堆内存：runner 内存有限，R8 默认 1G 堆会 OOM ----
           gp = pathlib.Path('android/gradle.properties')
@@ -83,8 +80,7 @@ jobs:
           print('--- gradle.properties ---')
           print(gp.read_text(encoding='utf-8'))
 
-
-          # ---- app/build.gradle.kts：minSdk 24 + manifestPlaceholders + 签名 ----
+          # ---- app/build.gradle.kts：minSdk 24 + manifestPlaceholders ----
           for cand in ['android/app/build.gradle.kts', 'android/app/build.gradle']:
               src = read(cand)
               if src is None:
@@ -108,6 +104,23 @@ jobs:
           else:
               print('::error::未找到 app build.gradle(.kts)')
               sys.exit(1)
+
+          # ---- AndroidManifest.xml：appName/appIcon 占位符 + realsr 通道 ----
+          mf = pathlib.Path('android/app/src/main/AndroidManifest.xml')
+          if mf.exists():
+              m = mf.read_text(encoding='utf-8')
+              orig_m = m
+              m = re.sub(r'android:label="[^"]*"', 'android:label="${appName}"', m, count=1)
+              if 'android:icon=' in m:
+                  m = re.sub(r'android:icon="[^"]*"', 'android:icon="${appIcon}"', m, count=1)
+              else:
+                  m = m.replace('<application', '<application android:icon="${appIcon}"', 1)
+              if 'realsr' not in m:
+                  meta = ('        <meta-data android:name="realsr.channel" android:value="com.xie.novelai_client/realsr"/>\n')
+                  m = m.replace('</application>', meta + '    </application>', 1)
+              mf.write_text(m, encoding='utf-8')
+              print(f'--- AndroidManifest.xml patched: {orig_m != m} ---')
+              print(m)
           PY
       - name: Restore release signing keystore
         env:
