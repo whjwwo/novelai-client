@@ -13,7 +13,7 @@ jobs:
     runs-on: ubuntu-latest
     env:
       ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
-      ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+      ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
       ANDROID_KEY_ALIAS: novelai-client
     steps:
       - uses: actions/checkout@v4
@@ -84,7 +84,7 @@ jobs:
                   '            storeFile = file("release.keystore")\n'
                   '            storePassword = System.getenv("ANDROID_KEYSTORE_PASSWORD")\n'
                   '            keyAlias = System.getenv("ANDROID_KEY_ALIAS") ?: "novelai-client"\n'
-                  '            keyPassword = System.getenv("ANDROID_KEY_PASSWORD")\n'
+                  '            keyPassword = System.getenv("ANDROID_KEYSTORE_PASSWORD")\n'
                   '        }\n'
                   '    }\n'
               )
