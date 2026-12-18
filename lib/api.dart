@@ -140,6 +140,8 @@ class NovelAiApi {
     Img2ImgConfig? img2img,
     InpaintConfig? inpaint,
     List<PreciseRef> preciseRefs = const [],
+    bool streamPreview = false,
+    void Function(Uint8List frame, int? stepIx)? onStreamFrame,
   }) async {
     final isV5 = model.contains('diffusion-5');
     var fullPrompt = prompt.trim();
@@ -267,6 +269,37 @@ class NovelAiApi {
     AppLog.instance.info('生成',
         '开始 $kind model=$model ${width}x$height steps=$steps cfg=$scale seed=$seed');
     final sw = Stopwatch()..start();
+    if (streamPreview) {
+      // 流式生成：POST /ai/generate-image-stream，parameters.stream='msgpack'。
+      // 社区 SDK 实证帧格式：4 字节大端长度 + msgpack map
+      // {event_type: intermediate/final, samp_ix, step_ix, image: bytes}；
+      // SSE 模式多只有最终 newImage 帧，故用 msgpack 拿真实中间帧。
+      // V5 是否支持未实机验证：无帧且接口明确拒绝时自动降级非流式；
+      // 已收到帧后失败不重试，避免重复扣费。
+      parameters['stream'] = 'msgpack';
+      var frames = 0;
+      try {
+        return await _postStream(token, body, kind, sw, (frame, stepIx) {
+          frames++;
+          onStreamFrame?.call(frame, stepIx);
+        });
+      } catch (e) {
+        final code = e is ApiException ? e.statusCode : null;
+        if (frames == 0 &&
+            const [400, 404, 405, 415, 422].contains(code)) {
+          AppLog.instance.warn(
+              '生成', '流式接口拒绝 HTTP $code，自动降级非流式生成');
+          parameters.remove('stream');
+        } else {
+          rethrow;
+        }
+      }
+    }
+    return _postZip(token, body, kind, sw);
+  }
+
+  Future<Uint8List> _postZip(
+      String token, Map<String, dynamic> body, String kind, Stopwatch sw) async {
     final client = HttpClient();
     _client = client;
     try {
@@ -296,6 +329,89 @@ class NovelAiApi {
       if (e is! ApiException) {
         AppLog.instance.error('生成',
             '$kind 异常 ${friendlyError(e)} [${e.runtimeType}] $e 耗时 ${sw.elapsedMilliseconds}ms');
+      }
+      rethrow;
+    } finally {
+      client.close();
+      if (identical(_client, client)) _client = null;
+    }
+  }
+
+  Future<Uint8List> _postStream(
+      String token,
+      Map<String, dynamic> body,
+      String kind,
+      Stopwatch sw,
+      void Function(Uint8List frame, int? stepIx) onFrame) async {
+    final client = HttpClient();
+    _client = client;
+    try {
+      final req = await client
+          .postUrl(Uri.https(_host, '/ai/generate-image-stream'));
+      req.headers.set('Authorization', 'Bearer $token');
+      req.headers.set('Content-Type', 'application/json');
+      req.headers.set('Accept', 'application/x-msgpack');
+      req.headers.set('User-Agent', 'NovelAI-Client-Flutter/0.3');
+      req.add(utf8.encode(jsonEncode(body)));
+      final resp = await req.close().timeout(const Duration(seconds: 180));
+      if (resp.statusCode != 200) {
+        final bytes = await resp
+            .fold<BytesBuilder>(BytesBuilder(), (b, chunk) => b..add(chunk))
+            .then((b) => b.takeBytes());
+        final detail = utf8.decode(bytes, allowMalformed: true);
+        AppLog.instance.error('生成',
+            '$kind 流式失败 HTTP ${resp.statusCode} 耗时 ${sw.elapsedMilliseconds}ms ${detail.length > 200 ? detail.substring(0, 200) : detail}');
+        throw ApiException('生成失败 HTTP ${resp.statusCode}',
+            statusCode: resp.statusCode);
+      }
+      final buf = BytesBuilder();
+      Uint8List? finalImage;
+      var frameCount = 0;
+      await for (final chunk in resp.timeout(const Duration(seconds: 180))) {
+        buf.add(chunk);
+        while (true) {
+          final data = buf.toBytes();
+          if (data.length < 4) break;
+          final len = ByteData.sublistView(data).getUint32(0, Endian.big);
+          if (len <= 0 || len > 64 * 1024 * 1024) {
+            throw Exception('流式帧长度异常 $len');
+          }
+          if (data.length < 4 + len) break;
+          final frameBytes = Uint8List.sublistView(data, 4, 4 + len);
+          buf.clear();
+          if (data.length > 4 + len) buf.add(data.sublist(4 + len));
+          final obj = MsgpackDecoder(frameBytes).decode();
+          if (obj is! Map) continue;
+          final eventType = '${obj['event_type'] ?? obj['event'] ?? ''}';
+          final stepIx = (obj['step_ix'] as num?)?.toInt();
+          final raw = obj['image'] ?? obj['data'];
+          Uint8List? image;
+          if (raw is Uint8List) {
+            image = raw;
+          } else if (raw is List<int>) {
+            image = Uint8List.fromList(raw);
+          } else if (raw is String && raw.isNotEmpty) {
+            image = base64Decode(raw);
+          }
+          frameCount++;
+          AppLog.instance.info('生成',
+              '流式帧 #$frameCount event=$eventType step=$stepIx bytes=${image?.length ?? 0}');
+          if (image != null && image.isNotEmpty) {
+            onFrame(image, stepIx);
+            finalImage = image;
+          }
+        }
+      }
+      if (finalImage == null) {
+        throw Exception('流式生成未收到图片帧');
+      }
+      AppLog.instance.info('生成',
+          '$kind 流式成功 帧数=$frameCount 耗时 ${sw.elapsedMilliseconds}ms 最终 ${finalImage.length} 字节');
+      return finalImage;
+    } catch (e) {
+      if (e is! ApiException) {
+        AppLog.instance.error('生成',
+            '$kind 流式异常 ${friendlyError(e)} [${e.runtimeType}] $e 耗时 ${sw.elapsedMilliseconds}ms');
       }
       rethrow;
     } finally {
@@ -347,4 +463,114 @@ Uint8List extractFirstFromZip(Uint8List zip) {
   // 不是 zip 时按原始图片字节处理
   AppLog.instance.warn('生成', '返回内容无 zip 中央目录，按原始字节处理 ${zip.length} 字节');
   return zip;
+}
+
+
+/// 极简 MessagePack 解码（只覆盖流式帧用到的 map/str/bin/int/bool/nil/array）。
+class MsgpackDecoder {
+  final Uint8List _b;
+  int _i = 0;
+  MsgpackDecoder(this._b);
+
+  Object? decode() => _read();
+
+  int _u8() => _b[_i++];
+  int _uint(int n) {
+    var v = 0;
+    for (var k = 0; k < n; k++) {
+      v = (v << 8) | _u8();
+    }
+    return v;
+  }
+
+  Object? _read() {
+    final t = _u8();
+    if (t <= 0x7f) return t;
+    if (t >= 0xe0) return t - 256;
+    if (t >= 0x80 && t <= 0x8f) return _map(t & 0x0f);
+    if (t >= 0x90 && t <= 0x9f) return _array(t & 0x0f);
+    if (t >= 0xa0 && t <= 0xbf) return _str(t & 0x1f);
+    switch (t) {
+      case 0xc0:
+        return null;
+      case 0xc2:
+        return false;
+      case 0xc3:
+        return true;
+      case 0xc4:
+        return _bin(_u8());
+      case 0xc5:
+        return _bin(_uint(2));
+      case 0xc6:
+        return _bin(_uint(4));
+      case 0xca:
+        final v =
+            ByteData.sublistView(_b, _i, _i + 4).getFloat32(0, Endian.big);
+        _i += 4;
+        return v;
+      case 0xcb:
+        final v =
+            ByteData.sublistView(_b, _i, _i + 8).getFloat64(0, Endian.big);
+        _i += 8;
+        return v;
+      case 0xcc:
+        return _u8();
+      case 0xcd:
+        return _uint(2);
+      case 0xce:
+        return _uint(4);
+      case 0xcf:
+        return _uint(8);
+      case 0xd0:
+        final v = _u8();
+        return v > 127 ? v - 256 : v;
+      case 0xd1:
+        final v = _uint(2);
+        return v > 32767 ? v - 65536 : v;
+      case 0xd2:
+        final v = _uint(4);
+        return v > 2147483647 ? v - 4294967296 : v;
+      case 0xd3:
+        return _uint(8);
+      case 0xd9:
+        return _str(_u8());
+      case 0xda:
+        return _str(_uint(2));
+      case 0xdb:
+        return _str(_uint(4));
+      case 0xdc:
+        return _array(_uint(2));
+      case 0xdd:
+        return _array(_uint(4));
+      case 0xde:
+        return _map(_uint(2));
+      case 0xdf:
+        return _map(_uint(4));
+      default:
+        throw FormatException('不支持的 msgpack 类型 0x${t.toRadixString(16)}');
+    }
+  }
+
+  Map<String, Object?> _map(int n) {
+    final m = <String, Object?>{};
+    for (var k = 0; k < n; k++) {
+      final key = '${_read()}';
+      m[key] = _read();
+    }
+    return m;
+  }
+
+  List<Object?> _array(int n) => [for (var k = 0; k < n; k++) _read()];
+
+  String _str(int n) {
+    final v = utf8.decode(_b.sublist(_i, _i + n), allowMalformed: true);
+    _i += n;
+    return v;
+  }
+
+  Uint8List _bin(int n) {
+    final v = Uint8List.sublistView(_b, _i, _i + n);
+    _i += n;
+    return Uint8List.fromList(v);
+  }
 }

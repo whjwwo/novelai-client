@@ -84,6 +84,12 @@ class AppSettings {
   /// 界面感知图片色调（氛围呼吸）。
   bool ambientTint;
 
+  /// 提示词界面悬浮效果图（右上小窗）。
+  bool promptFloatPreview;
+
+  /// 流式生成预览（生成中实时中间帧）。
+  bool streamPreview;
+
   /// 保存/导出默认格式：png / jpg / webp。
   String exportFormat;
 
@@ -114,6 +120,8 @@ class AppSettings {
     this.dictSource = 'both',
     this.highRefreshRate = true,
     this.ambientTint = true,
+    this.promptFloatPreview = true,
+    this.streamPreview = true,
     this.exportFormat = 'png',
     this.exportQuality = 92,
     this.exploreSource = 'danbooru',
@@ -138,6 +146,8 @@ class AppSettings {
     String? dictSource,
     bool? highRefreshRate,
     bool? ambientTint,
+    bool? promptFloatPreview,
+    bool? streamPreview,
     String? exportFormat,
     int? exportQuality,
     String? exploreSource,
@@ -161,6 +171,8 @@ class AppSettings {
       dictSource: dictSource ?? this.dictSource,
       highRefreshRate: highRefreshRate ?? this.highRefreshRate,
       ambientTint: ambientTint ?? this.ambientTint,
+      promptFloatPreview: promptFloatPreview ?? this.promptFloatPreview,
+      streamPreview: streamPreview ?? this.streamPreview,
       exportFormat: exportFormat ?? this.exportFormat,
       exportQuality: exportQuality ?? this.exportQuality,
       exploreSource: exploreSource ?? this.exploreSource,
@@ -186,6 +198,8 @@ class AppSettings {
         'dictSource': dictSource,
         'highRefreshRate': highRefreshRate,
         'ambientTint': ambientTint,
+        'promptFloatPreview': promptFloatPreview,
+        'streamPreview': streamPreview,
         'exportFormat': exportFormat,
         'exportQuality': exportQuality,
         'exploreSource': exploreSource,
@@ -224,6 +238,10 @@ class AppSettings {
       highRefreshRate:
           _parseBool(json['highRefreshRate']) ?? defaults.highRefreshRate,
       ambientTint: _parseBool(json['ambientTint']) ?? defaults.ambientTint,
+      promptFloatPreview: _parseBool(json['promptFloatPreview']) ??
+          defaults.promptFloatPreview,
+      streamPreview:
+          _parseBool(json['streamPreview']) ?? defaults.streamPreview,
       exportFormat: const ['png', 'jpg', 'webp'].contains(json['exportFormat'])
           ? json['exportFormat'] as String
           : defaults.exportFormat,

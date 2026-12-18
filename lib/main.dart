@@ -49,7 +49,7 @@ void main() {
   runZonedGuarded(() async {
     WidgetsFlutterBinding.ensureInitialized();
     await AppLog.instance.init();
-    AppLog.instance.info('启动', 'NovelAI 客户端 v0.8.19 启动');
+    AppLog.instance.info('启动', 'NovelAI 客户端 v0.8.20 启动');
     _startFrameMonitor();
     FlutterError.onError = (details) {
       AppLog.instance
@@ -507,6 +507,8 @@ class _HomePageState extends State<HomePage> {
   int get _genStep => _genStepN.value;
   set _genStep(int v) => _genStepN.value = v;
   Timer? _genTimer;
+  // 流式生成中间帧（真实预览，替代假模糊）
+  final ValueNotifier<Uint8List?> _streamFrameN = ValueNotifier(null);
   bool _genDoneFlash = false;
   // 界面感知图片：当前氛围色调 + 凝聚动画触发序号
   final ValueNotifier<Color> _ambientN = ValueNotifier(AmbientTone.neutral);
@@ -774,6 +776,7 @@ class _HomePageState extends State<HomePage> {
 
   void _cancelGenerate() {
     _batchCancel = true;
+    _streamFrameN.value = null;
     _api.cancel();
     _genTimer?.cancel();
     if (mounted) {
@@ -847,6 +850,7 @@ class _HomePageState extends State<HomePage> {
       final seed = _seedLocked ? _seed : _random.nextInt(4294967295);
       setState(() {
         _generating = true;
+        _streamFrameN.value = null;
         _genStep = 0;
         _batchIndex = i;
         _seed = seed;
@@ -875,6 +879,16 @@ class _HomePageState extends State<HomePage> {
           qualityTags: _quality,
           img2img: _img2img,
           preciseRefs: _preciseRefs,
+          streamPreview: _settings.streamPreview,
+          onStreamFrame: (frame, stepIx) {
+            _genTimer?.cancel(); // 有真实帧后步数以帧为准
+            _streamFrameN.value = frame;
+            if (stepIx != null) {
+              _genStep = (stepIx + 1).clamp(0, _steps);
+            } else if (_genStep < _steps - 1) {
+              _genStep++;
+            }
+          },
         );
         _genTimer?.cancel();
         if (_batchCancel) break;
@@ -918,6 +932,7 @@ class _HomePageState extends State<HomePage> {
           _images.add(img);
           _current = _images.length - 1;
           _genStep = _steps;
+          _streamFrameN.value = null;
           _coalesceKey++;
         });
         _ambientPath = null;
@@ -1402,8 +1417,16 @@ class _HomePageState extends State<HomePage> {
                 ),
                 child: Transform.scale(
                   scale: 1.03 - 0.03 * p,
-                  child: Image.file(File(img.path),
-                      fit: BoxFit.cover, cacheWidth: 360),
+                  child: ValueListenableBuilder<Uint8List?>(
+                    valueListenable: _streamFrameN,
+                    builder: (c, frame, _) => frame != null
+                        ? Image.memory(frame,
+                            fit: BoxFit.cover,
+                            cacheWidth: 720,
+                            gaplessPlayback: true)
+                        : Image.file(File(img.path),
+                            fit: BoxFit.cover, cacheWidth: 360),
+                  ),
                 ),
               ),
             ),
@@ -1465,6 +1488,15 @@ class _HomePageState extends State<HomePage> {
                 AnimatedContainer(
                   duration: const Duration(milliseconds: 600),
                   color: Color.lerp(AmbientTone.neutral, _ambient, 0.7),
+                ),
+                ValueListenableBuilder<Uint8List?>(
+                  valueListenable: _streamFrameN,
+                  builder: (c, frame, _) => frame == null
+                      ? const SizedBox.shrink()
+                      : Image.memory(frame,
+                          fit: BoxFit.cover,
+                          cacheWidth: 720,
+                          gaplessPlayback: true),
                 ),
                 Positioned.fill(child: _sheen(p)),
                 Center(
@@ -3594,7 +3626,7 @@ class _HomePageState extends State<HomePage> {
                               icon: const Icon(Icons.bookmark_outline,
                                   color: kBlue),
                             ),
-                            if (floatHidden && img != null)
+                            if (_settings.promptFloatPreview && floatHidden && img != null)
                               IconButton(
                                 onPressed: () =>
                                     setSheet(() => floatHidden = false),
@@ -3890,7 +3922,7 @@ class _HomePageState extends State<HomePage> {
                       ],
                     ),
                     // 悬浮预览窗
-                    if (img != null && !floatHidden)
+                    if (_settings.promptFloatPreview && img != null && !floatHidden)
                       Positioned(
                         left: floatPos.dx < 0 ? null : floatPos.dx,
                         right: floatPos.dx < 0 ? 14 : null,
@@ -3934,7 +3966,14 @@ class _HomePageState extends State<HomePage> {
                               child: Opacity(
                                 opacity: showCompletion ? 0.8 : 1,
                                 child: _generating
-                                    ? ImageFiltered(
+                                    ? ValueListenableBuilder<Uint8List?>(
+                                        valueListenable: _streamFrameN,
+                                        builder: (c, frame, _) => frame != null
+                                            ? Image.memory(frame,
+                                                fit: BoxFit.cover,
+                                                cacheWidth: 360,
+                                                gaplessPlayback: true)
+                                            : ImageFiltered(
                                         imageFilter: ui.ImageFilter.blur(
                                             sigmaX: 6 *
                                                     (1 -
@@ -3950,8 +3989,11 @@ class _HomePageState extends State<HomePage> {
                                                             : _genStep /
                                                                 _steps)) +
                                                 0.5),
-                                        child: Image.file(File(img.path),
-                                            fit: BoxFit.cover, cacheWidth: 240),
+                                                child: Image.file(
+                                                    File(img.path),
+                                                    fit: BoxFit.cover,
+                                                    cacheWidth: 240),
+                                              ),
                                       )
                                     : Image.file(File(img.path),
                                         fit: BoxFit.cover, cacheWidth: 480),
@@ -4689,6 +4731,26 @@ class _SettingsPageState extends State<SettingsPage> {
               value: _settings.ambientTint,
               onChanged: (v) {
                 _settings.ambientTint = v;
+                _saveSettings();
+              },
+            ),
+            settingDivider,
+            SettingSwitchRow(
+              title: '提示词悬浮预览',
+              subtitle: '打开提示词页时右上角悬浮显示效果图',
+              value: _settings.promptFloatPreview,
+              onChanged: (v) {
+                _settings.promptFloatPreview = v;
+                _saveSettings();
+              },
+            ),
+            settingDivider,
+            SettingSwitchRow(
+              title: '流式生成预览',
+              subtitle: '生成中实时显示中间帧，逐步清晰；失败自动降级普通生成',
+              value: _settings.streamPreview,
+              onChanged: (v) {
+                _settings.streamPreview = v;
                 _saveSettings();
               },
             ),
