@@ -149,6 +149,7 @@ class DictManager {
               '',
               (r['category'] as num?)?.toInt() ?? 0,
               (r['post_count'] as num?)?.toInt() ?? 0,
+              source: '对照表',
             ))
         .toList();
   }

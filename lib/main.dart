@@ -27,6 +27,7 @@ import 'upscale.dart';
 import 'compare.dart';
 import 'save_export.dart';
 import 'dict.dart';
+import 'amenorira.dart';
 import 'display_mode.dart';
 import 'explore.dart';
 import 'refs.dart';
@@ -506,6 +507,7 @@ class _HomePageState extends State<HomePage> {
   Future<void> _load() async {
     _docsDir = await getApplicationDocumentsDirectory();
     DictManager.instance.init();
+    AmenoriraManager.instance.init();
     await AccountManager.instance.init();
     await SettingsStore.instance.init();
     applyHighRefreshRate(_settings.highRefreshRate);
@@ -3389,15 +3391,30 @@ class _HomePageState extends State<HomePage> {
                 _settings.completionEnabled && tab < 3 && segment.isNotEmpty;
             final liteAll =
                 showCompletion ? searchTags(segment, null) : const <TagItem>[];
-            // 完整词库异步合并（已下载时）
+            // 完整词库异步合并（已下载时，按设置来源查对照表/amenorira/合并）
+            final src = _settings.dictSource;
+            final wantFfdkj =
+                src != 'amenorira' && DictManager.instance.downloaded;
+            final wantAme =
+                src != 'ffdkj' && AmenoriraManager.instance.downloaded;
             if (showCompletion &&
-                DictManager.instance.downloaded &&
-                dictQuery != '$segment|${category ?? -1}') {
-              dictQuery = '$segment|${category ?? -1}';
-              DictManager.instance
-                  .search(segment, category, limit: 20)
-                  .then((rows) {
-                dictSuggestions = rows;
+                (wantFfdkj || wantAme) &&
+                dictQuery != '$segment|${category ?? -1}|$src') {
+              dictQuery = '$segment|${category ?? -1}|$src';
+              Future.wait([
+                if (wantAme)
+                  AmenoriraManager.instance
+                      .search(segment, category, limit: 20),
+                if (wantFfdkj)
+                  DictManager.instance.search(segment, category, limit: 20),
+              ]).then((lists) {
+                final merged = <String, TagItem>{};
+                for (final rows in lists) {
+                  for (final t in rows) {
+                    merged.putIfAbsent(t.en, () => t);
+                  }
+                }
+                dictSuggestions = merged.values.toList();
                 setSheet(() {});
               });
             }
@@ -3663,10 +3680,7 @@ class _HomePageState extends State<HomePage> {
                                                                                 .isNotEmpty
                                                                             ? t
                                                                                 .source
-                                                                            : DictManager
-                                                                                    .instance.downloaded
-                                                                                ? '对照表'
-                                                                                : '精简',
+                                                                            : '精简',
                                                                         style: const TextStyle(
                                                                             fontSize:
                                                                                 10,
@@ -3970,6 +3984,8 @@ class _SettingsPageState extends State<SettingsPage> {
   final _secure = const FlutterSecureStorage();
   double? _dictProgress;
   String? _dictStatus;
+  double? _ameProgress;
+  String? _ameStatus;
   final _codexUrl = TextEditingController();
   bool _danSaved = false;
   bool _gelSaved = false;
@@ -4052,6 +4068,49 @@ class _SettingsPageState extends State<SettingsPage> {
       }
     } catch (e) {
       if (mounted) setState(() => _dictStatus = '检查失败：$e');
+    }
+  }
+
+  Future<void> _downloadAme() async {
+    setState(() {
+      _ameProgress = 0;
+      _ameStatus = '下载中…';
+    });
+    try {
+      await AmenoriraManager.instance.download((p) {
+        if (mounted) setState(() => _ameProgress = p);
+      });
+      if (mounted) {
+        setState(() {
+          _ameProgress = null;
+          _ameStatus =
+              '已就绪 · ${AmenoriraManager.instance.count} 条标签（中文译名+别名+注释）';
+        });
+        _snack('amenorira 标签库下载完成');
+      }
+    } catch (e) {
+      if (mounted) {
+        setState(() {
+          _ameProgress = null;
+          _ameStatus = '$e';
+        });
+      }
+    }
+  }
+
+  Future<void> _checkAmeUpdate() async {
+    setState(() => _ameStatus = '检查更新中…');
+    try {
+      final has = await AmenoriraManager.instance.checkUpdate();
+      if (!mounted) return;
+      if (has) {
+        setState(() => _ameStatus = '有新版标签库，正在下载…');
+        await _downloadAme();
+      } else {
+        setState(() => _ameStatus = '已是最新版');
+      }
+    } catch (e) {
+      if (mounted) setState(() => _ameStatus = '检查失败：$e');
     }
   }
 
@@ -4572,6 +4631,74 @@ class _SettingsPageState extends State<SettingsPage> {
               ]),
             ])),
             settingDivider,
+            _pad(
+                Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              const Text('amenorira 中文标签库', style: TextStyle(fontSize: 15)),
+              const SizedBox(height: 3),
+              Text(
+                _ameStatus ??
+                    (AmenoriraManager.instance.downloaded
+                        ? '已下载 · ${AmenoriraManager.instance.count} 条标签${AmenoriraManager.instance.downloadedAt != null ? ' · ${AmenoriraManager.instance.downloadedAt!.month}/${AmenoriraManager.instance.downloadedAt!.day} 更新' : ''} · 含别名与注释，离线可用'
+                        : '约 10MB、10 万+ 标签，中文译名详细，含中日英别名与一句注释；对照表条数更多（34 万+）但只有译名'),
+                style: const TextStyle(fontSize: 12, height: 1.4, color: kGray),
+              ),
+              const SizedBox(height: 10),
+              if (_ameProgress != null) ...[
+                LinearProgressIndicator(
+                  value: _ameProgress,
+                  minHeight: 6,
+                  backgroundColor: kCard,
+                  color: kBlue,
+                  borderRadius: BorderRadius.circular(3),
+                ),
+                const SizedBox(height: 8),
+                Text(
+                    _ameProgress! < 0.8
+                        ? '下载中 ${(_ameProgress! * 100).toStringAsFixed(0)}%'
+                        : '解析入库中…',
+                    style: const TextStyle(
+                        fontSize: 11,
+                        color: kGray,
+                        fontFeatures: [FontFeature.tabularFigures()])),
+                const SizedBox(height: 8),
+              ],
+              Row(children: [
+                Expanded(
+                  child: FilledButton(
+                    style: FilledButton.styleFrom(backgroundColor: kBlue),
+                    onPressed: _ameProgress != null ? null : _downloadAme,
+                    child: Text(AmenoriraManager.instance.downloaded
+                        ? '重新下载更新'
+                        : '下载标签库'),
+                  ),
+                ),
+                const SizedBox(width: 10),
+                OutlinedButton(
+                  onPressed: _ameProgress != null ? null : _checkAmeUpdate,
+                  child: const Text('检查更新'),
+                ),
+              ]),
+              const SizedBox(height: 14),
+              const Text('补全词库来源', style: TextStyle(fontSize: 15)),
+              const SizedBox(height: 3),
+              const Text('合并时同名标签优先 amenorira（译名/注释更全）；未下载的来源自动跳过',
+                  style: TextStyle(fontSize: 12, height: 1.4, color: kGray)),
+              const SizedBox(height: 8),
+              DragSegmented<String>(
+                items: const [
+                  ('ffdkj', '对照表'),
+                  ('amenorira', 'amenorira'),
+                  ('both', '合并'),
+                ],
+                selected: _settings.dictSource,
+                onChanged: (v) {
+                  _settings.dictSource = v;
+                  _saveSettings();
+                  setState(() {});
+                },
+              ),
+            ])),
+            settingDivider,
             SettingSwitchRow(
               title: '词库自动更新',
               value: _settings.autoUpdateDict,
@@ -4701,7 +4828,7 @@ class _SettingsPageState extends State<SettingsPage> {
                   contentPadding: EdgeInsets.zero,
                   title: Text('NovelAI 客户端 v0.8.14'),
                   subtitle: Text(
-                      '仓库：github.com/whjwwo/novelai-client\n数据源致谢：ffdkj Danbooru 中英对照表（MIT）、AgIzT NovelAI-Tag 法典（用户自行下载）、Danbooru、Gelbooru'),
+                      '仓库：github.com/whjwwo/novelai-client\n数据源致谢：ffdkj Danbooru 中英对照表（MIT）、amenorira danbooru-tags-data-zh 中文标签库、AgIzT NovelAI-Tag 法典（用户自行下载）、Danbooru、Gelbooru'),
                 ),
               ]),
         ],

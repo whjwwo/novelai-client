@@ -6,9 +6,10 @@ class TagItem {
   final String pinyin;
   final int category;
   final int count;
-  final String source; // '' 内置/对照表；'法典' 用户导入法典词条
+  final String source; // '' 内置精简；'对照表' ffdkj；'amenorira'；'法典'
+  final String note; // amenorira 注释（可空）
   const TagItem(this.en, this.cn, this.pinyin, this.category, this.count,
-      {this.source = ''});
+      {this.source = '', this.note = ''});
   String get initials =>
       pinyin.split(' ').map((s) => s.isEmpty ? '' : s[0]).join();
 }

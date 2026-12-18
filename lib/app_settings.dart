@@ -75,6 +75,9 @@ class AppSettings {
   /// 启用法典补全（已导入时）。
   bool codexEnabled;
 
+  /// 补全词库来源：ffdkj 对照表 / amenorira / both 合并。
+  String dictSource;
+
   /// 高刷新率（120Hz 等设备最高模式）。
   bool highRefreshRate;
 
@@ -108,6 +111,7 @@ class AppSettings {
     this.showCnName = true,
     this.showHeat = true,
     this.codexEnabled = true,
+    this.dictSource = 'both',
     this.highRefreshRate = true,
     this.ambientTint = true,
     this.exportFormat = 'png',
@@ -131,6 +135,7 @@ class AppSettings {
     bool? showCnName,
     bool? showHeat,
     bool? codexEnabled,
+    String? dictSource,
     bool? highRefreshRate,
     bool? ambientTint,
     String? exportFormat,
@@ -153,6 +158,7 @@ class AppSettings {
       showCnName: showCnName ?? this.showCnName,
       showHeat: showHeat ?? this.showHeat,
       codexEnabled: codexEnabled ?? this.codexEnabled,
+      dictSource: dictSource ?? this.dictSource,
       highRefreshRate: highRefreshRate ?? this.highRefreshRate,
       ambientTint: ambientTint ?? this.ambientTint,
       exportFormat: exportFormat ?? this.exportFormat,
@@ -177,6 +183,7 @@ class AppSettings {
         'showCnName': showCnName,
         'showHeat': showHeat,
         'codexEnabled': codexEnabled,
+        'dictSource': dictSource,
         'highRefreshRate': highRefreshRate,
         'ambientTint': ambientTint,
         'exportFormat': exportFormat,
@@ -211,6 +218,9 @@ class AppSettings {
       showCnName: _parseBool(json['showCnName']) ?? defaults.showCnName,
       showHeat: _parseBool(json['showHeat']) ?? defaults.showHeat,
       codexEnabled: _parseBool(json['codexEnabled']) ?? defaults.codexEnabled,
+      dictSource: const ['ffdkj', 'amenorira', 'both'].contains(json['dictSource'])
+          ? json['dictSource'] as String
+          : defaults.dictSource,
       highRefreshRate:
           _parseBool(json['highRefreshRate']) ?? defaults.highRefreshRate,
       ambientTint: _parseBool(json['ambientTint']) ?? defaults.ambientTint,

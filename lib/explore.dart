@@ -12,6 +12,7 @@ import 'app_settings.dart';
 import 'booru.dart';
 import 'drag_select.dart';
 import 'dict.dart';
+import 'amenorira.dart';
 import 'save_export.dart';
 import 'tags.dart';
 
@@ -913,14 +914,21 @@ class _ExplorePageState extends State<ExplorePage> {
       return;
     }
     setState(() => _suggestions = searchTags(seg, null).take(6).toList());
-    DictManager.instance.search(seg, null, limit: 12).then((rows) {
-      if (!mounted || rows.isEmpty) return;
+    final src = SettingsStore.instance.settings.dictSource;
+    Future.wait([
+      if (src != 'ffdkj')
+        AmenoriraManager.instance.search(seg, null, limit: 12),
+      if (src != 'amenorira') DictManager.instance.search(seg, null, limit: 12),
+    ]).then((lists) {
+      if (!mounted) return;
       final merged = <String, TagItem>{};
       for (final t in _suggestions) {
         merged[t.en] = t;
       }
-      for (final t in rows) {
-        merged.putIfAbsent(t.en, () => t);
+      for (final rows in lists) {
+        for (final t in rows) {
+          merged.putIfAbsent(t.en, () => t);
+        }
       }
       setState(() => _suggestions = merged.values.take(6).toList());
     });
@@ -1757,14 +1765,20 @@ class _DetailBodyState extends State<_DetailBody> {
   void initState() {
     super.initState();
     final p = widget.post;
-    DictManager.instance.translate([
+    final allTags = [
       ...p.artistTags,
       ...p.copyrightTags,
       ...p.characterTags,
       ...p.generalTags,
       ...p.metaTags,
-    ]).then((m) {
-      if (mounted) setState(() => _cn = m);
+    ];
+    Future.wait([
+      DictManager.instance.translate(allTags),
+      AmenoriraManager.instance.translate(allTags),
+    ]).then((maps) {
+      if (!mounted) return;
+      // amenorira 译名优先覆盖
+      setState(() => _cn = {...maps[0], ...maps[1]});
     });
   }
 
