@@ -1076,24 +1076,6 @@ class _HomePageState extends State<HomePage> {
                     ),
                   ),
                 ),
-                if (!_immersive && _settings.showHintBar)
-                  Padding(
-                    padding: const EdgeInsets.only(bottom: 2),
-                    child: Container(
-                      padding: const EdgeInsets.symmetric(
-                          horizontal: 14, vertical: 7),
-                      decoration: BoxDecoration(
-                        color: const Color(0xC71D1D1F),
-                        borderRadius: BorderRadius.circular(99),
-                        boxShadow: AppShadow.sm,
-                      ),
-                      child: const Text('滑图翻历史 · 长按圆点拖动选图 · 点图沉浸',
-                          style: TextStyle(
-                              fontSize: 11.5,
-                              letterSpacing: 0.12,
-                              color: Color(0xFFF5F5F7))),
-                    ),
-                  ),
                 if (!_immersive) _infoRow(),
                 if (!_immersive && _settings.showDots)
                   ValueListenableBuilder<double>(
@@ -4328,16 +4310,6 @@ class _SettingsPageState extends State<SettingsPage> {
               value: _settings.showQuota,
               onChanged: (v) {
                 _settings.showQuota = v;
-                _saveSettings();
-              },
-            ),
-            settingDivider,
-            SettingSwitchRow(
-              title: '操作提示条',
-              subtitle: '主页图片下方显示手势提示',
-              value: _settings.showHintBar,
-              onChanged: (v) {
-                _settings.showHintBar = v;
                 _saveSettings();
               },
             ),
