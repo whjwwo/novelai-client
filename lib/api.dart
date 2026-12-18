@@ -306,32 +306,45 @@ class NovelAiApi {
 }
 
 /// 从 NovelAI 返回的 zip 里取出第一张图（stored / deflate）。
+/// 必须走中央目录：流式 zip 的本地头带 data descriptor 时
+/// compSize=0，按本地头读会解出 0 字节空图（主页空白的根因）。
 Uint8List extractFirstFromZip(Uint8List zip) {
   final data = ByteData.sublistView(zip);
-  var offset = 0;
-  while (offset + 30 <= zip.length) {
-    final sig = data.getUint32(offset, Endian.little);
-    if (sig != 0x04034b50) break; // PK\x03\x04
-    final method = data.getUint16(offset + 8, Endian.little);
-    final compSize = data.getUint32(offset + 18, Endian.little);
-    final nameLen = data.getUint16(offset + 26, Endian.little);
-    final extraLen = data.getUint16(offset + 28, Endian.little);
-    final nameStart = offset + 30;
-    final name = utf8.decode(
-        zip.sublist(nameStart, nameStart + nameLen),
-        allowMalformed: true);
-    final contentStart = nameStart + nameLen + extraLen;
-    final content = zip.sublist(contentStart, contentStart + compSize);
-    if (!name.endsWith('/')) {
-      if (method == 0) return Uint8List.fromList(content);
-      if (method == 8) {
-        final decoded = ZLibDecoder(raw: true).convert(content);
-        return Uint8List.fromList(decoded);
+  // 找 EOCD（PK\x05\x06），从尾部向前扫
+  var eocd = -1;
+  for (var i = zip.length - 22; i >= 0 && i >= zip.length - 22 - 65536; i--) {
+    if (data.getUint32(i, Endian.little) == 0x06054b50) { eocd = i; break; }
+  }
+  if (eocd >= 0) {
+    final count = data.getUint16(eocd + 10, Endian.little);
+    var off = data.getUint32(eocd + 16, Endian.little);
+    for (var n = 0; n < count && off + 46 <= zip.length; n++) {
+      if (data.getUint32(off, Endian.little) != 0x02014b50) break;
+      final method = data.getUint16(off + 10, Endian.little);
+      final compSize = data.getUint32(off + 20, Endian.little);
+      final nameLen = data.getUint16(off + 28, Endian.little);
+      final extraLen = data.getUint16(off + 30, Endian.little);
+      final commentLen = data.getUint16(off + 32, Endian.little);
+      final localOff = data.getUint32(off + 42, Endian.little);
+      final name = utf8.decode(
+          zip.sublist(off + 46, off + 46 + nameLen), allowMalformed: true);
+      if (!name.endsWith('/') && compSize > 0) {
+        final lNameLen = data.getUint16(localOff + 26, Endian.little);
+        final lExtraLen = data.getUint16(localOff + 28, Endian.little);
+        final contentStart = localOff + 30 + lNameLen + lExtraLen;
+        final content = zip.sublist(contentStart, contentStart + compSize);
+        final out = method == 0
+            ? Uint8List.fromList(content)
+            : method == 8
+                ? Uint8List.fromList(ZLibDecoder(raw: true).convert(content))
+                : throw Exception('不支持的 zip 压缩方式 $method');
+        AppLog.instance.info('生成', 'zip 解包 $name 方法=$method 压缩=$compSize 解出=${out.length} 字节');
+        return out;
       }
-      throw Exception('不支持的 zip 压缩方式 $method');
+      off += 46 + nameLen + extraLen + commentLen;
     }
-    offset = contentStart + compSize;
   }
   // 不是 zip 时按原始图片字节处理
+  AppLog.instance.warn('生成', '返回内容无 zip 中央目录，按原始字节处理 ${zip.length} 字节');
   return zip;
 }

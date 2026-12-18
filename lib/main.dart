@@ -42,7 +42,7 @@ void main() {
   runZonedGuarded(() async {
     WidgetsFlutterBinding.ensureInitialized();
     await AppLog.instance.init();
-    AppLog.instance.info('启动', 'NovelAI 客户端 v0.8.5 启动');
+    AppLog.instance.info('启动', 'NovelAI 客户端 v0.8.6 启动');
     FlutterError.onError = (details) {
       AppLog.instance.error('异常', 'FlutterError: ${details.exceptionAsString()}');
       FlutterError.presentError(details);
@@ -526,7 +526,11 @@ class _HomePageState extends State<HomePage> {
         await dir.create(recursive: true);
         final file = File(
             '${dir.path}/${DateTime.now().millisecondsSinceEpoch}_$i.png');
-        await file.writeAsBytes(bytes);
+        if (bytes.length < 1024) {
+          throw Exception('生成返回图片数据异常（${bytes.length} 字节），未保存');
+        }
+        await file.writeAsBytes(bytes, flush: true);
+        AppLog.instance.info('生成', '图片已保存 ${file.path} ${bytes.length} 字节');
         final img = GenImage(
           path: file.path,
           prompt: _prompt.text,
@@ -752,7 +756,24 @@ class _HomePageState extends State<HomePage> {
                                   child: ClipRRect(
                                     borderRadius: BorderRadius.circular(20),
                                     child: Image.file(File(img.path),
-                                        fit: BoxFit.contain, cacheWidth: 1080),
+                                        fit: BoxFit.contain,
+                                        cacheWidth: 1080,
+                                        errorBuilder: (c, e, st) {
+                                          AppLog.instance.error('主页',
+                                              '图片加载失败 ${img.path} $e');
+                                          return Container(
+                                            width: 260,
+                                            height: 340,
+                                            color: kCard,
+                                            alignment: Alignment.center,
+                                            padding: const EdgeInsets.all(24),
+                                            child: const Text(
+                                                '这张图片文件损坏或为空\n重新生成一张即可\n详情见设置→日志',
+                                                textAlign: TextAlign.center,
+                                                style: TextStyle(
+                                                    color: kGray, fontSize: 14)),
+                                          );
+                                        }),
                                   ),
                                 ),
                               ),
@@ -818,7 +839,11 @@ class _HomePageState extends State<HomePage> {
       padding: const EdgeInsets.fromLTRB(14, 12, 14, 0),
       child: Row(
         children: [
-          _capsule(
+          Flexible(
+            child: FittedBox(
+              fit: BoxFit.scaleDown,
+              alignment: Alignment.centerLeft,
+              child: _capsule(
             onTap: _pickModel,
             child: Row(mainAxisSize: MainAxisSize.min, children: [
               Text(_model.label,
@@ -830,10 +855,15 @@ class _HomePageState extends State<HomePage> {
               const Icon(Icons.keyboard_arrow_down,
                   size: 14, color: AppColors.ink3),
             ]),
+              ),
+            ),
           ),
           const SizedBox(width: 6),
           if (_model.isV5 && _settings.showQuota)
-            _capsule(
+            Flexible(
+              child: FittedBox(
+                fit: BoxFit.scaleDown,
+                child: _capsule(
               onTap: _openAccount,
               child: sub == null
                   ? const Text('V5 —',
@@ -890,9 +920,14 @@ class _HomePageState extends State<HomePage> {
                         ),
                       ],
                     ),
+                ),
+              ),
             ),
           const SizedBox(width: 6),
-          _capsule(
+          Flexible(
+            child: FittedBox(
+              fit: BoxFit.scaleDown,
+              child: _capsule(
             onTap: _openAccount,
             child: Row(mainAxisSize: MainAxisSize.min, children: [
               const Icon(Icons.auto_awesome, size: 13, color: kBlue),
@@ -932,8 +967,10 @@ class _HomePageState extends State<HomePage> {
                 ),
               ],
             ]),
+              ),
+            ),
           ),
-          const Spacer(),
+          const SizedBox(width: 6),
           GestureDetector(
             onTap: _openSettings,
             child: const Frosted(
@@ -972,7 +1009,7 @@ class _HomePageState extends State<HomePage> {
             child: Text(
               _currentImage == null
                   ? '创作'
-                  : '${_currentImage!.kind} · ${_currentImage!.model.replaceAll('nai-diffusion-', '').replaceAll('-', ' ')}',
+                  : '${_currentImage!.kind} · ${_currentImage!.modelLabel}',
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
               style: const TextStyle(
@@ -4084,7 +4121,7 @@ class _SettingsPageState extends State<SettingsPage> {
           _section('关于', innerPadding: const EdgeInsets.fromLTRB(16, 14, 16, 14), children: [
             const ListTile(
               contentPadding: EdgeInsets.zero,
-              title: Text('NovelAI 客户端 v0.8.5'),
+              title: Text('NovelAI 客户端 v0.8.6'),
               subtitle: Text(
                   '仓库：github.com/whjwwo/novelai-client\n数据源致谢：ffdkj Danbooru 中英对照表（MIT）、AgIzT NovelAI-Tag 法典（用户自行下载）、Danbooru、Gelbooru'),
             ),

@@ -124,7 +124,13 @@ class _StatsPageState extends State<StatsPage> {
       return m;
     }
 
-    final modelDist = dist((r) => r.model.replaceAll('nai-diffusion-', ''));
+    final modelDist = dist((r) => switch (r.model) {
+          'nai-diffusion-5-full' => 'V5 Full',
+          'nai-diffusion-5-curated' => 'V5 Curated',
+          'nai-diffusion-4-5-full' => 'V4.5 Full',
+          'nai-diffusion-4-5-curated' => 'V4.5 Curated',
+          _ => r.model,
+        });
     final featureDist = dist((r) => r.feature);
 
     // 亮点
