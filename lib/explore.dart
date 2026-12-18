@@ -1146,7 +1146,7 @@ class _ExplorePageState extends State<ExplorePage> {
           ),
         Expanded(child: _body(shown)),
         ]),
-        // 搜索补全悬浮层：紧贴搜索框下沿，不挤压下方内容
+        // 搜索补全悬浮层：紧贴搜索框下沿浮动，不挤压下方内容
         if (_suggestions.isNotEmpty)
           Positioned(
             top: 96,
