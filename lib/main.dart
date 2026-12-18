@@ -49,7 +49,7 @@ void main() {
   runZonedGuarded(() async {
     WidgetsFlutterBinding.ensureInitialized();
     await AppLog.instance.init();
-    AppLog.instance.info('启动', 'NovelAI 客户端 v0.8.21 启动');
+    AppLog.instance.info('启动', 'NovelAI 客户端 v0.8.22 启动');
     _startFrameMonitor();
     FlutterError.onError = (details) {
       AppLog.instance
@@ -392,6 +392,204 @@ class _ModelPickerPanelState extends State<_ModelPickerPanel> {
   }
 }
 
+/// 生成尺寸选项：主页分辨率快捷小窗与参数页共用同一份数据，切换即同步。
+class SizeOption {
+  final String label;
+  final int width;
+  final int height;
+  const SizeOption(this.label, this.width, this.height);
+  String get dims => '$width×$height';
+  bool get inQuota => width * height <= 1100000;
+  String get note => inQuota ? 'V5 额度内' : '大图 · 扣 Anlas';
+}
+
+const List<SizeOption> kSizeOptions = [
+  SizeOption('竖', 832, 1216),
+  SizeOption('横', 1216, 832),
+  SizeOption('方', 1024, 1024),
+  SizeOption('长', 832, 1536),
+  SizeOption('大竖', 1024, 1536),
+  SizeOption('大横', 1536, 1024),
+];
+
+/// 分辨率选择悬浮小窗：锚定主页右下分辨率文字上方弹出，
+/// 点选即切换；长按上下拖动可预览切换（与模型小窗同一语言）。
+class _SizePickerPanel extends StatefulWidget {
+  final int width;
+  final int height;
+  const _SizePickerPanel({required this.width, required this.height});
+  @override
+  State<_SizePickerPanel> createState() => _SizePickerPanelState();
+}
+
+class _SizePickerPanelState extends State<_SizePickerPanel> {
+  static const double _rowH = 44;
+  int? _preview;
+  double _dragStartY = 0;
+  int _dragStartIndex = 0;
+
+  int get _currentIndex => kSizeOptions
+      .indexWhere((s) => s.width == widget.width && s.height == widget.height);
+
+  void _onLongPressStart(LongPressStartDetails d) {
+    _dragStartY = d.localPosition.dy;
+    _dragStartIndex = _currentIndex < 0 ? 0 : _currentIndex;
+    setState(() => _preview = _dragStartIndex);
+    HapticFeedback.selectionClick();
+  }
+
+  void _onLongPressMove(LongPressMoveUpdateDetails d) {
+    final delta = ((d.localPosition.dy - _dragStartY) / _rowH).round();
+    final idx = (_dragStartIndex + delta).clamp(0, kSizeOptions.length - 1);
+    if (idx != _preview) {
+      setState(() => _preview = idx);
+      HapticFeedback.selectionClick();
+    }
+  }
+
+  void _onLongPressEnd(LongPressEndDetails d) {
+    final idx = _preview;
+    setState(() => _preview = null);
+    if (idx != null) Navigator.pop(context, kSizeOptions[idx]);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Frosted(
+      blur: 6,
+      color: const Color(0xF5FFFFFF),
+      borderRadius: BorderRadius.circular(AppRadius.panel),
+      border: Border.all(color: const Color(0x8CFFFFFF), width: 0.5),
+      shadows: AppShadow.lg,
+      child: Material(
+        type: MaterialType.transparency,
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(6, 8, 6, 6),
+          child: Column(mainAxisSize: MainAxisSize.min, children: [
+            const Padding(
+              padding: EdgeInsets.fromLTRB(10, 0, 10, 6),
+              child: Row(children: [
+                Text('生成分辨率',
+                    style: TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w600,
+                        letterSpacing: 0.6,
+                        color: AppColors.ink2)),
+              ]),
+            ),
+            GestureDetector(
+              onLongPressStart: _onLongPressStart,
+              onLongPressMoveUpdate: _onLongPressMove,
+              onLongPressEnd: _onLongPressEnd,
+              child: Column(mainAxisSize: MainAxisSize.min, children: [
+                for (var i = 0; i < kSizeOptions.length; i++) ...[
+                  if (i > 0)
+                    const Padding(
+                      padding: EdgeInsets.only(left: 44),
+                      child: Divider(
+                          height: 0.5,
+                          thickness: 0.5,
+                          color: AppColors.separator),
+                    ),
+                  _row(i),
+                ],
+              ]),
+            ),
+          ]),
+        ),
+      ),
+    );
+  }
+
+  Widget _row(int i) {
+    final s = kSizeOptions[i];
+    final selected = s.width == widget.width && s.height == widget.height;
+    final previewing = _preview == i;
+    final highlighted = previewing || (_preview == null && selected);
+    // 比例小图示：按真实宽高比缩进 22×22 框
+    final ratio = s.width / s.height;
+    final gw = ratio >= 1 ? 22.0 : 22.0 * ratio;
+    final gh = ratio >= 1 ? 22.0 / ratio : 22.0;
+    return GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onTap: () => Navigator.pop(context, s),
+      child: AnimatedContainer(
+        duration: const Duration(milliseconds: 180),
+        curve: AppMotion.ease,
+        height: _rowH,
+        padding: const EdgeInsets.symmetric(horizontal: 10),
+        decoration: BoxDecoration(
+          color: highlighted
+              ? AppColors.blue.withOpacity(previewing ? 0.14 : 0.08)
+              : Colors.transparent,
+          borderRadius: BorderRadius.circular(13),
+        ),
+        child: Row(children: [
+          SizedBox(
+            width: 24,
+            child: Center(
+              child: Container(
+                width: gw,
+                height: gh,
+                decoration: BoxDecoration(
+                  color: highlighted
+                      ? AppColors.blue.withOpacity(0.18)
+                      : AppColors.fill,
+                  borderRadius: BorderRadius.circular(3),
+                  border: Border.all(
+                      color: highlighted
+                          ? AppColors.blue.withOpacity(0.55)
+                          : AppColors.ink3.withOpacity(0.5),
+                      width: 1),
+                ),
+              ),
+            ),
+          ),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Row(children: [
+              Text(s.label,
+                  style: TextStyle(
+                      fontSize: 14.5,
+                      fontWeight: FontWeight.w600,
+                      letterSpacing: -0.2,
+                      color: highlighted ? AppColors.blueDeep : AppColors.ink)),
+              const SizedBox(width: 8),
+              Text(s.dims,
+                  style: const TextStyle(
+                      fontSize: 12.5,
+                      color: AppColors.ink2,
+                      fontFeatures: [FontFeature.tabularFigures()])),
+            ]),
+          ),
+          Text(s.note,
+              style: TextStyle(
+                  fontSize: 11,
+                  color: s.inQuota ? AppColors.ink3 : AppColors.orange)),
+          const SizedBox(width: 8),
+          AnimatedScale(
+            scale: selected ? 1 : 0.6,
+            duration: const Duration(milliseconds: 220),
+            curve: AppMotion.fluidSpring,
+            child: AnimatedOpacity(
+              opacity: selected ? 1 : 0,
+              duration: const Duration(milliseconds: 160),
+              child: Container(
+                width: 21,
+                height: 21,
+                decoration: const BoxDecoration(
+                    color: AppColors.blue, shape: BoxShape.circle),
+                child: const Icon(Icons.check_rounded,
+                    size: 14, color: Colors.white),
+              ),
+            ),
+          ),
+        ]),
+      ),
+    );
+  }
+}
+
 /// 权重高亮编辑控制器：1.3::text:: 段落显示蓝色。
 /// 画师名粘连检测：artist:xxx 后紧跟 :: 或 , 且名字含数字/下划线/连字符/括号
 /// 等易粘连字符时，NAI 可能识别异常（出鬼图），名字后需补空格。
@@ -482,6 +680,7 @@ class _HomePageState extends State<HomePage> {
 
   ModelOption _model = kModels.first;
   final GlobalKey _modelCapsuleKey = GlobalKey();
+  final GlobalKey _resolutionKey = GlobalKey();
   final _prompt = HighlightController(
       text:
           '1girl, solo, long silver hair, red eyes, white dress, looking at viewer, upper body, candlelight, warm rim light, detailed face');
@@ -1557,12 +1756,29 @@ class _HomePageState extends State<HomePage> {
                   size: 14, color: _seedLocked ? kBlue : AppColors.ink3),
             ),
           ),
-          const SizedBox(width: 12),
-          Text('$_width×$_height',
-              style: const TextStyle(
-                  fontSize: 11,
-                  color: kGray,
-                  fontFeatures: [FontFeature.tabularFigures()])),
+          const SizedBox(width: 8),
+          // 分辨率快捷切换：点文字锚定弹出小窗，生成时免进参数页
+          Pressable(
+            key: _resolutionKey,
+            onTap: _pickSize,
+            child: Container(
+              padding: const EdgeInsets.fromLTRB(8, 3, 5, 3),
+              decoration: BoxDecoration(
+                color: AppColors.fill,
+                borderRadius: BorderRadius.circular(99),
+              ),
+              child: Row(mainAxisSize: MainAxisSize.min, children: [
+                Text('$_width×$_height',
+                    style: const TextStyle(
+                        fontSize: 11,
+                        fontWeight: FontWeight.w600,
+                        color: kInk,
+                        fontFeatures: [FontFeature.tabularFigures()])),
+                const Icon(Icons.unfold_more_rounded,
+                    size: 13, color: AppColors.ink3),
+              ]),
+            ),
+          ),
         ],
       ),
     );
@@ -2664,38 +2880,264 @@ class _HomePageState extends State<HomePage> {
     }
   }
 
+  Future<void> _pickSize() async {
+    // 锚点：右下分辨率胶囊，小窗从其上方流体长出（右对齐）
+    final box =
+        _resolutionKey.currentContext?.findRenderObject() as RenderBox?;
+    final media = MediaQuery.of(context);
+    Rect anchor = Rect.fromLTWH(
+        media.size.width - 110, media.size.height - 180, 96, 24);
+    if (box != null && box.hasSize) {
+      anchor = box.localToGlobal(Offset.zero) & box.size;
+    }
+    final panelW = (media.size.width - 28).clamp(248.0, 288.0);
+    final left =
+        (anchor.right - panelW).clamp(14.0, media.size.width - panelW - 14);
+    final bottom = media.size.height - anchor.top + 10;
+    final alignX =
+        (((anchor.center.dx - left) / panelW) * 2 - 1).clamp(-1.0, 1.0);
+    final picked = await showGeneralDialog<SizeOption>(
+      context: context,
+      barrierDismissible: true,
+      barrierLabel: '关闭分辨率选择',
+      barrierColor: AppColors.ink.withOpacity(0.10),
+      transitionDuration: const Duration(milliseconds: 340),
+      transitionBuilder: (context, anim, secondary, child) {
+        final curved =
+            CurvedAnimation(parent: anim, curve: AppMotion.fluidSpring);
+        return FadeTransition(
+          opacity: CurvedAnimation(parent: anim, curve: AppMotion.ease),
+          child: SlideTransition(
+            position:
+                Tween<Offset>(begin: const Offset(0, 0.03), end: Offset.zero)
+                    .animate(curved),
+            child: ScaleTransition(
+              scale: Tween<double>(begin: 0.92, end: 1).animate(curved),
+              alignment: Alignment(alignX, 1),
+              child: child,
+            ),
+          ),
+        );
+      },
+      pageBuilder: (context, anim, secondary) => Stack(children: [
+        Positioned(
+          left: left,
+          bottom: bottom,
+          width: panelW,
+          child: _SizePickerPanel(width: _width, height: _height),
+        ),
+      ]),
+    );
+    if (picked != null &&
+        (picked.width != _width || picked.height != _height)) {
+      // 同步参数页与成本预估：三者都读 _width/_height 同一状态
+      setState(() {
+        _width = picked.width;
+        _height = picked.height;
+      });
+      HapticFeedback.selectionClick();
+      _toast('分辨率 ${picked.label} ${picked.dims}');
+    }
+  }
+
   Future<void> _editSeed() async {
     final controller = TextEditingController(text: '$_seed');
-    final result = await showDialog<int>(
+    controller.selection =
+        TextSelection(baseOffset: 0, extentOffset: controller.text.length);
+    final result = await showGeneralDialog<int>(
       context: context,
-      builder: (context) => AlertDialog(
-        title: const Text('种子'),
-        content: TextField(
-          controller: controller,
-          keyboardType: TextInputType.number,
-          decoration: const InputDecoration(labelText: '种子数值'),
+      barrierDismissible: true,
+      barrierLabel: '关闭种子设置',
+      barrierColor: AppColors.ink.withOpacity(0.18),
+      transitionDuration: const Duration(milliseconds: 320),
+      transitionBuilder: (context, anim, secondary, child) {
+        final curved =
+            CurvedAnimation(parent: anim, curve: AppMotion.fluidSpring);
+        return FadeTransition(
+          opacity: CurvedAnimation(parent: anim, curve: AppMotion.ease),
+          child: ScaleTransition(
+            scale: Tween<double>(begin: 0.94, end: 1).animate(curved),
+            child: child,
+          ),
+        );
+      },
+      pageBuilder: (context, anim, secondary) => Center(
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 36),
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 320),
+            child: Frosted(
+              blur: 6,
+              color: const Color(0xF7FFFFFF),
+              borderRadius: BorderRadius.circular(AppRadius.panel),
+              border: Border.all(color: const Color(0x8CFFFFFF), width: 0.5),
+              shadows: AppShadow.lg,
+              child: Material(
+                type: MaterialType.transparency,
+                child: StatefulBuilder(builder: (context, setLocal) {
+                  final valid =
+                      int.tryParse(controller.text.trim()) != null;
+                  Widget ghostBtn(IconData icon, String label,
+                      VoidCallback onTap) {
+                    return Pressable(
+                      onTap: onTap,
+                      child: Container(
+                        height: 36,
+                        padding: const EdgeInsets.symmetric(horizontal: 12),
+                        decoration: BoxDecoration(
+                          color: AppColors.fill,
+                          borderRadius: BorderRadius.circular(99),
+                        ),
+                        child: Row(mainAxisSize: MainAxisSize.min, children: [
+                          Icon(icon, size: 15, color: AppColors.ink2),
+                          const SizedBox(width: 5),
+                          Text(label,
+                              style: const TextStyle(
+                                  fontSize: 13,
+                                  fontWeight: FontWeight.w600,
+                                  color: AppColors.ink)),
+                        ]),
+                      ),
+                    );
+                  }
+
+                  return Padding(
+                    padding: const EdgeInsets.fromLTRB(18, 16, 18, 16),
+                    child: Column(mainAxisSize: MainAxisSize.min, children: [
+                      Row(children: [
+                        const Text('种子',
+                            style: TextStyle(
+                                fontSize: 16,
+                                fontWeight: FontWeight.w700,
+                                letterSpacing: -0.2,
+                                color: AppColors.ink)),
+                        const SizedBox(width: 8),
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 7, vertical: 2),
+                          decoration: BoxDecoration(
+                            color: _seedLocked
+                                ? AppColors.blue.withOpacity(0.10)
+                                : AppColors.fill,
+                            borderRadius: BorderRadius.circular(99),
+                          ),
+                          child: Row(mainAxisSize: MainAxisSize.min, children: [
+                            Icon(
+                                _seedLocked
+                                    ? Icons.lock_rounded
+                                    : Icons.lock_open_rounded,
+                                size: 11,
+                                color: _seedLocked
+                                    ? AppColors.blue
+                                    : AppColors.ink3),
+                            const SizedBox(width: 3),
+                            Text(_seedLocked ? '已锁定' : '未锁定',
+                                style: TextStyle(
+                                    fontSize: 11,
+                                    fontWeight: FontWeight.w600,
+                                    color: _seedLocked
+                                        ? AppColors.blue
+                                        : AppColors.ink2)),
+                          ]),
+                        ),
+                        const Spacer(),
+                        Pressable(
+                          onTap: () => Navigator.pop(context),
+                          child: Container(
+                            width: 28,
+                            height: 28,
+                            decoration: const BoxDecoration(
+                                color: AppColors.fill, shape: BoxShape.circle),
+                            child: const Icon(Icons.close_rounded,
+                                size: 15, color: AppColors.ink2),
+                          ),
+                        ),
+                      ]),
+                      const SizedBox(height: 12),
+                      TextField(
+                        controller: controller,
+                        autofocus: true,
+                        keyboardType: TextInputType.number,
+                        textAlign: TextAlign.center,
+                        style: const TextStyle(
+                            fontSize: 19,
+                            fontWeight: FontWeight.w700,
+                            letterSpacing: 0.6,
+                            color: AppColors.ink,
+                            fontFeatures: [FontFeature.tabularFigures()]),
+                        onChanged: (_) => setLocal(() {}),
+                        onSubmitted: (v) {
+                          final parsed = int.tryParse(v.trim());
+                          if (parsed != null) Navigator.pop(context, parsed);
+                        },
+                        decoration: InputDecoration(
+                          filled: true,
+                          fillColor: AppColors.fill,
+                          isDense: true,
+                          contentPadding: const EdgeInsets.symmetric(
+                              horizontal: 14, vertical: 13),
+                          border: OutlineInputBorder(
+                            borderRadius: BorderRadius.circular(14),
+                            borderSide: BorderSide.none,
+                          ),
+                          focusedBorder: OutlineInputBorder(
+                            borderRadius: BorderRadius.circular(14),
+                            borderSide: BorderSide(
+                                color: AppColors.blue.withOpacity(0.55),
+                                width: 1.2),
+                          ),
+                        ),
+                      ),
+                      const SizedBox(height: 12),
+                      Row(children: [
+                        ghostBtn(Icons.copy_rounded, '复制', () {
+                          Clipboard.setData(
+                              ClipboardData(text: controller.text.trim()));
+                          showTopToast(context, '种子已复制');
+                        }),
+                        const SizedBox(width: 8),
+                        ghostBtn(Icons.casino_rounded, '随机', () {
+                          controller.text =
+                              '${_random.nextInt(4294967295)}';
+                          controller.selection = TextSelection(
+                              baseOffset: 0,
+                              extentOffset: controller.text.length);
+                          HapticFeedback.selectionClick();
+                          setLocal(() {});
+                        }),
+                        const Spacer(),
+                        Pressable(
+                          onTap: valid
+                              ? () => Navigator.pop(context,
+                                  int.parse(controller.text.trim()))
+                              : null,
+                          child: AnimatedContainer(
+                            duration: const Duration(milliseconds: 180),
+                            height: 38,
+                            padding:
+                                const EdgeInsets.symmetric(horizontal: 22),
+                            decoration: BoxDecoration(
+                              color: valid
+                                  ? AppColors.blue
+                                  : AppColors.ink3.withOpacity(0.45),
+                              borderRadius: BorderRadius.circular(99),
+                            ),
+                            alignment: Alignment.center,
+                            child: const Text('确定',
+                                style: TextStyle(
+                                    fontSize: 14,
+                                    fontWeight: FontWeight.w700,
+                                    color: Colors.white)),
+                          ),
+                        ),
+                      ]),
+                    ]),
+                  );
+                }),
+              ),
+            ),
+          ),
         ),
-        actions: [
-          TextButton(
-            onPressed: () {
-              Clipboard.setData(ClipboardData(text: controller.text.trim()));
-              showTopToast(context, '种子已复制');
-            },
-            child: const Text('复制'),
-          ),
-          TextButton(
-            onPressed: () =>
-                Navigator.pop(context, _random.nextInt(4294967295)),
-            child: const Text('随机'),
-          ),
-          TextButton(
-              onPressed: () => Navigator.pop(context), child: const Text('取消')),
-          FilledButton(
-            onPressed: () =>
-                Navigator.pop(context, int.tryParse(controller.text.trim())),
-            child: const Text('确定'),
-          ),
-        ],
       ),
     );
     if (result != null) {
@@ -4194,31 +4636,19 @@ class _HomePageState extends State<HomePage> {
       children: [
         const Text('尺寸', style: labelStyle),
         const SizedBox(height: 7),
-        chipRow([
-          chip('竖 832×1216', _width == 832 && _height == 1216,
-              () => update(() {
-                    _width = 832;
-                    _height = 1216;
-                  })),
-          chip('横 1216×832', _width == 1216 && _height == 832,
-              () => update(() {
-                    _width = 1216;
-                    _height = 832;
-                  })),
-        ]),
-        const SizedBox(height: 7),
-        chipRow([
-          chip('方 1024×1024', _width == 1024 && _height == 1024,
-              () => update(() {
-                    _width = 1024;
-                    _height = 1024;
-                  })),
-          chip('长 832×1536', _width == 832 && _height == 1536,
-              () => update(() {
-                    _width = 832;
-                    _height = 1536;
-                  })),
-        ]),
+        // 与主页分辨率快捷小窗共用 kSizeOptions，任一处切换另一处同步
+        for (var r = 0; r < kSizeOptions.length; r += 2) ...[
+          if (r > 0) const SizedBox(height: 7),
+          chipRow([
+            for (final s in kSizeOptions.skip(r).take(2))
+              chip('${s.label} ${s.dims}',
+                  _width == s.width && _height == s.height,
+                  () => update(() {
+                        _width = s.width;
+                        _height = s.height;
+                      })),
+          ]),
+        ],
         const SizedBox(height: 16),
         sliderRow(
           '步数',
