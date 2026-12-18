@@ -76,6 +76,9 @@ class AppSettings {
   /// 高刷新率（120Hz 等设备最高模式）。
   bool highRefreshRate;
 
+  /// 界面感知图片色调（氛围呼吸）。
+  bool ambientTint;
+
   AppSettings({
     this.cancelMode = CancelMode.tap,
     this.autoCollapseSheet = false,
@@ -92,6 +95,7 @@ class AppSettings {
     this.showHeat = true,
     this.codexEnabled = true,
     this.highRefreshRate = true,
+    this.ambientTint = true,
   });
 
   AppSettings copyWith({
@@ -110,6 +114,7 @@ class AppSettings {
     bool? showHeat,
     bool? codexEnabled,
     bool? highRefreshRate,
+    bool? ambientTint,
   }) {
     return AppSettings(
       cancelMode: cancelMode ?? this.cancelMode,
@@ -127,6 +132,7 @@ class AppSettings {
       showHeat: showHeat ?? this.showHeat,
       codexEnabled: codexEnabled ?? this.codexEnabled,
       highRefreshRate: highRefreshRate ?? this.highRefreshRate,
+      ambientTint: ambientTint ?? this.ambientTint,
     );
   }
 
@@ -146,6 +152,7 @@ class AppSettings {
         'showHeat': showHeat,
         'codexEnabled': codexEnabled,
         'highRefreshRate': highRefreshRate,
+        'ambientTint': ambientTint,
       };
 
   /// 容错解析：缺字段、类型不对、枚举名不认识都回落到该字段的默认值，
@@ -175,6 +182,8 @@ class AppSettings {
       codexEnabled: _parseBool(json['codexEnabled']) ?? defaults.codexEnabled,
       highRefreshRate:
           _parseBool(json['highRefreshRate']) ?? defaults.highRefreshRate,
+      ambientTint:
+          _parseBool(json['ambientTint']) ?? defaults.ambientTint,
     );
   }
 

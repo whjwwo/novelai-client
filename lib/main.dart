@@ -14,6 +14,7 @@ import 'package:path_provider/path_provider.dart';
 import 'package:share_plus/share_plus.dart';
 
 import 'accounts.dart';
+import 'ambient.dart';
 import 'app_log.dart';
 import 'api.dart';
 import 'app_settings.dart';
@@ -42,7 +43,7 @@ void main() {
   runZonedGuarded(() async {
     WidgetsFlutterBinding.ensureInitialized();
     await AppLog.instance.init();
-    AppLog.instance.info('启动', 'NovelAI 客户端 v0.8.7 启动');
+    AppLog.instance.info('启动', 'NovelAI 客户端 v0.8.8 启动');
     FlutterError.onError = (details) {
       AppLog.instance.error('异常', 'FlutterError: ${details.exceptionAsString()}');
       FlutterError.presentError(details);
@@ -425,6 +426,10 @@ class _HomePageState extends State<HomePage> {
   int _genStep = 0;
   Timer? _genTimer;
   bool _genDoneFlash = false;
+  // 界面感知图片：当前氛围色调 + 凝聚动画触发序号
+  Color _ambient = AmbientTone.neutral;
+  String? _ambientPath;
+  int _coalesceKey = 0;
   bool _funcOpen = false;
   bool _immersive = false;
   Img2ImgConfig? _img2img;
@@ -487,6 +492,7 @@ class _HomePageState extends State<HomePage> {
       } catch (_) {}
     }
     if (mounted) setState(() {});
+    _updateAmbient();
     AppLog.instance.info('账户', '已加载 ${AccountManager.instance.accounts.length} 个账号，当前「${AccountManager.instance.active?.name ?? '无'}」');
     _refreshAllSubs();
   }
@@ -725,7 +731,10 @@ class _HomePageState extends State<HomePage> {
           _images.add(img);
           _current = _images.length - 1;
           _genStep = _steps;
+          _coalesceKey++;
         });
+        _ambientPath = null;
+        _updateAmbient();
         await _saveIndex();
       } catch (e) {
         _genTimer?.cancel();
@@ -845,12 +854,32 @@ class _HomePageState extends State<HomePage> {
     }
   }
 
+  /// 提取当前图色调并平滑过渡氛围（切图/生成完成时调用）。
+  void _updateAmbient() {
+    final img = _currentImage;
+    if (!_settings.ambientTint || img == null) {
+      if (_ambient != AmbientTone.neutral && mounted) {
+        setState(() => _ambient = AmbientTone.neutral);
+      }
+      _ambientPath = null;
+      return;
+    }
+    if (_ambientPath == img.path) return;
+    _ambientPath = img.path;
+    AmbientTone.extract(img.path).then((tone) {
+      if (mounted && _ambientPath == img.path) {
+        setState(() => _ambient = tone);
+      }
+    });
+  }
+
   void _selectImage(int index) {
     if (_images.isEmpty) return;
     setState(() {
       _current = index.clamp(0, _images.length - 1);
       if (!_seedLocked) _seed = _images[_current].seed;
     });
+    _updateAmbient();
   }
 
   @override
@@ -872,11 +901,26 @@ class _HomePageState extends State<HomePage> {
                     ),
                   ),
           ),
-          Positioned.fill(child: Container(color: Colors.white.withOpacity(0.5))),
+          Positioned.fill(
+            child: AnimatedContainer(
+              duration: const Duration(milliseconds: 600),
+              curve: AppMotion.ease,
+              color: AmbientTone.wash(_ambient),
+            ),
+          ),
           SafeArea(
             child: Column(
               children: [
-                if (!_immersive) RepaintBoundary(child: _topBar()),
+                if (!_immersive)
+                  RepaintBoundary(
+                    child: TweenAnimationBuilder<Color?>(
+                      tween: ColorTween(end: _ambient),
+                      duration: const Duration(milliseconds: 600),
+                      curve: AppMotion.ease,
+                      builder: (c, tone, _) =>
+                          _topBar(tone ?? AmbientTone.neutral),
+                    ),
+                  ),
                 Expanded(
                   child: GestureDetector(
                     onHorizontalDragEnd: (d) {
@@ -893,16 +937,19 @@ class _HomePageState extends State<HomePage> {
                       if (img != null) _imageMenu(img);
                     },
                     child: Center(
-                      child: img == null
-                          ? const Padding(
+                      child: img == null && _generating
+                          ? _emptyCoalesce()
+                          : img == null
+                              ? const Padding(
                               padding: EdgeInsets.all(32),
                               child: Text(
                                 '还没有图片\n在设置里录入 Token 后点生成',
                                 textAlign: TextAlign.center,
-                                style: TextStyle(color: kGray, fontSize: 15),
-                              ),
-                            )
-                          : Padding(
+                                    style:
+                                        TextStyle(color: kGray, fontSize: 15),
+                                  ),
+                                )
+                              : Padding(
                               padding: const EdgeInsets.symmetric(
                                   horizontal: 16, vertical: 8),
                               child: Container(
@@ -918,25 +965,7 @@ class _HomePageState extends State<HomePage> {
                                 child: RepaintBoundary(
                                   child: ClipRRect(
                                     borderRadius: BorderRadius.circular(20),
-                                    child: Image.file(File(img.path),
-                                        fit: BoxFit.contain,
-                                        cacheWidth: 1080,
-                                        errorBuilder: (c, e, st) {
-                                          AppLog.instance.error('主页',
-                                              '图片加载失败 ${img.path} $e');
-                                          return Container(
-                                            width: 260,
-                                            height: 340,
-                                            color: kCard,
-                                            alignment: Alignment.center,
-                                            padding: const EdgeInsets.all(24),
-                                            child: const Text(
-                                                '这张图片文件损坏或为空\n重新生成一张即可\n详情见设置→日志',
-                                                textAlign: TextAlign.center,
-                                                style: TextStyle(
-                                                    color: kGray, fontSize: 14)),
-                                          );
-                                        }),
+                                    child: _coalesceImage(img),
                                   ),
                                 ),
                               ),
@@ -964,7 +993,16 @@ class _HomePageState extends State<HomePage> {
                   ),
                 if (!_immersive) _infoRow(),
                 if (!_immersive && _settings.showDots) _dots(),
-                if (!_immersive) RepaintBoundary(child: _bottomBar()),
+                if (!_immersive)
+                  RepaintBoundary(
+                    child: TweenAnimationBuilder<Color?>(
+                      tween: ColorTween(end: _ambient),
+                      duration: const Duration(milliseconds: 600),
+                      curve: AppMotion.ease,
+                      builder: (c, tone, _) =>
+                          _bottomBar(tone ?? AmbientTone.neutral),
+                    ),
+                  ),
               ],
             ),
           ),
@@ -978,13 +1016,13 @@ class _HomePageState extends State<HomePage> {
     BoxShadow(color: Color(0x12000000), blurRadius: 20, offset: Offset(0, 6)),
   ];
 
-  Widget _capsule({required Widget child, VoidCallback? onTap, Key? key}) {
+  Widget _capsule({required Widget child, VoidCallback? onTap, Key? key, Color? tint}) {
     return Pressable(
       key: key,
       onTap: onTap,
       child: Frosted(
         blur: 8,
-        color: const Color(0xE0FFFFFF),
+        color: tint ?? const Color(0xE0FFFFFF),
         borderRadius: BorderRadius.circular(99),
         border: Border.all(color: const Color(0x8CFFFFFF), width: 0.5),
         shadows: _capsuleShadow,
@@ -1017,7 +1055,8 @@ class _HomePageState extends State<HomePage> {
     );
   }
 
-  Widget _topBar() {
+  Widget _topBar(Color tone) {
+    final capsuleTint = AmbientTone.capsule(tone);
     final sub = _sub;
     return Padding(
       padding: const EdgeInsets.fromLTRB(14, 10, 14, 0),
@@ -1028,6 +1067,7 @@ class _HomePageState extends State<HomePage> {
               fit: BoxFit.scaleDown,
               alignment: Alignment.centerLeft,
               child: _capsule(
+                tint: capsuleTint,
                 key: _modelCapsuleKey,
                 onTap: _pickModel,
                 child: Row(mainAxisSize: MainAxisSize.min, children: [
@@ -1050,6 +1090,7 @@ class _HomePageState extends State<HomePage> {
               child: FittedBox(
                 fit: BoxFit.scaleDown,
                 child: _capsule(
+                  tint: capsuleTint,
                   onTap: _openAccount,
                   child: sub == null
                       ? const Text('V5 —',
@@ -1106,6 +1147,7 @@ class _HomePageState extends State<HomePage> {
             child: FittedBox(
               fit: BoxFit.scaleDown,
               child: _capsule(
+                tint: capsuleTint,
                 onTap: _openAccount,
                 child: Row(mainAxisSize: MainAxisSize.min, children: [
                   const Icon(Icons.auto_awesome, size: 14, color: kBlue),
@@ -1140,7 +1182,7 @@ class _HomePageState extends State<HomePage> {
             onTap: _openSettings,
             child: Frosted(
               blur: 8,
-              color: const Color(0xE0FFFFFF),
+              color: capsuleTint,
               borderRadius: const BorderRadius.all(Radius.circular(99)),
               border: Border.all(color: const Color(0x8CFFFFFF), width: 0.5),
               shadows: _capsuleShadow,
@@ -1153,6 +1195,117 @@ class _HomePageState extends State<HomePage> {
             ),
           ),
         ],
+      ),
+    );
+  }
+
+
+  /// 生成凝聚成形：等待时模糊色块渐进清晰+光泽扫过；
+  /// 完成时新图去模糊凝聚呈现。模糊只作用于小图层，保 120Hz。
+  Widget _coalesceImage(GenImage img) {
+    final base = Image.file(File(img.path),
+        fit: BoxFit.contain,
+        cacheWidth: 1080,
+        errorBuilder: (c, e, st) {
+          AppLog.instance.error('主页', '图片加载失败 ${img.path} $e');
+          return Container(
+            width: 260,
+            height: 340,
+            color: kCard,
+            alignment: Alignment.center,
+            padding: const EdgeInsets.all(24),
+            child: const Text('这张图片文件损坏或为空\n重新生成一张即可\n详情见设置→日志',
+                textAlign: TextAlign.center,
+                style: TextStyle(color: kGray, fontSize: 14)),
+          );
+        });
+    if (_generating) {
+      final p = _steps == 0 ? 0.0 : (_genStep / _steps).clamp(0.0, 1.0);
+      final sigma = 20 * (1 - p) + 2;
+      return Stack(fit: StackFit.passthrough, children: [
+        base,
+        Positioned.fill(
+          child: TweenAnimationBuilder<double>(
+            tween: Tween(end: sigma),
+            duration: const Duration(milliseconds: 350),
+            curve: AppMotion.ease,
+            builder: (c, s, child) => ImageFiltered(
+              imageFilter: ui.ImageFilter.blur(sigmaX: s, sigmaY: s),
+              child: child,
+            ),
+            child: Transform.scale(
+              scale: 1.03 - 0.03 * p,
+              child: Image.file(File(img.path),
+                  fit: BoxFit.cover, cacheWidth: 360),
+            ),
+          ),
+        ),
+        Positioned.fill(child: _sheen(p)),
+      ]);
+    }
+    // 完成凝聚：blur 24→0、scale 1.04→1，700ms 流体曲线
+    return TweenAnimationBuilder<double>(
+      key: ValueKey('coalesce-$_coalesceKey-${img.path}'),
+      tween: Tween(begin: 0, end: 1),
+      duration: const Duration(milliseconds: 700),
+      curve: AppMotion.ease,
+      builder: (c, t, child) {
+        if (t >= 1) return child!;
+        final sigma = 24 * (1 - t);
+        return ImageFiltered(
+          imageFilter: ui.ImageFilter.blur(sigmaX: sigma, sigmaY: sigma),
+          child: Transform.scale(scale: 1.04 - 0.04 * t, child: child),
+        );
+      },
+      child: base,
+    );
+  }
+
+  /// 光泽扫过：随生成进度横移的柔光带。
+  Widget _sheen(double p) {
+    return IgnorePointer(
+      child: DecoratedBox(
+        decoration: BoxDecoration(
+          gradient: LinearGradient(
+            begin: Alignment(-1.6 + 3.2 * p, -0.6),
+            end: Alignment(-0.6 + 3.2 * p, 0.6),
+            colors: [
+              Colors.white.withOpacity(0),
+              Colors.white.withOpacity(0.20),
+              Colors.white.withOpacity(0),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+
+  /// 无图生成中：氛围色块凝聚占位。
+  Widget _emptyCoalesce() {
+    final p = _steps == 0 ? 0.0 : (_genStep / _steps).clamp(0.0, 1.0);
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+      child: AspectRatio(
+        aspectRatio: _width / _height,
+        child: ClipRRect(
+          borderRadius: BorderRadius.circular(20),
+          child: Stack(fit: StackFit.expand, children: [
+            AnimatedContainer(
+              duration: const Duration(milliseconds: 600),
+              color: Color.lerp(AmbientTone.neutral, _ambient, 0.7),
+            ),
+            Positioned.fill(child: _sheen(p)),
+            Center(
+              child: Text('凝聚中 $_genStep/$_steps',
+                  style: const TextStyle(
+                      fontSize: 13,
+                      fontWeight: FontWeight.w600,
+                      letterSpacing: 1.2,
+                      color: AppColors.ink2)),
+            ),
+          ]),
+        ),
       ),
     );
   }
@@ -1444,7 +1597,7 @@ class _HomePageState extends State<HomePage> {
     );
   }
 
-  Widget _bottomBar() {
+  Widget _bottomBar(Color tone) {
     return Padding(
       padding: const EdgeInsets.fromLTRB(16, 4, 16, 12),
       child: Row(
@@ -1455,7 +1608,7 @@ class _HomePageState extends State<HomePage> {
               blur: 8,
               color: _funcOpen
                   ? kBlue.withOpacity(0.13)
-                  : const Color(0xE0FFFFFF),
+                  : AmbientTone.capsule(tone),
               borderRadius: BorderRadius.circular(99),
               shadows: AppShadow.md,
               child: SizedBox(
@@ -1470,7 +1623,7 @@ class _HomePageState extends State<HomePage> {
           Expanded(
             child: Frosted(
               blur: 8,
-              color: const Color(0xE0FFFFFF),
+              color: AmbientTone.dock(tone),
               borderRadius: BorderRadius.circular(24),
               shadows: AppShadow.md,
               child: Container(
@@ -2755,6 +2908,8 @@ class _HomePageState extends State<HomePage> {
               _height = _settings.defaultHeight;
               _steps = _settings.defaultSteps;
             });
+            _ambientPath = null;
+            _updateAmbient();
           },
                 ),
               ),
@@ -3409,8 +3564,29 @@ class _HomePageState extends State<HomePage> {
                               borderRadius: BorderRadius.circular(14),
                               child: Opacity(
                                 opacity: showCompletion ? 0.8 : 1,
-                                child: Image.file(File(img.path),
-                                    fit: BoxFit.cover, cacheWidth: 480),
+                                child: _generating
+                                    ? ImageFiltered(
+                                        imageFilter: ui.ImageFilter.blur(
+                                            sigmaX: 6 *
+                                                    (1 -
+                                                        (_steps == 0
+                                                            ? 0
+                                                            : _genStep /
+                                                                _steps)) +
+                                                0.5,
+                                            sigmaY: 6 *
+                                                    (1 -
+                                                        (_steps == 0
+                                                            ? 0
+                                                            : _genStep /
+                                                                _steps)) +
+                                                0.5),
+                                        child: Image.file(File(img.path),
+                                            fit: BoxFit.cover,
+                                            cacheWidth: 240),
+                                      )
+                                    : Image.file(File(img.path),
+                                        fit: BoxFit.cover, cacheWidth: 480),
                               ),
                             ),
                           ),
@@ -3956,6 +4132,16 @@ class _SettingsPageState extends State<SettingsPage> {
               value: _settings.showDots,
               onChanged: (v) {
                 _settings.showDots = v;
+                _saveSettings();
+              },
+            ),
+            settingDivider,
+            SettingSwitchRow(
+              title: '界面感知图片',
+              subtitle: '氛围与胶囊色温随当前图片呼吸过渡',
+              value: _settings.ambientTint,
+              onChanged: (v) {
+                _settings.ambientTint = v;
                 _saveSettings();
               },
             ),
