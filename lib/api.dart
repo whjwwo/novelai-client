@@ -4,6 +4,7 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'app_log.dart';
+import 'app_settings.dart';
 import 'official_presets.dart';
 import 'refs.dart';
 
@@ -65,11 +66,62 @@ String friendlyError(Object e) {
   return '$e';
 }
 
+/// API 站点解析：官方与第三方反代共用 NovelAI 原生路径
+/// （/ai/generate-image、/ai/generate-image-stream、/user/subscription），
+/// 仅 Base 不同。第三方站无公开文档，按原生 API 反代形态适配；
+/// 不支持的接口（如额度查询）由调用方优雅降级。
+class ApiSite {
+  static const officialBase = 'https://image.novelai.net';
+  static const pkppkqBase = 'https://nai.pkppkq.bond';
+  static const pkppkqDirectBase = 'https://nai-direct.pkppkq.bond';
+
+  static String get site => SettingsStore.instance.settings.apiSite;
+  static bool get isOfficial => site == 'official';
+
+  static String get label {
+    switch (site) {
+      case 'pkppkq':
+        return 'nai.pkppkq.bond';
+      case 'pkppkq-direct':
+        return 'nai-direct.pkppkq.bond';
+      case 'custom':
+        return '自定义站点';
+      default:
+        return 'NovelAI 官方';
+    }
+  }
+
+  /// 当前 Base（无尾斜杠）；自定义地址无效时回落官方并记日志。
+  static String get base {
+    switch (site) {
+      case 'pkppkq':
+        return pkppkqBase;
+      case 'pkppkq-direct':
+        return pkppkqDirectBase;
+      case 'custom':
+        var raw = SettingsStore.instance.settings.customApiBase.trim();
+        // 参考 Aaalice_Pocket 端点规范化：无 scheme 时默认补 https
+        if (raw.isNotEmpty && !raw.contains('://')) raw = 'https://$raw';
+        final uri = Uri.tryParse(raw);
+        if (uri != null &&
+            (uri.scheme == 'https' || uri.scheme == 'http') &&
+            uri.host.isNotEmpty) {
+          return raw.replaceAll(RegExp(r'/+$'), '');
+        }
+        AppLog.instance.warn('API站点', '自定义 Base URL 无效「$raw」，回落官方');
+        return officialBase;
+      default:
+        return officialBase;
+    }
+  }
+
+  static Uri uri(String path) => Uri.parse('$base$path');
+}
+
 class NovelAiApi {
   // 只跟踪生成请求的 client：订阅查询用独立 client，
   // 避免取消生成误杀订阅查询、或订阅查询覆盖生成 client。
   HttpClient? _client;
-  static const String _host = 'image.novelai.net';
 
   void cancel() {
     _client?.close(force: true);
@@ -82,7 +134,7 @@ class NovelAiApi {
     final tail = token.length > 4 ? token.substring(token.length - 4) : '••••';
     AppLog.instance.info('账户', '查询订阅状态 Token ••••$tail');
     try {
-      final req = await client.getUrl(Uri.https(_host, '/user/subscription'));
+      final req = await client.getUrl(ApiSite.uri('/user/subscription'));
       req.headers.set('Authorization', 'Bearer $token');
       req.headers.set('Accept', 'application/json');
       req.headers.set('User-Agent', 'NovelAI-Client-Flutter/0.3');
@@ -90,7 +142,13 @@ class NovelAiApi {
       final body = await resp.transform(utf8.decoder).join();
       if (resp.statusCode != 200) {
         AppLog.instance.error('账户',
-            '订阅查询失败 HTTP ${resp.statusCode} 耗时 ${sw.elapsedMilliseconds}ms body=${body.length > 160 ? body.substring(0, 160) : body}');
+            '订阅查询失败 HTTP ${resp.statusCode} 站点=${ApiSite.label} 耗时 ${sw.elapsedMilliseconds}ms body=${body.length > 160 ? body.substring(0, 160) : body}');
+        // 第三方站点可能不放行额度接口：优雅降级，不误报 Token 失效
+        if (!ApiSite.isOfficial &&
+            const [404, 405, 501].contains(resp.statusCode)) {
+          throw ApiException(
+              '当前第三方站点不支持额度查询（HTTP ${resp.statusCode}），生成不受影响；切回官方可查额度');
+        }
         throw ApiException('订阅查询失败 HTTP ${resp.statusCode}',
             statusCode: resp.statusCode);
       }
@@ -271,7 +329,7 @@ class NovelAiApi {
                 ? '精确参考x${activeRefs.length}'
                 : '文生图';
     AppLog.instance.info('生成',
-        '开始 $kind model=$model ${width}x$height steps=$steps cfg=$scale seed=$seed');
+        '开始 $kind 站点=${ApiSite.label} model=$model ${width}x$height steps=$steps cfg=$scale seed=$seed');
     final sw = Stopwatch()..start();
     if (streamPreview) {
       // 流式生成：POST /ai/generate-image-stream，parameters.stream='msgpack'。
@@ -308,7 +366,7 @@ class NovelAiApi {
     _client = client;
     try {
       final req =
-          await client.postUrl(Uri.https(_host, '/ai/generate-image'));
+          await client.postUrl(ApiSite.uri('/ai/generate-image'));
       req.headers.set('Authorization', 'Bearer $token');
       req.headers.set('Content-Type', 'application/json');
       req.headers.set('Accept', 'application/zip');
@@ -351,7 +409,7 @@ class NovelAiApi {
     _client = client;
     try {
       final req = await client
-          .postUrl(Uri.https(_host, '/ai/generate-image-stream'));
+          .postUrl(ApiSite.uri('/ai/generate-image-stream'));
       req.headers.set('Authorization', 'Bearer $token');
       req.headers.set('Content-Type', 'application/json');
       req.headers.set('Accept', 'application/x-msgpack');

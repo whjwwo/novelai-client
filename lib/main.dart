@@ -55,7 +55,7 @@ void main() {
   runZonedGuarded(() async {
     WidgetsFlutterBinding.ensureInitialized();
     await AppLog.instance.init();
-    AppLog.instance.info('启动', '水苍玉 v0.8.39 启动');
+    AppLog.instance.info('启动', '水苍玉 v0.8.40 启动');
     _startFrameMonitor();
     FlutterError.onError = (details) {
       AppLog.instance
@@ -6691,6 +6691,8 @@ class _SettingsPageState extends State<SettingsPage> with WidgetsBindingObserver
   double? _ecProgress;
   String? _ecStatus;
   final _codexUrl = TextEditingController();
+  late final _customApiBaseC =
+      TextEditingController(text: _settings.customApiBase);
   bool _danSaved = false;
   bool _gelSaved = false;
   bool _codexBusy = false;
@@ -6790,6 +6792,56 @@ class _SettingsPageState extends State<SettingsPage> with WidgetsBindingObserver
     WidgetsBinding.instance.removeObserver(this);
     _codexUrl.dispose();
     super.dispose();
+  }
+
+
+  /// 切换 API 站点：第三方需二次确认风险，确认后持久化并刷新额度。
+  Future<void> _pickApiSite(String site) async {
+    if (_settings.apiSite == site) return;
+    if (site != 'official') {
+      final ok = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: const Text('切换到第三方站点？'),
+          content: const Text(
+              '你的 Token 与提示词将发送给该第三方站点运营方，对方理论上可留存或滥用，账号安全风险自担。额度查询等官方接口可能不支持。确定切换吗？'),
+          actions: [
+            TextButton(
+                onPressed: () => Navigator.pop(ctx, false),
+                child: const Text('取消')),
+            FilledButton(
+                style: FilledButton.styleFrom(backgroundColor: kBlue),
+                onPressed: () => Navigator.pop(ctx, true),
+                child: const Text('我已知晓，切换')),
+          ],
+        ),
+      );
+      if (ok != true || !mounted) return;
+    }
+    _settings.apiSite = site;
+    await _saveSettings();
+    if (!mounted) return;
+    setState(() {});
+    widget.onAccountsChanged();
+    _snack(site == 'official' ? '已切回 NovelAI 官方站点' : '已切换 API 站点，生成请求将发往第三方');
+  }
+
+  Future<void> _saveCustomApiBase() async {
+    var raw = _customApiBaseC.text.trim();
+    if (raw.isNotEmpty && !raw.contains('://')) raw = 'https://$raw';
+    final uri = Uri.tryParse(raw);
+    if (uri == null ||
+        !(uri.scheme == 'https' || uri.scheme == 'http') ||
+        uri.host.isEmpty) {
+      _snack('Base URL 无效，请填 https:// 开头的完整地址');
+      return;
+    }
+    _settings.customApiBase = raw.replaceAll(RegExp(r'/+$'), '');
+    await _saveSettings();
+    if (!mounted) return;
+    setState(() {});
+    widget.onAccountsChanged();
+    _snack('自定义 API 地址已保存');
   }
 
   void _snack(String msg) {
@@ -7204,6 +7256,71 @@ class _SettingsPageState extends State<SettingsPage> with WidgetsBindingObserver
                     'Token 只保存在本机安全存储，界面掩码显示，不会上传第三方，也不会写进源码。长按账号胶囊拖动可切换。',
                     style: TextStyle(fontSize: 12, color: kGray)),
               ]),
+          _section('API 站点', children: [
+            _pad(Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              const Text('请求发送到', style: TextStyle(fontSize: 15)),
+              const SizedBox(height: 4),
+              Text('当前：${ApiSite.label}（${ApiSite.base}）',
+                  style: const TextStyle(fontSize: 12.5, color: kGray)),
+              const SizedBox(height: 10),
+              Wrap(spacing: 8, runSpacing: 8, children: [
+                for (final site in const [
+                  ('official', 'NovelAI 官方'),
+                  ('pkppkq', 'nai.pkppkq.bond'),
+                  ('pkppkq-direct', 'nai-direct.pkppkq.bond'),
+                  ('custom', '自定义'),
+                ])
+                  ChoiceChip(
+                    label: Text(site.$2),
+                    selected: _settings.apiSite == site.$1,
+                    selectedColor: kBlue.withOpacity(0.10),
+                    backgroundColor: Colors.white,
+                    side: BorderSide(
+                        color: _settings.apiSite == site.$1
+                            ? kBlue.withOpacity(0.30)
+                            : AppColors.line),
+                    shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(99)),
+                    labelStyle: TextStyle(
+                        fontSize: 12.5,
+                        fontWeight: _settings.apiSite == site.$1
+                            ? FontWeight.w600
+                            : FontWeight.w500,
+                        color:
+                            _settings.apiSite == site.$1 ? kBlue : kGray),
+                    onSelected: (_) => _pickApiSite(site.$1),
+                  ),
+              ]),
+              if (_settings.apiSite == 'custom') ...[
+                const SizedBox(height: 12),
+                TextField(
+                  controller: _customApiBaseC,
+                  decoration: const InputDecoration(
+                    labelText: '自定义 Base URL',
+                    hintText: 'https://example.com',
+                    border: OutlineInputBorder(),
+                    isDense: true,
+                  ),
+                  keyboardType: TextInputType.url,
+                  autocorrect: false,
+                  onSubmitted: (_) => _saveCustomApiBase(),
+                ),
+                const SizedBox(height: 8),
+                SizedBox(
+                  width: double.infinity,
+                  child: FilledButton(
+                    style: FilledButton.styleFrom(backgroundColor: kBlue),
+                    onPressed: _saveCustomApiBase,
+                    child: const Text('保存自定义地址'),
+                  ),
+                ),
+              ],
+              const SizedBox(height: 10),
+              const Text(
+                  '风险提示：选择第三方站点后，你的 Token 与提示词会发送给该站点运营方，对方理论上可留存或滥用；额度查询等官方接口第三方可能不支持（生成不受影响）。默认官方，仅在你主动选择时启用，账号安全风险自担。',
+                  style: TextStyle(fontSize: 12, height: 1.45, color: kGray)),
+            ])),
+          ]),
           _section('生成与显示', children: [
             _pad(
                 Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
@@ -7908,7 +8025,7 @@ class _SettingsPageState extends State<SettingsPage> with WidgetsBindingObserver
                 ],
                 const ListTile(
                   contentPadding: EdgeInsets.zero,
-                  title: Text('水苍玉 v0.8.39'),
+                  title: Text('水苍玉 v0.8.40'),
                   subtitle: Text(
                       '仓库：github.com/whjwwo/novelai-client\n数据源致谢：ffdkj Danbooru 中英对照表（MIT）、amenorira danbooru-tags-data-zh 中文标签库、mozillazg pinyin-data 拼音数据、skywind3000 ECDICT 英汉词典、AgIzT NovelAI-Tag 法典（用户自行下载）、Danbooru、Gelbooru'),
                 ),

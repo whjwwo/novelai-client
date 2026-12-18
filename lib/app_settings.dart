@@ -156,6 +156,13 @@ class AppSettings {
   /// 参数页记忆：官方负面 UC 预设 none / heavy / light / human / furry。
   String genUcPreset;
 
+  /// API 站点：official 官方 / pkppkq / pkppkq-direct / custom 自定义。
+  /// 默认官方；第三方站点会看到 Token 与提示词，用户主动选择才启用。
+  String apiSite;
+
+  /// 自定义 API Base URL（apiSite=custom 时生效）。
+  String customApiBase;
+
   AppSettings({
     this.cancelMode = CancelMode.tap,
     this.autoCollapseSheet = false,
@@ -198,6 +205,8 @@ class AppSettings {
     this.genSampler = 'k_euler_ancestral',
     this.genQuality = 'light',
     this.genUcPreset = 'none',
+    this.apiSite = 'official',
+    this.customApiBase = '',
   });
 
   AppSettings copyWith({
@@ -242,6 +251,8 @@ class AppSettings {
     String? genSampler,
     String? genQuality,
     String? genUcPreset,
+    String? apiSite,
+    String? customApiBase,
   }) {
     return AppSettings(
       cancelMode: cancelMode ?? this.cancelMode,
@@ -285,6 +296,8 @@ class AppSettings {
       genSampler: genSampler ?? this.genSampler,
       genQuality: genQuality ?? this.genQuality,
       genUcPreset: genUcPreset ?? this.genUcPreset,
+      apiSite: apiSite ?? this.apiSite,
+      customApiBase: customApiBase ?? this.customApiBase,
     );
   }
 
@@ -330,6 +343,8 @@ class AppSettings {
         'genSampler': genSampler,
         'genQuality': genQuality,
         'genUcPreset': genUcPreset,
+        'apiSite': apiSite,
+        'customApiBase': customApiBase,
         'schemaVersion': SettingsStore.schemaVersion,
       };
 
@@ -439,6 +454,13 @@ class AppSettings {
                   .contains(json['genUcPreset'])
               ? json['genUcPreset'] as String
               : defaults.genUcPreset,
+      apiSite: const ['official', 'pkppkq', 'pkppkq-direct', 'custom']
+              .contains(json['apiSite'])
+          ? json['apiSite'] as String
+          : defaults.apiSite,
+      customApiBase: json['customApiBase'] is String
+          ? json['customApiBase'] as String
+          : defaults.customApiBase,
     );
   }
 
