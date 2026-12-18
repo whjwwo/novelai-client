@@ -44,7 +44,7 @@ void main() {
   runZonedGuarded(() async {
     WidgetsFlutterBinding.ensureInitialized();
     await AppLog.instance.init();
-    AppLog.instance.info('启动', 'NovelAI 客户端 v0.8.9 启动');
+    AppLog.instance.info('启动', 'NovelAI 客户端 v0.8.10 启动');
     _startFrameMonitor();
     FlutterError.onError = (details) {
       AppLog.instance
@@ -660,6 +660,64 @@ class _HomePageState extends State<HomePage> {
     return '约 −$_costAnlas Anlas';
   }
 
+  /// 按当前生图设置预估：每张消耗的 V5 额度 %（832×1216·23步 ≈0.06%，
+  /// 随像素数与步数缩放）。
+  double get _quotaPerImage =>
+      0.06 * (_width * _height / 1011712) * (_steps / 23);
+
+  bool get _quotaEligible =>
+      _model.isV5 &&
+      _steps <= 28 &&
+      _width * _height <= 1100000 &&
+      _img2img == null;
+
+  /// (额度内张数, Anlas 张数)：额度先行，精确参考 5 Anlas/张，
+  /// 额度耗尽后约 18 Anlas/张（图生图按强度折算）。
+  (int, int) _estimateImages(Subscription sub) {
+    final refCost = _activeRefCount * 5;
+    final baseCost =
+        _img2img != null ? (18 * _img2img!.strength).ceil().clamp(1, 99) : 18;
+    var quotaImages = 0;
+    var anlasLeft = sub.anlas;
+    if (_quotaEligible && _quotaPerImage > 0) {
+      quotaImages =
+          ((sub.usagePercent + sub.purchasedPercent) / _quotaPerImage).floor();
+      if (refCost > 0) {
+        final byAnlas = anlasLeft ~/ refCost;
+        if (byAnlas < quotaImages) quotaImages = byAnlas;
+      }
+      anlasLeft -= quotaImages * refCost;
+    }
+    final anlasImages = anlasLeft ~/ (baseCost + refCost);
+    return (quotaImages, anlasImages);
+  }
+
+  /// 常规额度回满预计时刻（额外额度不自动恢复）。
+  String _quotaFullText(Subscription sub) {
+    if (sub.usagePercent >= 100) return '常规额度已回满';
+    if (sub.timeUntilNextPercent <= 0) return '回满时间暂不可用';
+    final remain = 100 - sub.usagePercent;
+    final secs = (remain * sub.timeUntilNextPercent).round();
+    final base = _subUpdatedAt ?? DateTime.now();
+    final full = base.add(Duration(seconds: secs));
+    final now = DateTime.now();
+    final hm =
+        '${full.hour.toString().padLeft(2, '0')}:${full.minute.toString().padLeft(2, '0')}';
+    final dayDiff = DateTime(full.year, full.month, full.day)
+        .difference(DateTime(now.year, now.month, now.day))
+        .inDays;
+    final when = dayDiff <= 0
+        ? '今天 $hm'
+        : dayDiff == 1
+            ? '明天 $hm'
+            : '${full.month}月${full.day}日 $hm';
+    final days = secs / 86400;
+    final span = days >= 1
+        ? '约 ${days.toStringAsFixed(1)} 天后'
+        : '约 ${(secs / 3600).toStringAsFixed(1)} 小时后';
+    return '预计 $when 回满（$span）';
+  }
+
   void _cancelGenerate() {
     _batchCancel = true;
     _api.cancel();
@@ -1073,8 +1131,8 @@ class _HomePageState extends State<HomePage> {
         shadows: _capsuleShadow,
         child: Container(
           height: 44,
-          padding: const EdgeInsets.symmetric(horizontal: 14),
-          child: Center(child: child),
+          padding: const EdgeInsets.symmetric(horizontal: 10),
+          child: Center(child: FittedBox(fit: BoxFit.scaleDown, child: child)),
         ),
       ),
     );
@@ -1107,119 +1165,109 @@ class _HomePageState extends State<HomePage> {
       padding: const EdgeInsets.fromLTRB(14, 10, 14, 0),
       child: Row(
         children: [
-          Flexible(
-            child: FittedBox(
-              fit: BoxFit.scaleDown,
-              alignment: Alignment.centerLeft,
-              child: _capsule(
-                tint: capsuleTint,
-                key: _modelCapsuleKey,
-                onTap: _pickModel,
-                child: Row(mainAxisSize: MainAxisSize.min, children: [
-                  Text(_model.label,
-                      style: const TextStyle(
-                          fontSize: 15,
-                          fontWeight: FontWeight.w600,
-                          letterSpacing: -0.2,
-                          color: AppColors.ink)),
-                  const SizedBox(width: 3),
-                  const Icon(Icons.keyboard_arrow_down_rounded,
-                      size: 16, color: AppColors.ink3),
-                ]),
-              ),
+          Expanded(
+            child: _capsule(
+              tint: capsuleTint,
+              key: _modelCapsuleKey,
+              onTap: _pickModel,
+              child: Row(mainAxisSize: MainAxisSize.min, children: [
+                Text(_model.label,
+                    style: const TextStyle(
+                        fontSize: 15,
+                        fontWeight: FontWeight.w600,
+                        letterSpacing: -0.2,
+                        color: AppColors.ink)),
+                const SizedBox(width: 3),
+                const Icon(Icons.keyboard_arrow_down_rounded,
+                    size: 16, color: AppColors.ink3),
+              ]),
             ),
           ),
           const SizedBox(width: 7),
           if (_model.isV5 && _settings.showQuota) ...[
-            Flexible(
-              child: FittedBox(
-                fit: BoxFit.scaleDown,
-                child: _capsule(
-                  tint: capsuleTint,
-                  onTap: _openAccount,
-                  child: sub == null
-                      ? const Text('V5 —',
-                          style: TextStyle(
-                              fontSize: 14,
-                              fontWeight: FontWeight.w600,
-                              color: AppColors.ink2))
-                      : IntrinsicWidth(
-                          child: Column(
-                            mainAxisAlignment: MainAxisAlignment.center,
-                            crossAxisAlignment: CrossAxisAlignment.stretch,
-                            children: [
-                              Row(mainAxisSize: MainAxisSize.min, children: [
-                                const Text('V5',
-                                    style: TextStyle(
-                                        fontSize: 10.5,
-                                        fontWeight: FontWeight.w600,
-                                        letterSpacing: 0.4,
-                                        color: AppColors.ink2)),
-                                const SizedBox(width: 4),
-                                Text(
-                                    '${sub.usagePercent.toStringAsFixed(sub.usagePercent % 1 == 0 ? 0 : 1)}%',
-                                    style: const TextStyle(
-                                        fontSize: 14,
-                                        fontWeight: FontWeight.w600,
-                                        letterSpacing: -0.2,
-                                        color: AppColors.blueQuota,
-                                        fontFeatures: [
-                                          FontFeature.tabularFigures()
-                                        ])),
-                                if (sub.purchasedPercent > 0) ...[
-                                  const SizedBox(width: 5),
-                                  _badge(
-                                      '+${sub.purchasedPercent.toStringAsFixed(0)}%'),
-                                ],
-                              ]),
-                              const SizedBox(height: 4),
-                              LinearProgressIndicator(
-                                value: (sub.usagePercent / 100).clamp(0.02, 1),
-                                minHeight: 2.5,
-                                backgroundColor: const Color(0x24787880),
-                                color: AppColors.blueQuota,
-                                borderRadius: BorderRadius.circular(99),
-                              ),
-                            ],
-                          ),
+            Expanded(
+              child: _capsule(
+                tint: capsuleTint,
+                onTap: _openAccount,
+                child: sub == null
+                    ? const Text('V5 —',
+                        style: TextStyle(
+                            fontSize: 14,
+                            fontWeight: FontWeight.w600,
+                            color: AppColors.ink2))
+                    : IntrinsicWidth(
+                        child: Column(
+                          mainAxisAlignment: MainAxisAlignment.center,
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            Row(mainAxisSize: MainAxisSize.min, children: [
+                              const Text('V5',
+                                  style: TextStyle(
+                                      fontSize: 10.5,
+                                      fontWeight: FontWeight.w600,
+                                      letterSpacing: 0.4,
+                                      color: AppColors.ink2)),
+                              const SizedBox(width: 4),
+                              Text(
+                                  '${sub.usagePercent.toStringAsFixed(sub.usagePercent % 1 == 0 ? 0 : 1)}%',
+                                  style: const TextStyle(
+                                      fontSize: 14,
+                                      fontWeight: FontWeight.w600,
+                                      letterSpacing: -0.2,
+                                      color: AppColors.blueQuota,
+                                      fontFeatures: [
+                                        FontFeature.tabularFigures()
+                                      ])),
+                              if (sub.purchasedPercent > 0) ...[
+                                const SizedBox(width: 5),
+                                _badge(
+                                    '+${sub.purchasedPercent.toStringAsFixed(0)}%'),
+                              ],
+                            ]),
+                            const SizedBox(height: 4),
+                            LinearProgressIndicator(
+                              value: (sub.usagePercent / 100).clamp(0.02, 1),
+                              minHeight: 2.5,
+                              backgroundColor: const Color(0x24787880),
+                              color: AppColors.blueQuota,
+                              borderRadius: BorderRadius.circular(99),
+                            ),
+                          ],
                         ),
-                ),
+                      ),
               ),
             ),
             const SizedBox(width: 7),
           ],
-          Flexible(
-            child: FittedBox(
-              fit: BoxFit.scaleDown,
-              child: _capsule(
-                tint: capsuleTint,
-                onTap: _openAccount,
-                child: Row(mainAxisSize: MainAxisSize.min, children: [
-                  const Icon(Icons.auto_awesome, size: 14, color: kBlue),
-                  const SizedBox(width: 5),
-                  Text(
-                    _token == null || _token!.isEmpty
-                        ? '未登录'
-                        : sub == null
-                            ? (_loadingSub
-                                ? '查询中…'
-                                : _subError != null
-                                    ? '查询失败'
-                                    : '—')
-                            : '${sub.anlas}',
-                    style: const TextStyle(
-                        fontSize: 14,
-                        fontWeight: FontWeight.w600,
-                        letterSpacing: -0.2,
-                        color: AppColors.ink,
-                        fontFeatures: [FontFeature.tabularFigures()]),
-                  ),
-                  if (_inQuota) ...[
-                    const SizedBox(width: 6),
-                    _badge('额度内'),
-                  ],
-                ]),
-              ),
+          Expanded(
+            child: _capsule(
+              tint: capsuleTint,
+              onTap: _openAccount,
+              child: Row(mainAxisSize: MainAxisSize.min, children: [
+                const Icon(Icons.auto_awesome, size: 14, color: kBlue),
+                const SizedBox(width: 5),
+                Text(
+                  _token == null || _token!.isEmpty
+                      ? '未登录'
+                      : sub == null
+                          ? (_loadingSub
+                              ? '查询中…'
+                              : _subError != null
+                                  ? '查询失败'
+                                  : '—')
+                          : '${sub.anlas}',
+                  style: const TextStyle(
+                      fontSize: 14,
+                      fontWeight: FontWeight.w600,
+                      letterSpacing: -0.2,
+                      color: AppColors.ink,
+                      fontFeatures: [FontFeature.tabularFigures()]),
+                ),
+                if (_inQuota) ...[
+                  const SizedBox(width: 6),
+                  _badge('额度内'),
+                ],
+              ]),
             ),
           ),
           const SizedBox(width: 7),
@@ -2850,13 +2898,57 @@ class _HomePageState extends State<HomePage> {
                             const SizedBox(height: 10),
                             Align(
                               alignment: Alignment.centerLeft,
-                              child: Text(
-                                sub.timeUntilNextPercent > 0
-                                    ? '恢复约 ${(86400 / sub.timeUntilNextPercent).toStringAsFixed(1)}%/天 · 下个 1% 约 ${sub.timeUntilNextPercent ~/ 3600} 小时 ${(sub.timeUntilNextPercent % 3600) ~/ 60} 分 · 约可生成 ${((sub.usagePercent + sub.purchasedPercent) * 17.3).round()} 张'
-                                    : '额度恢复信息暂不可用',
-                                style: const TextStyle(
-                                    color: kGray, fontSize: 11.5, height: 1.55),
-                              ),
+                              child: Builder(builder: (context) {
+                                final (quotaImgs, anlasImgs) =
+                                    _estimateImages(sub);
+                                final total = quotaImgs + anlasImgs;
+                                final refNote = _activeRefCount > 0
+                                    ? ' · 精确参考 ×$_activeRefCount'
+                                    : '';
+                                return Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Text(
+                                      sub.timeUntilNextPercent > 0
+                                          ? '恢复约 ${(86400 / sub.timeUntilNextPercent).toStringAsFixed(1)}%/天 · 下个 1% 约 ${sub.timeUntilNextPercent ~/ 3600} 小时 ${(sub.timeUntilNextPercent % 3600) ~/ 60} 分'
+                                          : '额度恢复信息暂不可用',
+                                      style: const TextStyle(
+                                          color: kGray,
+                                          fontSize: 11.5,
+                                          height: 1.55),
+                                    ),
+                                    Text(
+                                      '${_quotaFullText(sub)} · 额外额度不自动恢复',
+                                      style: const TextStyle(
+                                          color: kGray,
+                                          fontSize: 11.5,
+                                          height: 1.55),
+                                    ),
+                                    const SizedBox(height: 6),
+                                    Text(
+                                      '按当前设置约可生成 $total 张',
+                                      style: const TextStyle(
+                                          fontSize: 13.5,
+                                          fontWeight: FontWeight.w600,
+                                          color: AppColors.ink),
+                                    ),
+                                    Text(
+                                      '额度内 $quotaImgs 张 + Anlas 约 $anlasImgs 张（${_model.label} · $_width×$_height · $_steps 步$refNote）',
+                                      style: const TextStyle(
+                                          color: kGray,
+                                          fontSize: 11.5,
+                                          height: 1.55),
+                                    ),
+                                    const Text(
+                                      '估算口径：额度每张约 −0.06% 起随尺寸/步数缩放，精确参考 5 Anlas/张，超额度约 18 Anlas/张，实际以官方结算为准',
+                                      style: TextStyle(
+                                          color: kGray,
+                                          fontSize: 10.5,
+                                          height: 1.5),
+                                    ),
+                                  ],
+                                );
+                              }),
                             ),
                             if (_subUpdatedAt != null) ...[
                               const SizedBox(height: 4),
@@ -4631,7 +4723,7 @@ class _SettingsPageState extends State<SettingsPage> {
               children: [
                 const ListTile(
                   contentPadding: EdgeInsets.zero,
-                  title: Text('NovelAI 客户端 v0.8.7'),
+                  title: Text('NovelAI 客户端 v0.8.10'),
                   subtitle: Text(
                       '仓库：github.com/whjwwo/novelai-client\n数据源致谢：ffdkj Danbooru 中英对照表（MIT）、AgIzT NovelAI-Tag 法典（用户自行下载）、Danbooru、Gelbooru'),
                 ),
