@@ -59,7 +59,7 @@ jobs:
           KS_PASS: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
         run: |
           if [ -z "$KS_PASS" ]; then echo "::error::ANDROID_KEYSTORE_PASSWORD secret 未设置"; exit 1; fi
-          openssl enc -d -aes-256-cbc -pbkdf2 -in android-overlay/keystore.enc -out build_app/android/app/release.keystore -pass env:KS_PASS
+          base64 -d signing/keystore.enc | openssl enc -d -aes-256-cbc -pbkdf2 -iter 200000 -out build_app/android/app/release.keystore -pass env:KS_PASS
           ls -lh build_app/android/app/release.keystore
           # 把固定签名注入脚手架的 build.gradle.kts（release buildType 原本用 debug 签名）
           cd build_app/android/app
