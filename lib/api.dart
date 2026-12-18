@@ -115,7 +115,7 @@ class NovelAiApi {
     } catch (e) {
       if (e is! ApiException) {
         AppLog.instance.error('账户',
-            '订阅查询异常 ${friendlyError(e)} 耗时 ${sw.elapsedMilliseconds}ms');
+            '订阅查询异常 ${friendlyError(e)} [${e.runtimeType}] $e 耗时 ${sw.elapsedMilliseconds}ms');
       }
       rethrow;
     } finally {
@@ -292,6 +292,12 @@ class NovelAiApi {
       AppLog.instance.info('生成',
           '$kind 成功 耗时 ${sw.elapsedMilliseconds}ms 返回 ${bytes.length} 字节');
       return extractFirstFromZip(bytes);
+    } catch (e) {
+      if (e is! ApiException) {
+        AppLog.instance.error('生成',
+            '$kind 异常 ${friendlyError(e)} [${e.runtimeType}] $e 耗时 ${sw.elapsedMilliseconds}ms');
+      }
+      rethrow;
     } finally {
       client.close();
       if (identical(_client, client)) _client = null;

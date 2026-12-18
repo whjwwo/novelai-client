@@ -161,6 +161,11 @@ jobs:
           gradle.write_text(g)
           print(gradle.read_text())
           PY
+      - name: Verify manifest permissions
+        run: |
+          grep -q 'android.permission.INTERNET' build_app/android/app/src/main/AndroidManifest.xml || { echo '::error::AndroidManifest 缺 INTERNET 权限'; exit 1; }
+          grep -q 'android.permission.ACCESS_NETWORK_STATE' build_app/android/app/src/main/AndroidManifest.xml || { echo '::error::AndroidManifest 缺 ACCESS_NETWORK_STATE 权限'; exit 1; }
+          echo 'Manifest 权限校验通过'
       - name: Analyze
         working-directory: build_app
         run: |
@@ -171,6 +176,11 @@ jobs:
         env:
           ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
         run: flutter build apk --release
+      - name: Verify APK permissions
+        run: |
+          AAPT2=$(ls "$ANDROID_HOME"/build-tools/*/aapt2 | sort -V | tail -1)
+          "$AAPT2" dump permissions build_app/build/app/outputs/flutter-apk/app-release.apk | tee /tmp/perms.txt
+          grep -q 'android.permission.INTERNET' /tmp/perms.txt || { echo '::error::APK 缺 INTERNET 权限'; exit 1; }
       - uses: actions/upload-artifact@v4
         with:
           name: NovelAI-Client-apk

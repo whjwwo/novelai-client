@@ -42,7 +42,7 @@ void main() {
   runZonedGuarded(() async {
     WidgetsFlutterBinding.ensureInitialized();
     await AppLog.instance.init();
-    AppLog.instance.info('启动', 'NovelAI 客户端 v0.8.4 启动');
+    AppLog.instance.info('启动', 'NovelAI 客户端 v0.8.5 启动');
     FlutterError.onError = (details) {
       AppLog.instance.error('异常', 'FlutterError: ${details.exceptionAsString()}');
       FlutterError.presentError(details);
@@ -4084,7 +4084,7 @@ class _SettingsPageState extends State<SettingsPage> {
           _section('关于', innerPadding: const EdgeInsets.fromLTRB(16, 14, 16, 14), children: [
             const ListTile(
               contentPadding: EdgeInsets.zero,
-              title: Text('NovelAI 客户端 v0.8.4'),
+              title: Text('NovelAI 客户端 v0.8.5'),
               subtitle: Text(
                   '仓库：github.com/whjwwo/novelai-client\n数据源致谢：ffdkj Danbooru 中英对照表（MIT）、AgIzT NovelAI-Tag 法典（用户自行下载）、Danbooru、Gelbooru'),
             ),
