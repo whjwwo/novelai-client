@@ -51,7 +51,7 @@ void main() {
   runZonedGuarded(() async {
     WidgetsFlutterBinding.ensureInitialized();
     await AppLog.instance.init();
-    AppLog.instance.info('启动', 'NovelAI 客户端 v0.8.26 启动');
+    AppLog.instance.info('启动', 'NovelAI 客户端 v0.8.27 启动');
     _startFrameMonitor();
     FlutterError.onError = (details) {
       AppLog.instance
@@ -653,7 +653,7 @@ String fixGluedArtists(String text) {
 
 class HighlightController extends TextEditingController {
   HighlightController({super.text});
-  /// 画师替换位区间（-1 = 无），浅紫底标记（画师测试关闭时不显示）
+  /// 画师替换位区间（-1 = 无），浅紫底标记（已设则常驻显示）
   int slotStart = -1;
   int slotEnd = -1;
   bool showSlot = false;
@@ -3920,7 +3920,7 @@ class _HomePageState extends State<HomePage> {
   void _syncSlotHighlight() {
     _prompt.slotStart = _slotStart;
     _prompt.slotEnd = _slotEnd;
-    _prompt.showSlot = _artistTestMode;
+    _prompt.showSlot = _slotText.isNotEmpty; // 已设替换位标记常驻，开关只控框选入口
   }
 
   void _syncFixedHighlight() {
@@ -3943,7 +3943,8 @@ class _HomePageState extends State<HomePage> {
 
   /// 外部填入（图库一键/预设）：固定段保留在最前，只替换非固定部分。
   String _mergeFixed(String incoming) {
-    if (!_fixedMode || _fixedSegs.isEmpty) return incoming;
+    // 关闭框选模式后固定段仍生效，只有取消固定才解除
+    if (_fixedSegs.isEmpty) return incoming;
     var rest = incoming;
     for (final e in _fixedSegs) {
       rest = rest.replaceAll(e.text, '');
@@ -4098,29 +4099,94 @@ class _HomePageState extends State<HomePage> {
 
   Future<void> _editFixed(int i, StateSetter setSheet) async {
     final seg = _fixedSegs[i];
-    final ctrl = TextEditingController(text: seg.text);
+    final ctrl = TextEditingController(text: seg.text)
+      ..selection = TextSelection(baseOffset: 0, extentOffset: seg.text.length);
     final result = await showDialog<String>(
       context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('固定标签', style: TextStyle(fontSize: 16)),
-        content: TextField(
-          controller: ctrl,
-          autofocus: true,
-          style: const TextStyle(fontSize: 13),
-          decoration: const InputDecoration(
-              hintText: '固定段内容', border: OutlineInputBorder()),
+      builder: (ctx) => Dialog(
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(28)),
+        insetPadding: const EdgeInsets.symmetric(horizontal: 36),
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(18, 16, 18, 14),
+          child: Column(mainAxisSize: MainAxisSize.min, children: [
+            Row(children: [
+              const Icon(Icons.push_pin_rounded,
+                  size: 16, color: Color(0xFFD64F8C)),
+              const SizedBox(width: 6),
+              const Text('固定标签',
+                  style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700)),
+              const Spacer(),
+              GestureDetector(
+                onTap: () => Navigator.pop(ctx),
+                child: Container(
+                  width: 28,
+                  height: 28,
+                  alignment: Alignment.center,
+                  decoration: const BoxDecoration(
+                      color: AppColors.fill, shape: BoxShape.circle),
+                  child: const Icon(Icons.close, size: 15, color: kGray),
+                ),
+              ),
+            ]),
+            const SizedBox(height: 12),
+            TextField(
+              controller: ctrl,
+              autofocus: true,
+              maxLines: 3,
+              minLines: 1,
+              style: const TextStyle(fontSize: 13, height: 1.5),
+              decoration: InputDecoration(
+                hintText: '固定段内容',
+                filled: true,
+                fillColor: AppColors.fill,
+                contentPadding:
+                    const EdgeInsets.symmetric(horizontal: 13, vertical: 11),
+                border: OutlineInputBorder(
+                    borderRadius: BorderRadius.circular(14),
+                    borderSide: BorderSide.none),
+                focusedBorder: OutlineInputBorder(
+                    borderRadius: BorderRadius.circular(14),
+                    borderSide:
+                        const BorderSide(color: Color(0xFFD64F8C), width: 1)),
+              ),
+              onSubmitted: (v) => Navigator.pop(ctx, v.trim()),
+            ),
+            const SizedBox(height: 6),
+            const Align(
+              alignment: Alignment.centerLeft,
+              child: Text('图库填入/预设不会覆盖固定段；关闭框选模式仍生效',
+                  style: TextStyle(fontSize: 11, color: kGray)),
+            ),
+            const SizedBox(height: 14),
+            Row(children: [
+              TextButton(
+                onPressed: () => Navigator.pop(ctx, '__unfix__'),
+                style: TextButton.styleFrom(
+                    foregroundColor: const Color(0xFFD64F8C),
+                    padding: const EdgeInsets.symmetric(horizontal: 8)),
+                child: const Text('取消固定'),
+              ),
+              const Spacer(),
+              TextButton(
+                onPressed: () => Navigator.pop(ctx),
+                style: TextButton.styleFrom(foregroundColor: kGray),
+                child: const Text('取消'),
+              ),
+              const SizedBox(width: 6),
+              FilledButton(
+                onPressed: () => Navigator.pop(ctx, ctrl.text.trim()),
+                style: FilledButton.styleFrom(
+                  backgroundColor: kBlue,
+                  shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(99)),
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 22, vertical: 10),
+                ),
+                child: const Text('保存'),
+              ),
+            ]),
+          ]),
         ),
-        actions: [
-          TextButton(
-              onPressed: () => Navigator.pop(ctx, '__unfix__'),
-              child: const Text('取消固定')),
-          TextButton(
-              onPressed: () => Navigator.pop(ctx),
-              child: const Text('取消')),
-          FilledButton(
-              onPressed: () => Navigator.pop(ctx, ctrl.text.trim()),
-              child: const Text('保存')),
-        ],
       ),
     );
     if (result == null) return;
@@ -4606,8 +4672,11 @@ class _HomePageState extends State<HomePage> {
             final before = text.substring(0, cursor.clamp(0, text.length));
             final segStart = before.lastIndexOf(',') + 1;
             final segment = before.substring(segStart).trim();
+            // 固定标签/画师测试模式下抑制补全，避免框选时误触发遮挡
+            final modeSuppress = _fixedMode || _artistTestMode;
             final showCompletion = _settings.completionEnabled &&
                 tab < 3 &&
+                !modeSuppress &&
                 completionArmed &&
                 !completionDismissed &&
                 segment.isNotEmpty;
@@ -4664,6 +4733,8 @@ class _HomePageState extends State<HomePage> {
             for (final t in mergedAll.values) {
               counts[t.category] = (counts[t.category] ?? 0) + 1;
             }
+            final showCompletionLayer =
+                showCompletion && mergedAll.isNotEmpty;
             final suggestions = showCompletion
                 ? mergedAll.values
                     .where((t) => category == null || t.category == category)
@@ -4756,10 +4827,13 @@ class _HomePageState extends State<HomePage> {
                                           color: const Color(0xFFD64F8C),
                                           onTap: () => setSheet(() {
                                             _fixedMode = !_fixedMode;
+                                            completionArmed = false;
                                             _syncFixedHighlight();
                                             _saveIndex();
                                             if (_fixedMode) {
-                                              _toast('固定标签已开启：长按框选一段设为固定');
+                                              _toast('固定标签框选已开启：长按框选一段设为固定（补全已暂停）');
+                                            } else if (_fixedSegs.isNotEmpty) {
+                                              _toast('框选已关闭，已固定段仍生效');
                                             }
                                           }),
                                         ),
@@ -4771,17 +4845,20 @@ class _HomePageState extends State<HomePage> {
                                           color: const Color(0xFF6B4FA1),
                                           onTap: () => setSheet(() {
                                             _artistTestMode = !_artistTestMode;
+                                            completionArmed = false;
                                             _syncSlotHighlight();
                                             _saveIndex();
                                             if (_artistTestMode) {
                                               _toast(_slotText.isEmpty
-                                                  ? '画师测试已开启：长按框选画师段设替换位'
-                                                  : '画师测试已开启：替换位 $_slotText');
+                                                  ? '画师测试框选已开启：长按框选画师段设替换位（补全已暂停）'
+                                                  : '画师测试框选已开启：替换位 $_slotText');
+                                            } else if (_slotText.isNotEmpty) {
+                                              _toast('框选已关闭，替换位仍生效');
                                             }
                                           }),
                                         ),
                                         const Spacer(),
-                                        if (_artistTestMode && _slotText.isNotEmpty)
+                                        if (_slotText.isNotEmpty)
                                           Flexible(
                                             child: Row(
                                                 mainAxisSize: MainAxisSize.min,
@@ -4812,10 +4889,10 @@ class _HomePageState extends State<HomePage> {
                                           ),
                                       ]),
                                       // 固定段 chips：拖动重排、点按修改、长按取消固定
-                                      if (_fixedMode && _fixedSegs.isNotEmpty) ...[
+                                      if (_fixedSegs.isNotEmpty) ...[
                                         const SizedBox(height: 7),
                                         SizedBox(
-                                          height: 28,
+                                          height: 26,
                                           child: ListView.separated(
                                             scrollDirection: Axis.horizontal,
                                             itemCount: _fixedSegs.length,
@@ -4849,14 +4926,23 @@ class _HomePageState extends State<HomePage> {
                                                           color: Color(
                                                               0xFFD64F8C)),
                                                       const SizedBox(width: 4),
-                                                      Text(seg.text,
-                                                          style: const TextStyle(
-                                                              fontSize: 11.5,
-                                                              fontWeight:
-                                                                  FontWeight
-                                                                      .w600,
-                                                              color: Color(
-                                                                  0xFFB03A70))),
+                                                      ConstrainedBox(
+                                                        constraints:
+                                                            const BoxConstraints(
+                                                                maxWidth: 170),
+                                                        child: Text(seg.text,
+                                                            maxLines: 1,
+                                                            overflow:
+                                                                TextOverflow
+                                                                    .ellipsis,
+                                                            style: const TextStyle(
+                                                                fontSize: 11.5,
+                                                                fontWeight:
+                                                                    FontWeight
+                                                                        .w600,
+                                                                color: Color(
+                                                                    0xFFB03A70))),
+                                                      ),
                                                     ]),
                                               );
                                               return DragTarget<int>(
@@ -5052,7 +5138,7 @@ class _HomePageState extends State<HomePage> {
                                     ],
                                     ]),
                                     // 补全悬浮层：紧贴编辑框下沿浮动，不挤压编辑区
-                                    if (showCompletion)
+                                    if (showCompletionLayer)
                                       Positioned(
                                         left: 0,
                                         right: 0,
@@ -5289,7 +5375,7 @@ class _HomePageState extends State<HomePage> {
                             curve: AppMotion.fluidSpring,
                             width: floatBig
                                 ? media.size.width * 0.62
-                                : (showCompletion ? 62 : 76),
+                                : (showCompletionLayer ? 62 : 76),
                             decoration: BoxDecoration(
                               borderRadius: BorderRadius.circular(14),
                               border: Border.all(
@@ -5305,7 +5391,7 @@ class _HomePageState extends State<HomePage> {
                             child: ClipRRect(
                               borderRadius: BorderRadius.circular(14),
                               child: Opacity(
-                                opacity: showCompletion ? 0.8 : 1,
+                                opacity: showCompletionLayer ? 0.8 : 1,
                                 child: _generating
                                     ? ValueListenableBuilder<Uint8List?>(
                                         valueListenable: _streamFrameN,
