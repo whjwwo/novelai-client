@@ -3,22 +3,30 @@
 # RealSR 原生层 Kotlin 通道；二进制（jniLibs/*.so + assets 模型）不直接进仓库，
 # 以 native-blobs/ 的 xz+base64 分块存放，CI 里用 tools/decode_native_blobs.py 还原。
 # 详见 docs/realsr-native.md
+# 固定签名：android-overlay/keystore.enc 为 AES-256 加密的 release keystore，
+# 密钥来自 Secrets.ANDROID_KEYSTORE_PASSWORD；还原后在脚手架 build.gradle.kts
+# 注入 signingConfigs.release，release APK 用固定签名，可覆盖升级。
 name: Build NovelAI Client APK
+
 on:
   push:
     branches: [novelai-client-build, main]
   workflow_dispatch:
+
 permissions:
   contents: read
+
 jobs:
   build:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+
       - uses: subosito/flutter-action@v2
         with:
           channel: stable
           cache: true
+
       - name: Scaffold Android app and inject source + android-overlay
         run: |
           flutter create --platforms=android --org com.xie --project-name novelai_client build_app
@@ -34,102 +42,68 @@ jobs:
           if [ -d android-overlay/assets ]; then cp -r android-overlay/assets/. build_app/assets/; fi
           echo '--- overlay 注入结果 ---'
           ls -l build_app/android/app/src/main/kotlin/com/xie/novelai_client/
-      - name: Restore native binaries from native-blobs
+          ls -l build_app/android/app/src/main/jniLibs/arm64-v8a/ || true
+          ls -l build_app/assets/ || true
+          grep -n "applicationId\|minSdk\|targetSdk" build_app/android/app/build.gradle.kts || true
+          grep -rn "realsr" build_app/android/app/src/main/AndroidManifest.xml || true
+
+      - name: Restore native blobs (jniLibs .so + assets models)
         run: |
-          python3 tools/decode_native_blobs.py build_app
-          echo '--- 还原的二进制与模型 ---'
-          find build_app/android/app/src/main/jniLibs build_app/assets -type f -exec ls -l {} + | sort -k9
-      - name: Patch AndroidManifest / Gradle / pubspec
+          python3 tools/decode_native_blobs.py .
+          echo '--- 还原结果 ---'
+          ls -lh build_app/android/app/src/main/jniLibs/arm64-v8a/
+          ls -lh build_app/assets/
+
+      - name: Restore release signing keystore
+        env:
+          KS_PASS: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
         run: |
+          if [ -z "$KS_PASS" ]; then echo "::error::ANDROID_KEYSTORE_PASSWORD secret 未设置"; exit 1; fi
+          openssl enc -d -aes-256-cbc -pbkdf2 -in android-overlay/keystore.enc -out build_app/android/app/release.keystore -pass env:KS_PASS
+          ls -lh build_app/android/app/release.keystore
+          # 把固定签名注入脚手架的 build.gradle.kts（release buildType 原本用 debug 签名）
+          cd build_app/android/app
           python3 - <<'PY'
-          import pathlib, re, sys
-
-          # ---------- AndroidManifest：INTERNET、label、extractNativeLibs ----------
-          # extractNativeLibs=true 是关键：librealsr.so/libmagick.so 必须在安装时
-          # 解压成 nativeLibraryDir 下的真实文件才能 exec（高 targetSdk 的 W^X 限制）。
-          p = pathlib.Path('build_app/android/app/src/main/AndroidManifest.xml')
+          import pathlib
+          p = pathlib.Path('build.gradle.kts')
           s = p.read_text()
-          if 'android.permission.INTERNET' not in s:
-              s = s.replace('<application',
-                  '<uses-permission android:name="android.permission.INTERNET"/>\n    <application', 1)
-          s = s.replace('android:label="novelai_client"', 'android:label="NovelAI 客户端"')
-          if 'android:extractNativeLibs' in s:
-              s = re.sub(r'android:extractNativeLibs="(?:true|false)"',
-                         'android:extractNativeLibs="true"', s)
-          else:
-              s = s.replace('<application',
-                            '<application\n        android:extractNativeLibs="true"', 1)
+          signing = '''
+              signingConfigs {
+                  create("release") {
+                      storeFile = file("release.keystore")
+                      storePassword = System.getenv("ANDROID_KEYSTORE_PASSWORD")
+                      keyAlias = "novelai"
+                      keyPassword = System.getenv("ANDROID_KEYSTORE_PASSWORD")
+                  }
+              }
+          '''
+          s = s.replace('    buildTypes {', signing + '    buildTypes {', 1)
+          s = s.replace('signingConfig = signingConfigs.getByName("debug")', 'signingConfig = signingConfigs.getByName("release")')
           p.write_text(s)
-          print(p.read_text())
-
-          # ---------- pubspec：声明 realsr assets ----------
-          # Flutter 的目录型 asset 只包含该目录直属文件、不含子目录，
-          # 所以每个 models-* 子目录都要单独声明一行。
-          asset_entries = [
-              'assets/realsr/',
-              'assets/realsr/models-Real-ESRGAN-anime/',
-              'assets/realsr/models-Real-ESRGANv3-anime/',
-              'assets/realsr/models-RealeSR-general-v3/',
-          ]
-          pub = pathlib.Path('build_app/pubspec.yaml')
-          text = pub.read_text()
-          if 'assets/realsr/' not in text:
-              block = '  assets:\n' + ''.join(f'    - {e}\n' for e in asset_entries)
-              if re.search(r'(?m)^flutter:\s*$', text):
-                  text = re.sub(r'(?m)^(flutter:\s*)$', r'\1\n' + block.rstrip('\n'), text, count=1)
-              else:
-                  text = text.rstrip('\n') + '\n\nflutter:\n' + block
-              pub.write_text(text)
-          print(pub.read_text())
-
-          # ---------- Gradle：useLegacyPackaging + abiFilters arm64-v8a ----------
-          # useLegacyPackaging=true 与 extractNativeLibs=true 配套，确保 .so 解压落地；
-          # abiFilters 只留 arm64-v8a（引擎只有 ARM64 版，也减小 APK）。
-          # 若脚手架模板已自带 packaging/ndk 配置，这里只在缺失时注入、不覆盖已有值；
-          # 若已有 abiFilters 含其它 ABI，会与引擎的 arm64-only 冲突，构建日志会打印警告，
-          # 需人工确认（注释说明，不自动改已有配置）。
-          kts = pathlib.Path('build_app/android/app/build.gradle.kts')
-          groovy = pathlib.Path('build_app/android/app/build.gradle')
-          gradle = kts if kts.exists() else groovy
-          g = gradle.read_text()
-          is_kts = gradle.suffix == '.kts'
-          if 'useLegacyPackaging' not in g:
-              packaging = (
-                  '    packaging {\n'
-                  '        jniLibs {\n'
-                  + ('            useLegacyPackaging = true\n' if is_kts
-                     else '            useLegacyPackaging true\n')
-                  + '        }\n'
-                  '    }\n'
-              )
-              g, n = re.subn(r'(?m)^(android\s*\{\s*)$', r'\1\n' + packaging.rstrip('\n'), g, count=1)
-              if n == 0:
-                  sys.exit('build.gradle 中找不到 android { 块，无法注入 packaging')
-          if 'abiFilters' not in g:
-              ndk = (
-                  '        ndk {\n'
-                  + ('            abiFilters += listOf("arm64-v8a")\n' if is_kts
-                     else "            abiFilters 'arm64-v8a'\n")
-                  + '        }\n'
-              )
-              g, n = re.subn(r'(?m)^(\s*defaultConfig\s*\{\s*)$', r'\1\n' + ndk.rstrip('\n'), g, count=1)
-              if n == 0:
-                  sys.exit('build.gradle 中找不到 defaultConfig { 块，无法注入 abiFilters')
-          elif 'arm64-v8a' not in g:
-              print('警告：已有 abiFilters 但不含 arm64-v8a，与 RealSR 引擎冲突，请人工处理')
-          gradle.write_text(g)
-          print(gradle.read_text())
+          print('signingConfigs 注入完成')
           PY
-      - name: Analyze
+          grep -n -A 9 "signingConfigs" build.gradle.kts
+
+      - name: Patch gradle.properties (R8 OOM fix)
+        run: |
+          # GitHub runner 内存有限，R8 在默认 1G 堆下 OOM（Java heap space），加大堆并关 daemon 省内存
+          cat >> build_app/android/gradle.properties <<'EOF'
+          org.gradle.jvmargs=-Xmx4g -XX:MaxMetaspaceSize=1g
+          org.gradle.daemon=false
+          EOF
+          cat build_app/android/gradle.properties
+
+      - name: Build release APK (arm64)
         working-directory: build_app
+        env:
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
         run: |
           flutter pub get
-          flutter analyze --no-fatal-infos --no-fatal-warnings || true
-      - name: Build APK
-        working-directory: build_app
-        run: flutter build apk --release
-      - uses: actions/upload-artifact@v4
+          flutter build apk --release --target-platform android-arm64
+
+      - name: Upload APK artifact
+        uses: actions/upload-artifact@v4
         with:
-          name: NovelAI-Client-apk
+          name: novelai-client-apk
           path: build_app/build/app/outputs/flutter-apk/app-release.apk
           if-no-files-found: error
