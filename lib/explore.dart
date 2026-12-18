@@ -8,6 +8,7 @@ import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:path_provider/path_provider.dart';
 
 import 'app_log.dart';
+import 'artist_tray.dart';
 import 'app_settings.dart';
 import 'booru.dart';
 import 'drag_select.dart';
@@ -126,15 +127,44 @@ class _BooruImageState extends State<BooruImage> {
   }
 }
 
+/// 灵感图库会话快照：画师速测回生图界面后，凭它回到原作品位置
+/// （来源/搜索/分级/排序/列表/滚动/详情下标全保留）。
+class ExploreSession {
+  final String source;
+  final Map<String, String> queryBySource;
+  final String ratingMax;
+  final String sort;
+  final int page;
+  final List<BooruPost> posts;
+  final bool favOnly;
+  final double scrollOffset;
+  final int detailIndex; // -1 = 只回列表
+  const ExploreSession({
+    required this.source,
+    required this.queryBySource,
+    required this.ratingMax,
+    required this.sort,
+    required this.page,
+    required this.posts,
+    required this.favOnly,
+    required this.scrollOffset,
+    required this.detailIndex,
+  });
+}
+
 class ExplorePage extends StatefulWidget {
   final void Function(String prompt) onUsePrompt;
   final Future<void> Function(Uint8List bytes, String name) onSendImg2Img;
   final Future<void> Function(Uint8List bytes, String name) onSendPrecise;
+  final void Function(String artist, ExploreSession session)? onTestArtist;
+  final ExploreSession? initialSession;
   const ExplorePage({
     super.key,
     required this.onUsePrompt,
     required this.onSendImg2Img,
     required this.onSendPrecise,
+    this.onTestArtist,
+    this.initialSession,
   });
   @override
   State<ExplorePage> createState() => _ExplorePageState();
@@ -258,6 +288,18 @@ class _ExplorePageState extends State<ExplorePage> {
     super.initState();
     _source = SettingsStore.instance.settings.exploreSource;
     _ratingMax = SettingsStore.instance.settings.exploreRating;
+    final sess = widget.initialSession;
+    if (sess != null) {
+      _source = sess.source;
+      _ratingMax = sess.ratingMax;
+      _sort = sess.sort;
+      _page = sess.page;
+      _posts = List.of(sess.posts);
+      _favOnly = sess.favOnly;
+      _queryBySource.addAll(sess.queryBySource);
+      _search.text = _queryBySource[_source] ?? '';
+    }
+    ArtistTrayStore.instance.init();
     _scroll.addListener(() {
       if (_scroll.position.pixels > _scroll.position.maxScrollExtent - 600 &&
           !_loadingMore &&
@@ -300,7 +342,28 @@ class _ExplorePageState extends State<ExplorePage> {
       }
     } catch (_) {}
     if (mounted) setState(() {});
-    _refresh();
+    final sess = widget.initialSession;
+    if (sess != null && sess.posts.isNotEmpty) {
+      // 速测返回：恢复列表/滚动/详情，不重新请求
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        if (_scroll.hasClients && sess.scrollOffset > 0) {
+          _scroll.jumpTo(sess.scrollOffset
+              .clamp(0, _scroll.position.maxScrollExtent));
+        }
+        if (sess.detailIndex >= 0 && sess.detailIndex < sess.posts.length) {
+          final shown = _favOnly
+              ? _favorites.where((e) => e.source == _source).toList()
+              : _posts;
+          if (shown.isNotEmpty) {
+            _openDetail(
+                shown[sess.detailIndex.clamp(0, shown.length - 1)], shown);
+          }
+        }
+      });
+    } else {
+      _refresh();
+    }
     _retryPending();
   }
 
@@ -1459,6 +1522,7 @@ class _ExplorePageState extends State<ExplorePage> {
           padding: const EdgeInsets.only(bottom: 10),
           child: GestureDetector(
             onTap: () => _openDetail(p, shown),
+            onLongPress: () => _cardMenu(p, shown),
             child: Stack(children: [
               ClipRRect(
                 borderRadius: BorderRadius.circular(14),
@@ -1535,6 +1599,109 @@ class _ExplorePageState extends State<ExplorePage> {
     }
   }
 
+  ExploreSession _snapshot(int detailIndex) {
+    _queryBySource[_source] = _search.text;
+    return ExploreSession(
+      source: _source,
+      queryBySource: Map.of(_queryBySource),
+      ratingMax: _ratingMax,
+      sort: _sort,
+      page: _page,
+      posts: List.of(_favOnly
+          ? _favorites.where((e) => e.source == _source).toList()
+          : _posts),
+      favOnly: _favOnly,
+      scrollOffset: _scroll.hasClients ? _scroll.offset : 0,
+      detailIndex: detailIndex,
+    );
+  }
+
+  /// 画师速测：把画师交给生图界面填入替换位，并带会话快照以便返回原位。
+  void _testArtist(String artist, int detailIndex) {
+    final cb = widget.onTestArtist;
+    if (cb == null) return;
+    cb(artist, _snapshot(detailIndex));
+    Navigator.of(context).popUntil((r) => r.isFirst);
+  }
+
+  Future<void> _addToTray(BooruPost post, String artist) async {
+    final added = await ArtistTrayStore.instance.add(ArtistTrayItem(
+      name: artist,
+      source: post.source,
+      previewUrl: post.previewUrl,
+      postId: post.id,
+      addedAt: DateTime.now().millisecondsSinceEpoch,
+    ));
+    _toast(added ? '已加入画师托盘：$artist' : '托盘里已有 $artist');
+  }
+
+  /// Gelbooru 标签无分类：用本地标签库（amenorira/对照表）识别画师。
+  Future<List<String>> _resolveArtists(BooruPost post) async {
+    if (post.artistTags.isNotEmpty) return post.artistTags;
+    final found = <String>[];
+    for (final t in post.generalTags.take(40)) {
+      final rows = await AmenoriraManager.instance.search(t, 1, limit: 5);
+      final rows2 = rows.isEmpty
+          ? await DictManager.instance.search(t, 1, limit: 5)
+          : rows;
+      if (rows2.any((r) => r.en.toLowerCase() == t.toLowerCase())) {
+        found.add(t);
+      }
+      if (found.length >= 3) break;
+    }
+    return found;
+  }
+
+  void _cardMenu(BooruPost post, List<BooruPost> shown) async {
+    final artists = await _resolveArtists(post);
+    if (!mounted) return;
+    final idx = shown.indexWhere((e) => e.source == post.source && e.id == post.id);
+    showModalBottomSheet<void>(
+      context: context,
+      backgroundColor: Colors.white,
+      shape: const RoundedRectangleBorder(
+          borderRadius: BorderRadius.vertical(top: Radius.circular(22))),
+      builder: (ctx) => SafeArea(
+        child: Column(mainAxisSize: MainAxisSize.min, children: [
+          const SizedBox(height: 10),
+          Container(
+              width: 36,
+              height: 4,
+              decoration: BoxDecoration(
+                  color: AppColors.separator,
+                  borderRadius: BorderRadius.circular(99))),
+          const SizedBox(height: 8),
+          if (artists.isEmpty)
+            const ListTile(
+              leading: Icon(Icons.person_search_outlined, color: _kGray),
+              title: Text('未识别到画师标签'),
+              subtitle: Text('下载 amenorira 标签库后可识别 Gelbooru 画师'),
+            ),
+          for (final a in artists) ...[
+            ListTile(
+              leading: const Icon(Icons.bolt_outlined, color: _kBlue),
+              title: Text('测这个画师：$a'),
+              subtitle: const Text('填入提示词替换位，回生图界面'),
+              onTap: () {
+                Navigator.pop(ctx);
+                _testArtist(a, idx);
+              },
+            ),
+            ListTile(
+              leading: const Icon(Icons.palette_outlined, color: _kInk),
+              title: Text('加入画师托盘：$a'),
+              onTap: () {
+                Navigator.pop(ctx);
+                _addToTray(post, a);
+              },
+            ),
+          ],
+          const SizedBox(height: 8),
+        ]),
+      ),
+    );
+  }
+
   void _openDetail(BooruPost p, List<BooruPost> shown) {
     final idx = shown.indexWhere((e) => e.source == p.source && e.id == p.id);
     Navigator.push(
@@ -1551,6 +1718,10 @@ class _ExplorePageState extends State<ExplorePage> {
           onUsePrompt: widget.onUsePrompt,
           onSendImg2Img: widget.onSendImg2Img,
           onSendPrecise: widget.onSendPrecise,
+          onTestArtist: (artist, detailIndex) =>
+              _testArtist(artist, detailIndex),
+          onAddToTray: _addToTray,
+          resolveArtists: _resolveArtists,
           download: _api.downloadImage,
           onSearchTag: (tag) {
             final cur = _search.text.trim();
@@ -1581,6 +1752,9 @@ class _BooruDetailPage extends StatefulWidget {
   final Future<void> Function(Uint8List bytes, String name) onSendPrecise;
   final Future<Uint8List> Function(String url) download;
   final void Function(String tag) onSearchTag;
+  final void Function(String artist, int detailIndex) onTestArtist;
+  final Future<void> Function(BooruPost post, String artist) onAddToTray;
+  final Future<List<String>> Function(BooruPost post) resolveArtists;
   const _BooruDetailPage({
     required this.posts,
     required this.initialIndex,
@@ -1591,6 +1765,9 @@ class _BooruDetailPage extends StatefulWidget {
     required this.onSendPrecise,
     required this.download,
     required this.onSearchTag,
+    required this.onTestArtist,
+    required this.onAddToTray,
+    required this.resolveArtists,
   });
   @override
   State<_BooruDetailPage> createState() => _BooruDetailPageState();
@@ -1753,6 +1930,9 @@ class _BooruDetailPageState extends State<_BooruDetailPage> {
           onSearchTag: widget.onSearchTag,
           onOpenOriginal: () => _openOriginal(widget.posts[i]),
           onSaveToGallery: () => _saveToGallery(widget.posts[i]),
+          onTestArtist: (artist) => widget.onTestArtist(artist, i),
+          onAddToTray: (artist) => widget.onAddToTray(widget.posts[i], artist),
+          resolveArtists: () => widget.resolveArtists(widget.posts[i]),
         ),
       ),
     );
@@ -1770,6 +1950,9 @@ class _DetailBody extends StatefulWidget {
   final void Function(String tag) onSearchTag;
   final VoidCallback onOpenOriginal;
   final VoidCallback onSaveToGallery;
+  final void Function(String artist) onTestArtist;
+  final Future<void> Function(String artist) onAddToTray;
+  final Future<List<String>> Function() resolveArtists;
   const _DetailBody({
     super.key,
     required this.post,
@@ -1782,6 +1965,9 @@ class _DetailBody extends StatefulWidget {
     required this.onSearchTag,
     required this.onOpenOriginal,
     required this.onSaveToGallery,
+    required this.onTestArtist,
+    required this.onAddToTray,
+    required this.resolveArtists,
   });
   @override
   State<_DetailBody> createState() => _DetailBodyState();
@@ -1793,6 +1979,7 @@ class _DetailBodyState extends State<_DetailBody> {
   bool _inclMeta = false; // 元数据默认不复制
   late bool _fav = widget.isFavorite;
   Map<String, String> _cn = {};
+  late List<String> _artists = widget.post.artistTags;
   bool _busy = false;
   final _zoom = TransformationController();
   TapDownDetails? _doubleTapPos;
@@ -1808,6 +1995,11 @@ class _DetailBodyState extends State<_DetailBody> {
       ...p.generalTags,
       ...p.metaTags,
     ];
+    if (_artists.isEmpty) {
+      widget.resolveArtists().then((a) {
+        if (mounted && a.isNotEmpty) setState(() => _artists = a);
+      });
+    }
     Future.wait([
       DictManager.instance.translate(allTags),
       AmenoriraManager.instance.translate(allTags),
@@ -2046,6 +2238,44 @@ class _DetailBodyState extends State<_DetailBody> {
             icon: const Icon(Icons.link, size: 19),
           ),
         ]),
+        if (_artists.isNotEmpty) ...[
+          const SizedBox(height: 12),
+          for (final a in _artists)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 8),
+              child: Row(children: [
+                Expanded(
+                  child: FilledButton.icon(
+                    style: FilledButton.styleFrom(
+                        backgroundColor: _kBlue,
+                        minimumSize: const Size.fromHeight(46),
+                        shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(15))),
+                    onPressed: () => widget.onTestArtist(a),
+                    icon: const Icon(Icons.bolt, size: 18),
+                    label: Text('测这个画师：$a',
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                            fontSize: 13.5, fontWeight: FontWeight.w600)),
+                  ),
+                ),
+                const SizedBox(width: 9),
+                IconButton.filledTonal(
+                  style: IconButton.styleFrom(
+                    backgroundColor: Colors.white,
+                    foregroundColor: _kInk,
+                    minimumSize: const Size(46, 46),
+                    shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(15),
+                        side: const BorderSide(color: AppColors.line)),
+                  ),
+                  tooltip: '加入画师托盘',
+                  onPressed: () => widget.onAddToTray(a),
+                  icon: const Icon(Icons.palette_outlined, size: 19),
+                ),
+              ]),
+            ),
+        ],
         const SizedBox(height: 16),
         // 标签分组卡片
         Container(

@@ -15,6 +15,8 @@ import 'package:path_provider/path_provider.dart';
 import 'package:share_plus/share_plus.dart';
 
 import 'accounts.dart';
+import 'artist_tray.dart';
+import 'booru.dart';
 import 'ambient.dart';
 import 'app_log.dart';
 import 'api.dart';
@@ -49,7 +51,7 @@ void main() {
   runZonedGuarded(() async {
     WidgetsFlutterBinding.ensureInitialized();
     await AppLog.instance.init();
-    AppLog.instance.info('启动', 'NovelAI 客户端 v0.8.24 启动');
+    AppLog.instance.info('启动', 'NovelAI 客户端 v0.8.25 启动');
     _startFrameMonitor();
     FlutterError.onError = (details) {
       AppLog.instance
@@ -651,6 +653,9 @@ String fixGluedArtists(String text) {
 
 class HighlightController extends TextEditingController {
   HighlightController({super.text});
+  /// 画师替换位区间（-1 = 无），浅紫底标记
+  int slotStart = -1;
+  int slotEnd = -1;
   @override
   TextSpan buildTextSpan({
     required BuildContext context,
@@ -687,6 +692,43 @@ class HighlightController extends TextEditingController {
       last = m.end;
     }
     if (last < text.length) spans.add(TextSpan(text: text.substring(last)));
+    // 替换位标记：把区间内文字叠浅紫底（拆分已有 spans）
+    if (slotStart >= 0 && slotEnd > slotStart && slotEnd <= text.length) {
+      final out = <TextSpan>[];
+      var pos = 0;
+      for (final sp in spans) {
+        final t = sp.text ?? '';
+        final segStart = pos;
+        final segEnd = pos + t.length;
+        pos = segEnd;
+        if (segEnd <= slotStart || segStart >= slotEnd) {
+          out.add(sp);
+          continue;
+        }
+        final cuts = <int>{
+          segStart,
+          segEnd,
+          slotStart.clamp(segStart, segEnd),
+          slotEnd.clamp(segStart, segEnd),
+        }.toList()
+          ..sort();
+        for (var i = 0; i + 1 < cuts.length; i++) {
+          final a = cuts[i], b = cuts[i + 1];
+          if (a == b) continue;
+          final inSlot = a >= slotStart && b <= slotEnd;
+          out.add(TextSpan(
+            text: t.substring(a - segStart, b - segStart),
+            style: (sp.style ?? const TextStyle()).copyWith(
+              backgroundColor: inSlot ? const Color(0x408B6FC7) : null,
+              decoration: inSlot ? TextDecoration.underline : null,
+              decorationColor: const Color(0xFF8B6FC7),
+              decorationThickness: 2,
+            ),
+          ));
+        }
+      }
+      return TextSpan(style: style, children: out);
+    }
     return TextSpan(style: style, children: spans);
   }
 }
@@ -731,6 +773,12 @@ class _HomePageState extends State<HomePage> {
   String _quality = 'light';
   int _seed = 20261217;
   bool _seedLocked = false;
+  // 画师替换位（长按框选固定，速测/托盘只替换这一段）
+  int _slotStart = -1;
+  int _slotEnd = -1;
+  String _slotText = '';
+  ExploreSession? _exploreReturn; // 速测后返回图库原位的会话
+  String? _lastTestedArtist;
 
   List<GenImage> _images = [];
   int _current = 0;
@@ -793,6 +841,7 @@ class _HomePageState extends State<HomePage> {
       DictManager.instance.ensurePinyinIndex();
       AmenoriraManager.instance.ensurePinyinIndex();
     }();
+    await ArtistTrayStore.instance.init();
     await AccountManager.instance.init();
     await SettingsStore.instance.init();
     applyHighRefreshRate(_settings.highRefreshRate);
@@ -814,6 +863,13 @@ class _HomePageState extends State<HomePage> {
         if (data['prompt'] is String) _prompt.text = data['prompt'] as String;
         if (data['uc'] is String) _uc.text = data['uc'] as String;
         if (data['seed'] is num) _seed = (data['seed'] as num).toInt();
+        final slot = data['artistSlot'];
+        if (slot is Map) {
+          _slotStart = (slot['start'] as num?)?.toInt() ?? -1;
+          _slotEnd = (slot['end'] as num?)?.toInt() ?? -1;
+          _slotText = (slot['text'] ?? '') as String;
+          _syncSlotHighlight();
+        }
         _seedLocked = data['seedLocked'] == true;
         _records = ((data['records'] as List?) ?? const [])
             .map((e) => GenRecord.fromJson(e as Map<String, dynamic>))
@@ -835,6 +891,7 @@ class _HomePageState extends State<HomePage> {
       'uc': _uc.text,
       'seed': _seed,
       'seedLocked': _seedLocked,
+      'artistSlot': {'start': _slotStart, 'end': _slotEnd, 'text': _slotText},
       'records': _records.map((e) => e.toJson()).toList(),
     };
     await File('${_docsDir!.path}/index.json').writeAsString(jsonEncode(data));
@@ -1472,6 +1529,45 @@ class _HomePageState extends State<HomePage> {
                     ),
                   ),
                 ),
+              ),
+            ),
+          if (!_immersive && _exploreReturn != null && !_funcOpen)
+            Positioned(
+              right: 16,
+              bottom: 96,
+              child: Frosted(
+                blur: 8,
+                color: const Color(0xE6FFFFFF),
+                borderRadius: BorderRadius.circular(99),
+                shadows: AppShadow.md,
+                child: Row(mainAxisSize: MainAxisSize.min, children: [
+                  GestureDetector(
+                    onTap: () {
+                      final sess = _exploreReturn;
+                      setState(() => _exploreReturn = null);
+                      _openExplore(restore: sess);
+                    },
+                    child: const Padding(
+                      padding: EdgeInsets.fromLTRB(13, 9, 4, 9),
+                      child: Row(mainAxisSize: MainAxisSize.min, children: [
+                        Icon(Icons.explore_outlined, size: 16, color: kBlue),
+                        SizedBox(width: 6),
+                        Text('返回图库继续看',
+                            style: TextStyle(
+                                fontSize: 12.5,
+                                fontWeight: FontWeight.w600,
+                                color: kInk)),
+                      ]),
+                    ),
+                  ),
+                  GestureDetector(
+                    onTap: () => setState(() => _exploreReturn = null),
+                    child: const Padding(
+                      padding: EdgeInsets.fromLTRB(2, 9, 10, 9),
+                      child: Icon(Icons.close, size: 14, color: kGray),
+                    ),
+                  ),
+                ]),
               ),
             ),
           if (_funcOpen) _funcOverlay(),
@@ -2199,6 +2295,13 @@ class _HomePageState extends State<HomePage> {
       (Icons.brush_outlined, '局部重绘', () => _openInpaint(_currentImage)),
       (Icons.explore_outlined, '灵感图库', _openExplore),
       (Icons.bookmark_outline, '提示词预设', _openPresets),
+      (
+        Icons.palette_outlined,
+        ArtistTrayStore.instance.items.value.isEmpty
+            ? '画师托盘'
+            : '画师托盘 ×${ArtistTrayStore.instance.items.value.length}',
+        _openArtistTray
+      ),
     ];
     return Positioned.fill(
       child: GestureDetector(
@@ -3782,11 +3885,267 @@ class _HomePageState extends State<HomePage> {
     );
   }
 
-  void _openExplore() {
+  void _syncSlotHighlight() {
+    _prompt.slotStart = _slotStart;
+    _prompt.slotEnd = _slotEnd;
+  }
+
+  bool get _slotValid =>
+      _slotStart >= 0 &&
+      _slotEnd > _slotStart &&
+      _slotEnd <= _prompt.text.length &&
+      _prompt.text.substring(_slotStart, _slotEnd) == _slotText;
+
+  /// 文本大改后尝试按内容重新定位替换位；找不到则失效。
+  bool _relocateSlot() {
+    if (_slotValid) return true;
+    if (_slotText.isEmpty) return false;
+    final idx = _prompt.text.indexOf(_slotText);
+    if (idx >= 0 && _prompt.text.indexOf(_slotText, idx + 1) < 0) {
+      _slotStart = idx;
+      _slotEnd = idx + _slotText.length;
+      _syncSlotHighlight();
+      return true;
+    }
+    return false;
+  }
+
+  void _setSlot(int start, int end) {
+    _slotStart = start;
+    _slotEnd = end;
+    _slotText = _prompt.text.substring(start, end);
+    _syncSlotHighlight();
+    _saveIndex();
+  }
+
+  void _clearSlot() {
+    _slotStart = -1;
+    _slotEnd = -1;
+    _slotText = '';
+    _syncSlotHighlight();
+    _saveIndex();
+  }
+
+  /// 把画师填入替换位：保留权重外壳（如 1.2::artist:x:: 只换名字段）；
+  /// 无替换位则插入提示词开头并自动设为替换位。
+  void _applyArtist(String artist) {
+    final tag = 'artist:$artist';
+    if (!_relocateSlot()) {
+      if (_slotText.isNotEmpty) {
+        _toast('替换位已失效（提示词改动过大），已插入开头并重设替换位');
+      } else {
+        _toast('未设置替换位，已插入开头；长按框选可改位置');
+      }
+      final insert = '$tag, ';
+      _prompt.value = TextEditingValue(
+        text: '$insert${_prompt.text}',
+        selection: TextSelection.collapsed(offset: insert.length),
+      );
+      _setSlot(0, tag.length);
+    } else {
+      final m = RegExp(r'^(-?\d+(?:\.\d+)?::)([\s\S]*?)(::)$')
+          .firstMatch(_slotText.trim());
+      final replacement = m != null ? '${m.group(1)}$tag${m.group(3)}' : tag;
+      final newText = _prompt.text.substring(0, _slotStart) +
+          replacement +
+          _prompt.text.substring(_slotEnd);
+      _prompt.value = TextEditingValue(
+        text: newText,
+        selection:
+            TextSelection.collapsed(offset: _slotStart + replacement.length),
+      );
+      _setSlot(_slotStart, _slotStart + replacement.length);
+      _toast('已填入画师 $artist（只替换标记段）');
+    }
+    _lastTestedArtist = artist;
+    if (mounted) setState(() {});
+    _saveIndex();
+  }
+
+  void _openArtistTray() {
+    showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.transparent,
+      builder: (sheetCtx) => StatefulBuilder(
+        builder: (ctx, setSheet) {
+          final items = ArtistTrayStore.instance.items.value;
+          return Container(
+            constraints: BoxConstraints(
+                maxHeight: MediaQuery.sizeOf(ctx).height * 0.72),
+            margin: const EdgeInsets.fromLTRB(10, 0, 10, 10),
+            decoration: BoxDecoration(
+              color: const Color(0xF7FFFFFF),
+              borderRadius: BorderRadius.circular(28),
+              boxShadow: AppShadow.sheet,
+            ),
+            child: Column(mainAxisSize: MainAxisSize.min, children: [
+              Padding(
+                padding: const EdgeInsets.fromLTRB(20, 16, 12, 4),
+                child: Row(children: [
+                  const Text('画师托盘',
+                      style: TextStyle(
+                          fontSize: 17,
+                          fontWeight: FontWeight.w700,
+                          color: kInk)),
+                  const SizedBox(width: 8),
+                  Text('${items.length} 位',
+                      style: const TextStyle(fontSize: 12, color: kGray)),
+                  const Spacer(),
+                  if (items.isNotEmpty)
+                    TextButton(
+                      onPressed: () async {
+                        await ArtistTrayStore.instance.clear();
+                        setSheet(() {});
+                      },
+                      child: const Text('清空'),
+                    ),
+                  IconButton(
+                    onPressed: () => Navigator.pop(ctx),
+                    icon: const Icon(Icons.close, color: kGray),
+                  ),
+                ]),
+              ),
+              Padding(
+                padding: const EdgeInsets.fromLTRB(20, 0, 20, 8),
+                child: Row(children: [
+                  Expanded(
+                    child: Text(
+                        _slotValid || _slotText.isNotEmpty
+                            ? '点选填入替换位「$_slotText」，其余提示词不动'
+                            : '未设置替换位：点选将插入开头并设为替换位',
+                        style: const TextStyle(fontSize: 12, color: kGray)),
+                  ),
+                  TextButton.icon(
+                    onPressed: () {
+                      setState(() => _seedLocked = true);
+                      _saveIndex();
+                      setSheet(() {});
+                      _toast('种子已锁定 $_seed，逐个切换同种子对比');
+                    },
+                    icon: Icon(
+                        _seedLocked ? Icons.lock : Icons.lock_open_outlined,
+                        size: 15),
+                    label: Text(_seedLocked ? '种子已锁定' : '锁定种子对比',
+                        style: const TextStyle(fontSize: 12)),
+                  ),
+                ]),
+              ),
+              if (items.isEmpty)
+                const Padding(
+                  padding: EdgeInsets.fromLTRB(24, 18, 24, 30),
+                  child: Text(
+                      '托盘是空的\n在灵感图库详情或长按卡片，把感兴趣的画师加进来，攒几个再逐个测',
+                      textAlign: TextAlign.center,
+                      style:
+                          TextStyle(fontSize: 13, color: kGray, height: 1.6)),
+                )
+              else
+                Flexible(
+                  child: ListView.builder(
+                    shrinkWrap: true,
+                    padding: const EdgeInsets.fromLTRB(14, 2, 14, 16),
+                    itemCount: items.length,
+                    itemBuilder: (_, i) {
+                      final it = items[i];
+                      final active = it.name == _lastTestedArtist;
+                      return Padding(
+                        padding: const EdgeInsets.only(bottom: 8),
+                        child: GestureDetector(
+                          onTap: () {
+                            Navigator.pop(ctx);
+                            _applyArtist(it.name);
+                          },
+                          child: Container(
+                            padding: const EdgeInsets.all(8),
+                            decoration: BoxDecoration(
+                              color: active
+                                  ? kBlue.withOpacity(0.08)
+                                  : AppColors.fill,
+                              borderRadius: BorderRadius.circular(16),
+                              border: Border.all(
+                                  color: active
+                                      ? kBlue.withOpacity(0.35)
+                                      : Colors.transparent),
+                            ),
+                            child: Row(children: [
+                              ClipRRect(
+                                borderRadius: BorderRadius.circular(10),
+                                child: it.previewUrl.isEmpty
+                                    ? Container(
+                                        width: 46,
+                                        height: 46,
+                                        color: AppColors.fillSolid,
+                                        child: const Icon(
+                                            Icons.palette_outlined,
+                                            color: kGray))
+                                    : Image.network(it.previewUrl,
+                                        width: 46,
+                                        height: 46,
+                                        fit: BoxFit.cover,
+                                        cacheWidth: 140,
+                                        headers:
+                                            booruImageHeaders(it.source),
+                                        errorBuilder: (_, __, ___) => Container(
+                                            width: 46,
+                                            height: 46,
+                                            color: AppColors.fillSolid,
+                                            child: const Icon(
+                                                Icons.broken_image_outlined,
+                                                color: kGray))),
+                              ),
+                              const SizedBox(width: 11),
+                              Expanded(
+                                child: Column(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
+                                    children: [
+                                      Text(it.name,
+                                          overflow: TextOverflow.ellipsis,
+                                          style: const TextStyle(
+                                              fontSize: 14,
+                                              fontWeight: FontWeight.w600,
+                                              color: kInk)),
+                                      Text(
+                                          '${it.source == 'danbooru' ? 'Danbooru' : 'Gelbooru'}${it.postId > 0 ? ' · #${it.postId}' : ''}${active ? ' · 当前测试中' : ''}',
+                                          style: const TextStyle(
+                                              fontSize: 11.5, color: kGray)),
+                                    ]),
+                              ),
+                              IconButton(
+                                tooltip: '移除',
+                                onPressed: () async {
+                                  await ArtistTrayStore.instance
+                                      .remove(it.name);
+                                  setSheet(() {});
+                                },
+                                icon: const Icon(Icons.close,
+                                    size: 17, color: kGray),
+                              ),
+                            ]),
+                          ),
+                        ),
+                      );
+                    },
+                  ),
+                ),
+            ]),
+          );
+        },
+      ),
+    );
+  }
+
+  void _openExplore({ExploreSession? restore}) {
     Navigator.push(
       context,
       MaterialPageRoute(
         builder: (context) => ExplorePage(
+          initialSession: restore,
+          onTestArtist: (artist, session) {
+            setState(() => _exploreReturn = session);
+            _applyArtist(artist);
+          },
           onUsePrompt: (prompt) {
             setState(() => _prompt.text = prompt);
             _saveIndex();
@@ -4169,6 +4528,45 @@ class _HomePageState extends State<HomePage> {
                                       horizontal: 14),
                                   child: Stack(children: [
                                     Column(children: [
+                                    if (tab == 0) ...[
+                                      Container(
+                                        padding: const EdgeInsets.fromLTRB(
+                                            11, 6, 4, 6),
+                                        decoration: BoxDecoration(
+                                          color: const Color(0x148B6FC7),
+                                          borderRadius:
+                                              BorderRadius.circular(12),
+                                        ),
+                                        child: Row(children: [
+                                          const Icon(Icons.palette_outlined,
+                                              size: 15,
+                                              color: Color(0xFF6B4FA1)),
+                                          const SizedBox(width: 7),
+                                          Expanded(
+                                            child: Text(
+                                              _slotText.isEmpty
+                                                  ? '画师替换位未设置：长按框选一段画师提示词后选「设为画师替换位」'
+                                                  : _relocateSlot()
+                                                      ? '画师替换位：$_slotText（速测/托盘只替换这段）'
+                                                      : '画师替换位已失效（提示词改动过大），请重新框选',
+                                              overflow: TextOverflow.ellipsis,
+                                              style: const TextStyle(
+                                                  fontSize: 11.5,
+                                                  color: Color(0xFF6B4FA1)),
+                                            ),
+                                          ),
+                                          if (_slotText.isNotEmpty)
+                                            TextButton(
+                                              onPressed: () =>
+                                                  setSheet(_clearSlot),
+                                              child: const Text('取消',
+                                                  style: TextStyle(
+                                                      fontSize: 12)),
+                                            ),
+                                        ]),
+                                      ),
+                                      const SizedBox(height: 8),
+                                    ],
                                     Expanded(
                                       child: Container(
                                         padding: const EdgeInsets.symmetric(
@@ -4203,6 +4601,46 @@ class _HomePageState extends State<HomePage> {
                                             completionArmed = true;
                                             completionDismissed = false;
                                           }),
+                                          contextMenuBuilder:
+                                              (ctx, editableState) {
+                                            final sel = controller.selection;
+                                            final hasSel = tab == 0 &&
+                                                sel.isValid &&
+                                                !sel.isCollapsed;
+                                            final items = <ContextMenuButtonItem>[
+                                              if (hasSel)
+                                                ContextMenuButtonItem(
+                                                  label: '设为画师替换位',
+                                                  onPressed: () {
+                                                    final a = sel.start
+                                                        .clamp(
+                                                            0,
+                                                            controller
+                                                                .text.length);
+                                                    final b = sel.end.clamp(
+                                                        0,
+                                                        controller
+                                                            .text.length);
+                                                    if (b > a) {
+                                                      _setSlot(a, b);
+                                                      _toast(
+                                                          '已设为画师替换位：$_slotText');
+                                                    }
+                                                    editableState
+                                                        .hideToolbar();
+                                                    setSheet(() {});
+                                                  },
+                                                ),
+                                              ...editableState
+                                                  .contextMenuButtonItems,
+                                            ];
+                                            return AdaptiveTextSelectionToolbar
+                                                .buttonItems(
+                                              anchors: editableState
+                                                  .contextMenuAnchors,
+                                              buttonItems: items,
+                                            );
+                                          },
                                         ),
                                       ),
                                     ),
