@@ -59,7 +59,7 @@ void main() {
     PaintingBinding.instance.imageCache.maximumSizeBytes = 256 << 20;
     PaintingBinding.instance.imageCache.maximumSize = 600;
     await AppLog.instance.init();
-    AppLog.instance.info('启动', '水苍玉 v0.8.42 启动');
+    AppLog.instance.info('启动', '水苍玉 v0.8.43 启动');
     _startFrameMonitor();
     FlutterError.onError = (details) {
       AppLog.instance
@@ -2108,14 +2108,11 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                   ),
                 ),
               ),
-            // 水苍玉 Q 版小人：常驻右下画廊键上方，功能列表/返回图库时让位隐藏
-            if (!_immersive &&
-                _settings.showMascot &&
-                !_funcOpen &&
-                _exploreReturn == null)
+            // 水苍玉 Q 版小人：常驻右下画廊键上方；返回图库入口出现时上移错位共存，不隐藏
+            if (!_immersive && _settings.showMascot && !_funcOpen)
               Positioned(
                 right: 6,
-                bottom: 92,
+                bottom: _exploreReturn != null ? 138 : 92,
                 child: MascotCompanion(mood: _mascotMood),
               ),
             if (!_immersive && _exploreReturn != null && !_funcOpen)
@@ -2663,18 +2660,6 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
       padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 2),
       child: Row(
         children: [
-          Expanded(
-            child: Text(
-              img == null ? '创作' : '${img.kind} · ${img.modelLabel}',
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: const TextStyle(
-                  fontSize: 12.5,
-                  fontWeight: FontWeight.w600,
-                  letterSpacing: -0.125,
-                  color: kInk),
-            ),
-          ),
           if (img != null)
             GestureDetector(
               behavior: HitTestBehavior.opaque,
@@ -2712,6 +2697,19 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                 ]),
               ),
             ),
+          if (img != null) const SizedBox(width: 8),
+          Expanded(
+            child: Text(
+              img == null ? '创作' : '${img.kind} · ${img.modelLabel}',
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: const TextStyle(
+                  fontSize: 12.5,
+                  fontWeight: FontWeight.w600,
+                  letterSpacing: -0.125,
+                  color: kInk),
+            ),
+          ),
         ],
       ),
     );
@@ -8253,7 +8251,7 @@ class _SettingsPageState extends State<SettingsPage> with WidgetsBindingObserver
                 ],
                 const ListTile(
                   contentPadding: EdgeInsets.zero,
-                  title: Text('水苍玉 v0.8.42'),
+                  title: Text('水苍玉 v0.8.43'),
                   subtitle: Text(
                       '仓库：github.com/whjwwo/novelai-client\n数据源致谢：ffdkj Danbooru 中英对照表（MIT）、amenorira danbooru-tags-data-zh 中文标签库、mozillazg pinyin-data 拼音数据、skywind3000 ECDICT 英汉词典、AgIzT NovelAI-Tag 法典（用户自行下载）、Danbooru、Gelbooru'),
                 ),
