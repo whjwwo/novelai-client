@@ -49,7 +49,7 @@ void main() {
   runZonedGuarded(() async {
     WidgetsFlutterBinding.ensureInitialized();
     await AppLog.instance.init();
-    AppLog.instance.info('启动', 'NovelAI 客户端 v0.8.20 启动');
+    AppLog.instance.info('启动', 'NovelAI 客户端 v0.8.21 启动');
     _startFrameMonitor();
     FlutterError.onError = (details) {
       AppLog.instance
@@ -3477,6 +3477,7 @@ class _HomePageState extends State<HomePage> {
     var dictSuggestions = <TagItem>[];
     var dictQuery = '';
     var completionArmed = false; // 打开页面不弹补全，开始输入/修改后才显示
+    var completionDismissed = false; // 点×关闭本次补全，继续输入重新出现
 
     HighlightController controllerFor(int t) => t == 0
         ? _prompt
@@ -3511,6 +3512,7 @@ class _HomePageState extends State<HomePage> {
             final showCompletion = _settings.completionEnabled &&
                 tab < 3 &&
                 completionArmed &&
+                !completionDismissed &&
                 segment.isNotEmpty;
             final liteAll =
                 showCompletion ? searchTags(segment, null) : const <TagItem>[];
@@ -3677,7 +3679,10 @@ class _HomePageState extends State<HomePage> {
                                             hintStyle: const TextStyle(
                                                 color: kGray, fontSize: 13),
                                           ),
-                                          onChanged: (_) => setSheet(() => completionArmed = true),
+                                          onChanged: (_) => setSheet(() {
+                                            completionArmed = true;
+                                            completionDismissed = false;
+                                          }),
                                         ),
                                       ),
                                     ),
@@ -3768,10 +3773,16 @@ class _HomePageState extends State<HomePage> {
                                                 offset: Offset(0, 14)),
                                           ],
                                         ),
-                                        child: Column(children: [
-                                          _categoryRow(category, counts, (c) {
-                                            setSheet(() => category = c);
-                                          }),
+                                        child: Stack(children: [
+                                          Column(children: [
+                                          Padding(
+                                            padding:
+                                                const EdgeInsets.only(right: 26),
+                                            child: _categoryRow(
+                                                category, counts, (c) {
+                                              setSheet(() => category = c);
+                                            }),
+                                          ),
                                           const SizedBox(height: 4),
                                           SizedBox(
                                             height: 36.0 *
@@ -3894,6 +3905,28 @@ class _HomePageState extends State<HomePage> {
                                                       );
                                                     },
                                                   ),
+                                          ),
+                                          ]),
+                                          Positioned(
+                                            top: 0,
+                                            right: 0,
+                                            child: GestureDetector(
+                                              onTap: () => setSheet(() =>
+                                                  completionDismissed = true),
+                                              behavior:
+                                                  HitTestBehavior.opaque,
+                                              child: Container(
+                                                width: 24,
+                                                height: 24,
+                                                alignment: Alignment.center,
+                                                decoration: BoxDecoration(
+                                                  color: AppColors.fill,
+                                                  shape: BoxShape.circle,
+                                                ),
+                                                child: const Icon(Icons.close,
+                                                    size: 13, color: kGray),
+                                              ),
+                                            ),
                                           ),
                                         ]),
                                         ),
@@ -4094,90 +4127,128 @@ class _HomePageState extends State<HomePage> {
       setSheet(() {});
     }
 
+    const labelStyle = TextStyle(
+        fontSize: 13, fontWeight: FontWeight.w600, color: kGray);
+    const valueStyle = TextStyle(
+        fontSize: 13,
+        fontWeight: FontWeight.w700,
+        color: kBlue,
+        fontFeatures: [FontFeature.tabularFigures()]);
+
     Widget chip(String label, bool active, VoidCallback onTap) {
       return GestureDetector(
         onTap: onTap,
         child: Container(
-          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+          height: 34,
+          alignment: Alignment.center,
+          padding: const EdgeInsets.symmetric(horizontal: 6),
           decoration: BoxDecoration(
             color: active ? kBlue.withOpacity(0.10) : AppColors.fill,
-            borderRadius: BorderRadius.circular(11),
-            border: active
-                ? Border.all(color: kBlue.withOpacity(0.45), width: 1.5)
-                : null,
+            borderRadius: BorderRadius.circular(10),
+            border: Border.all(
+                color: active
+                    ? kBlue.withOpacity(0.45)
+                    : Colors.transparent,
+                width: 1),
           ),
           child: Text(label,
-              style: TextStyle(fontSize: 12, color: active ? kBlue : kInk)),
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                  fontSize: 12,
+                  fontWeight: active ? FontWeight.w600 : FontWeight.w400,
+                  color: active ? kBlue : kInk)),
         ),
       );
     }
 
+    Widget chipRow(List<Widget> chips) {
+      return Row(children: [
+        for (var i = 0; i < chips.length; i++) ...[
+          if (i > 0) const SizedBox(width: 7),
+          Expanded(child: chips[i]),
+        ],
+      ]);
+    }
+
+    Widget sliderRow(String label, String value, Widget slider) {
+      return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Row(children: [
+          Text(label, style: labelStyle),
+          const Spacer(),
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+            decoration: BoxDecoration(
+              color: kBlue.withOpacity(0.10),
+              borderRadius: BorderRadius.circular(99),
+            ),
+            child: Text(value, style: valueStyle),
+          ),
+        ]),
+        SizedBox(height: 30, child: slider),
+      ]);
+    }
+
     return ListView(
-      padding: const EdgeInsets.symmetric(horizontal: 16),
+      padding: const EdgeInsets.fromLTRB(16, 2, 16, 4),
       children: [
-        const Text('尺寸', style: TextStyle(fontWeight: FontWeight.w600)),
-        const SizedBox(height: 8),
-        Wrap(spacing: 8, children: [
-          chip(
-              '竖 832×1216',
-              _width == 832 && _height == 1216,
+        const Text('尺寸', style: labelStyle),
+        const SizedBox(height: 7),
+        chipRow([
+          chip('竖 832×1216', _width == 832 && _height == 1216,
               () => update(() {
                     _width = 832;
                     _height = 1216;
                   })),
-          chip(
-              '横 1216×832',
-              _width == 1216 && _height == 832,
+          chip('横 1216×832', _width == 1216 && _height == 832,
               () => update(() {
                     _width = 1216;
                     _height = 832;
                   })),
-          chip(
-              '方 1024×1024',
-              _width == 1024 && _height == 1024,
+        ]),
+        const SizedBox(height: 7),
+        chipRow([
+          chip('方 1024×1024', _width == 1024 && _height == 1024,
               () => update(() {
                     _width = 1024;
                     _height = 1024;
                   })),
-          chip(
-              '长 832×1536',
-              _width == 832 && _height == 1536,
+          chip('长 832×1536', _width == 832 && _height == 1536,
               () => update(() {
                     _width = 832;
                     _height = 1536;
                   })),
         ]),
-        const SizedBox(height: 18),
-        Row(children: [
-          const Text('步数', style: TextStyle(fontWeight: FontWeight.w600)),
-          const Spacer(),
-          Text('$_steps', style: const TextStyle(color: kBlue)),
-        ]),
-        Slider(
-          value: _steps.toDouble(),
-          min: 10,
-          max: 40,
-          divisions: 30,
-          activeColor: kBlue,
-          onChanged: (v) => update(() => _steps = v.round()),
+        const SizedBox(height: 16),
+        sliderRow(
+          '步数',
+          '$_steps',
+          Slider(
+            value: _steps.toDouble(),
+            min: 10,
+            max: 40,
+            divisions: 30,
+            activeColor: kBlue,
+            onChanged: (v) => update(() => _steps = v.round()),
+          ),
         ),
-        Row(children: [
-          const Text('CFG', style: TextStyle(fontWeight: FontWeight.w600)),
-          const Spacer(),
-          Text(_cfg.toStringAsFixed(1), style: const TextStyle(color: kBlue)),
-        ]),
-        Slider(
-          value: _cfg,
-          min: 1,
-          max: 10,
-          divisions: 18,
-          activeColor: kBlue,
-          onChanged: (v) => update(() => _cfg = v),
-        ),
-        const SizedBox(height: 6),
-        const Text('采样器', style: TextStyle(fontWeight: FontWeight.w600)),
         const SizedBox(height: 8),
-        Wrap(spacing: 8, children: [
+        sliderRow(
+          'CFG',
+          _cfg.toStringAsFixed(1),
+          Slider(
+            value: _cfg,
+            min: 1,
+            max: 10,
+            divisions: 18,
+            activeColor: kBlue,
+            onChanged: (v) => update(() => _cfg = v),
+          ),
+        ),
+        const SizedBox(height: 14),
+        const Text('采样器', style: labelStyle),
+        const SizedBox(height: 7),
+        chipRow([
           chip('Euler Ancestral', _sampler == 'k_euler_ancestral',
               () => update(() => _sampler = 'k_euler_ancestral')),
           chip('DPM++ 2M', _sampler == 'k_dpmpp_2m',
@@ -4185,30 +4256,46 @@ class _HomePageState extends State<HomePage> {
           chip('Euler', _sampler == 'k_euler',
               () => update(() => _sampler = 'k_euler')),
         ]),
-        const SizedBox(height: 18),
-        const Text('质量标签', style: TextStyle(fontWeight: FontWeight.w600)),
-        const SizedBox(height: 8),
-        Wrap(spacing: 8, children: [
+        const SizedBox(height: 16),
+        const Text('质量标签', style: labelStyle),
+        const SizedBox(height: 7),
+        chipRow([
           chip('关', _quality == 'off', () => update(() => _quality = 'off')),
           chip('Light', _quality == 'light',
               () => update(() => _quality = 'light')),
           chip('Standard', _quality == 'standard',
               () => update(() => _quality = 'standard')),
         ]),
-        const SizedBox(height: 18),
-        Row(children: [
-          const Text('种子', style: TextStyle(fontWeight: FontWeight.w600)),
-          const SizedBox(width: 12),
-          Text('$_seed', style: const TextStyle(color: kGray)),
-          const Spacer(),
-          Text(_seedLocked ? '已锁定' : '未锁定',
-              style: TextStyle(color: _seedLocked ? kBlue : kGray)),
-          IosSwitch(
-            value: _seedLocked,
-            onChanged: (v) => update(() => _seedLocked = v),
+        const SizedBox(height: 16),
+        Container(
+          padding: const EdgeInsets.fromLTRB(14, 6, 8, 6),
+          decoration: BoxDecoration(
+            color: AppColors.fill,
+            borderRadius: BorderRadius.circular(14),
           ),
-        ]),
-        const SizedBox(height: 20),
+          child: Row(children: [
+            const Text('种子', style: labelStyle),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Text('$_seed',
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                      fontSize: 13,
+                      color: kInk,
+                      fontFeatures: [FontFeature.tabularFigures()])),
+            ),
+            Text(_seedLocked ? '已锁定' : '未锁定',
+                style: TextStyle(
+                    fontSize: 12, color: _seedLocked ? kBlue : kGray)),
+            const SizedBox(width: 6),
+            IosSwitch(
+              compact: true,
+              value: _seedLocked,
+              onChanged: (v) => update(() => _seedLocked = v),
+            ),
+          ]),
+        ),
+        const SizedBox(height: 16),
       ],
     );
   }

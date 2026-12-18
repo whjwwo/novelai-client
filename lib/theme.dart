@@ -235,8 +235,8 @@ ThemeData buildAppTheme() {
       overlayColor: AppColors.blue.withValues(alpha: 0.12),
       trackHeight: 3,
       thumbShape:
-          const RoundSliderThumbShape(enabledThumbRadius: 11, elevation: 2),
-      overlayShape: const RoundSliderOverlayShape(overlayRadius: 18),
+          const RoundSliderThumbShape(enabledThumbRadius: 9, elevation: 2),
+      overlayShape: const RoundSliderOverlayShape(overlayRadius: 15),
     ),
     switchTheme: SwitchThemeData(
       thumbColor: WidgetStateProperty.resolveWith(
@@ -448,7 +448,12 @@ Future<T?> showFrostedPanel<T>(
 class IosSwitch extends StatelessWidget {
   final bool value;
   final ValueChanged<bool>? onChanged;
-  const IosSwitch({super.key, required this.value, required this.onChanged});
+  final bool compact;
+  const IosSwitch(
+      {super.key,
+      required this.value,
+      required this.onChanged,
+      this.compact = false});
   @override
   Widget build(BuildContext context) {
     final enabled = onChanged != null;
@@ -459,14 +464,14 @@ class IosSwitch extends StatelessWidget {
         onTap: enabled ? () => onChanged!(!value) : null,
         behavior: HitTestBehavior.opaque,
         child: SizedBox(
-          width: 51,
-          height: 44,
+          width: compact ? 44 : 51,
+          height: compact ? 36 : 44,
           child: Center(
             child: AnimatedContainer(
               duration: const Duration(milliseconds: 220),
               curve: Curves.easeOut,
-              width: 51,
-              height: 31,
+              width: compact ? 42 : 51,
+              height: compact ? 25 : 31,
               decoration: BoxDecoration(
                 color: (value ? AppColors.blue : const Color(0xFFE3E3E8))
                     .withValues(alpha: enabled ? 1 : 0.45),
@@ -477,8 +482,8 @@ class IosSwitch extends StatelessWidget {
                 curve: Curves.easeOut,
                 alignment: value ? Alignment.centerRight : Alignment.centerLeft,
                 child: Container(
-                  width: 27,
-                  height: 27,
+                  width: compact ? 21 : 27,
+                  height: compact ? 21 : 27,
                   margin: const EdgeInsets.symmetric(horizontal: 2),
                   decoration: const BoxDecoration(
                     color: Colors.white,
@@ -510,21 +515,23 @@ class SettingSwitchRow extends StatelessWidget {
   final String? subtitle;
   final bool value;
   final ValueChanged<bool>? onChanged;
+  final bool compact;
   const SettingSwitchRow({
     super.key,
     required this.title,
     this.subtitle,
     required this.value,
     required this.onChanged,
+    this.compact = false,
   });
   @override
   Widget build(BuildContext context) {
     return InkWell(
       onTap: onChanged == null ? null : () => onChanged!(!value),
       child: ConstrainedBox(
-        constraints: const BoxConstraints(minHeight: 52),
+        constraints: BoxConstraints(minHeight: compact ? 46 : 52),
         child: Padding(
-          padding: const EdgeInsets.fromLTRB(16, 8, 12, 8),
+          padding: EdgeInsets.fromLTRB(16, compact ? 6 : 8, 12, compact ? 6 : 8),
           child: Row(children: [
             Expanded(
               child: Column(
@@ -532,8 +539,8 @@ class SettingSwitchRow extends StatelessWidget {
                 mainAxisAlignment: MainAxisAlignment.center,
                 children: [
                   Text(title,
-                      style: const TextStyle(
-                          fontSize: 15,
+                      style: TextStyle(
+                          fontSize: compact ? 14 : 15,
                           letterSpacing: -0.15,
                           color: AppColors.ink)),
                   if (subtitle != null) ...[
@@ -546,7 +553,7 @@ class SettingSwitchRow extends StatelessWidget {
               ),
             ),
             const SizedBox(width: 12),
-            IosSwitch(value: value, onChanged: onChanged),
+            IosSwitch(value: value, onChanged: onChanged, compact: compact),
           ]),
         ),
       ),

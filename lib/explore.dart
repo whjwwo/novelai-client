@@ -156,6 +156,7 @@ class _ExplorePageState extends State<ExplorePage> {
   String? _error;
   bool _favOnly = false;
   List<TagItem> _suggestions = [];
+  bool _suggDismissed = false; // 点×关闭本次补全，继续输入重新出现
   // 双站搜索状态独立保存，切换不串
   final Map<String, String> _queryBySource = {'danbooru': '', 'gelbooru': ''};
 
@@ -908,6 +909,7 @@ class _ExplorePageState extends State<ExplorePage> {
 
   void _onSearchChanged(String value) {
     _queryBySource[_source] = value;
+    _suggDismissed = false;
     // 补全：当前段有实际字符才弹，逗号/空格空段不弹
     final seg = value.split(RegExp(r'[, ]')).last.trim();
     if (seg.isEmpty) {
@@ -1147,7 +1149,7 @@ class _ExplorePageState extends State<ExplorePage> {
         Expanded(child: _body(shown)),
         ]),
         // 搜索补全悬浮层：紧贴搜索框下沿浮动，不挤压下方内容
-        if (_suggestions.isNotEmpty)
+        if (_suggestions.isNotEmpty && !_suggDismissed)
           Positioned(
             top: 96,
             left: 16,
@@ -1168,9 +1170,11 @@ class _ExplorePageState extends State<ExplorePage> {
                     offset: Offset(0, 22)),
               ],
             ),
-            child: ConstrainedBox(
+            child: Stack(children: [
+              ConstrainedBox(
               constraints: const BoxConstraints(maxHeight: 180),
               child: SingleChildScrollView(
+                padding: const EdgeInsets.only(top: 4, right: 26),
                 child: Column(children: [
               for (final t in _suggestions)
                 InkWell(
@@ -1212,7 +1216,26 @@ class _ExplorePageState extends State<ExplorePage> {
                 ),
                 ]),
               ),
-            ),
+              ),
+              Positioned(
+                top: 6,
+                right: 6,
+                child: GestureDetector(
+                  onTap: () => setState(() => _suggDismissed = true),
+                  behavior: HitTestBehavior.opaque,
+                  child: Container(
+                    width: 24,
+                    height: 24,
+                    alignment: Alignment.center,
+                    decoration: BoxDecoration(
+                      color: AppColors.fill,
+                      shape: BoxShape.circle,
+                    ),
+                    child: const Icon(Icons.close, size: 13, color: _kGray),
+                  ),
+                ),
+              ),
+            ]),
             ),
           ),
       ]),

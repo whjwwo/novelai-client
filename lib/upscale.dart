@@ -226,19 +226,36 @@ class _UpscaleSheetState extends State<UpscaleSheet> {
     final outH = _inH * _scale;
     return SafeArea(
       child: Padding(
-        padding: const EdgeInsets.fromLTRB(20, 18, 20, 20),
-        child: Column(mainAxisSize: MainAxisSize.min, children: [
+        padding: const EdgeInsets.fromLTRB(18, 16, 18, 18),
+        child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
           Row(children: [
             const Text('超分放大',
-                style: TextStyle(fontSize: 18, fontWeight: FontWeight.w600)),
+                style: TextStyle(
+                    fontSize: 17,
+                    fontWeight: FontWeight.w700,
+                    letterSpacing: -0.3)),
             const SizedBox(width: 8),
-            const Text('RealSR 本地引擎',
-                style: TextStyle(color: _gray, fontSize: 12.5)),
-            const Spacer(),
-            if (_inW > 0)
-              Text('$_inW×$_inH → $outW×$outH',
-                  style: const TextStyle(color: _blueDark, fontSize: 12.5)),
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+              decoration: BoxDecoration(
+                color: _card,
+                borderRadius: BorderRadius.circular(99),
+              ),
+              child: const Text('RealSR 本地引擎',
+                  style: TextStyle(color: _gray, fontSize: 11)),
+            ),
           ]),
+          if (_inW > 0) ...[
+            const SizedBox(height: 5),
+            Text('$_inW×$_inH → $outW×$outH',
+                style: const TextStyle(
+                    color: _blueDark,
+                    fontSize: 12,
+                    fontFeatures: [FontFeature.tabularFigures()])),
+          ],
           const SizedBox(height: 14),
           if (_supported == false)
             Container(
@@ -315,7 +332,9 @@ class _UpscaleSheetState extends State<UpscaleSheet> {
                 child: FilledButton(
                   style: FilledButton.styleFrom(
                       backgroundColor: _blue,
-                      minimumSize: const Size.fromHeight(48)),
+                      minimumSize: const Size.fromHeight(46),
+                      shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(14))),
                   onPressed: () async {
                     try {
                       await SaveExport.saveToGallery(_result!.outputPath,
@@ -335,7 +354,9 @@ class _UpscaleSheetState extends State<UpscaleSheet> {
               Expanded(
                 child: OutlinedButton(
                   style: OutlinedButton.styleFrom(
-                      minimumSize: const Size.fromHeight(48)),
+                      minimumSize: const Size.fromHeight(46),
+                      shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(14))),
                   onPressed: () async {
                     try {
                       final done =
@@ -356,15 +377,23 @@ class _UpscaleSheetState extends State<UpscaleSheet> {
             const SizedBox(height: 10),
             OutlinedButton(
               style: OutlinedButton.styleFrom(
-                  minimumSize: const Size.fromHeight(48)),
+                  minimumSize: const Size.fromHeight(46),
+                      shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(14))),
               onPressed: () => Navigator.pop(context),
               child: const Text('完成'),
             ),
           ]
           else ...[
+            const Text('模型',
+                style: TextStyle(
+                    fontSize: 13,
+                    fontWeight: FontWeight.w600,
+                    color: _gray)),
+            const SizedBox(height: 7),
             Align(
               alignment: Alignment.centerLeft,
-              child: Wrap(spacing: 8, runSpacing: 8, children: [
+              child: Wrap(spacing: 7, runSpacing: 7, children: [
                 for (final m in kUpscaleModels)
                   _chip(m.label, m == _model, () {
                     setState(() {
@@ -376,11 +405,14 @@ class _UpscaleSheetState extends State<UpscaleSheet> {
                   }),
               ]),
             ),
-            const SizedBox(height: 12),
+            const SizedBox(height: 14),
             Row(children: [
               const Text('倍数',
-                  style: TextStyle(fontWeight: FontWeight.w600)),
-              const SizedBox(width: 12),
+                  style: TextStyle(
+                      fontSize: 13,
+                      fontWeight: FontWeight.w600,
+                      color: _gray)),
+              const SizedBox(width: 10),
               for (final s in [2, 3, 4])
                 Padding(
                   padding: const EdgeInsets.only(right: 8),
@@ -393,22 +425,37 @@ class _UpscaleSheetState extends State<UpscaleSheet> {
                   ),
                 ),
             ]),
-            SettingSwitchRow(
-              title: '擦除元数据',
-              subtitle: '含 NovelAI Stealth 隐写；原图保留元数据',
-              value: _strip,
-              onChanged:
-                  _running ? null : (v) => setState(() => _strip = v),
+            const SizedBox(height: 14),
+            Container(
+              decoration: BoxDecoration(
+                color: _card,
+                borderRadius: BorderRadius.circular(14),
+              ),
+              child: Column(children: [
+                SettingSwitchRow(
+                  compact: true,
+                  title: '擦除元数据',
+                  subtitle: '含 NovelAI Stealth 隐写；原图保留元数据',
+                  value: _strip,
+                  onChanged:
+                      _running ? null : (v) => setState(() => _strip = v),
+                ),
+                const Padding(
+                  padding: EdgeInsets.only(left: 16),
+                  child: Divider(height: 0.5, thickness: 0.5),
+                ),
+                SettingSwitchRow(
+                  compact: true,
+                  title: '深度去水印',
+                  subtitle: '微裁剪重采样 + 感知抖动',
+                  value: _deep,
+                  onChanged: _running || !_strip
+                      ? null
+                      : (v) => setState(() => _deep = v),
+                ),
+              ]),
             ),
-            SettingSwitchRow(
-              title: '深度去水印',
-              subtitle: '微裁剪重采样 + 感知抖动',
-              value: _deep,
-              onChanged: _running || !_strip
-                  ? null
-                  : (v) => setState(() => _deep = v),
-            ),
-            const SizedBox(height: 10),
+            const SizedBox(height: 14),
             if (_running) ...[
               LinearProgressIndicator(
                 value: _percent >= 0 ? _percent.clamp(0, 1) : null,
@@ -430,7 +477,9 @@ class _UpscaleSheetState extends State<UpscaleSheet> {
               const SizedBox(height: 12),
               OutlinedButton(
                 style: OutlinedButton.styleFrom(
-                    minimumSize: const Size.fromHeight(48)),
+                    minimumSize: const Size.fromHeight(46),
+                      shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(14))),
                 onPressed: () async {
                   await RealsrEngine.cancel();
                   if (mounted) setState(() => _running = false);
@@ -441,7 +490,9 @@ class _UpscaleSheetState extends State<UpscaleSheet> {
               FilledButton(
                 style: FilledButton.styleFrom(
                     backgroundColor: _blue,
-                    minimumSize: const Size.fromHeight(48)),
+                    minimumSize: const Size.fromHeight(46),
+                      shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(14))),
                 onPressed: _supported == null ? null : _run,
                 child: Text('开始超分 x$_scale'),
               ),
@@ -455,15 +506,19 @@ class _UpscaleSheetState extends State<UpscaleSheet> {
     return GestureDetector(
       onTap: onTap,
       child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
+        padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 6),
         decoration: BoxDecoration(
-          color: active ? _blue.withOpacity(0.14) : _card,
-          borderRadius: BorderRadius.circular(16),
+          color: active ? _blue.withOpacity(0.12) : _card,
+          borderRadius: BorderRadius.circular(99),
+          border: active
+              ? Border.all(color: _blue.withOpacity(0.45), width: 1)
+              : Border.all(color: Colors.transparent, width: 1),
         ),
         child: Text(
           label,
           style: TextStyle(
-            fontSize: 13,
+            fontSize: 12.5,
+            fontWeight: active ? FontWeight.w600 : FontWeight.w400,
             color: onTap == null
                 ? _gray.withOpacity(0.5)
                 : active
