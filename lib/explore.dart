@@ -984,7 +984,8 @@ class _ExplorePageState extends State<ExplorePage> {
           const SizedBox(width: 6),
         ],
       ),
-      body: Column(children: [
+      body: Stack(children: [
+        Column(children: [
         Padding(
           padding: const EdgeInsets.symmetric(horizontal: 16),
           child: DragSegmented<String>(
@@ -1043,65 +1044,6 @@ class _ExplorePageState extends State<ExplorePage> {
           ),
         ),
         _searchMetaRow(),
-        if (_suggestions.isNotEmpty)
-          Container(
-            margin: const EdgeInsets.fromLTRB(16, 8, 16, 0),
-            decoration: BoxDecoration(
-              color: const Color(0xE0FFFFFF),
-              borderRadius: BorderRadius.circular(14),
-              border: Border.all(color: const Color(0xA6FFFFFF)),
-              boxShadow: const [
-                BoxShadow(
-                    color: Color(0x0F000000),
-                    blurRadius: 14,
-                    offset: Offset(0, 4)),
-                BoxShadow(
-                    color: Color(0x2E000000),
-                    blurRadius: 48,
-                    offset: Offset(0, 22)),
-              ],
-            ),
-            child: Column(children: [
-              for (final t in _suggestions)
-                InkWell(
-                  onTap: () {
-                    final parts = _search.text.split(RegExp(r'[, ]'));
-                    final before = parts.sublist(0, parts.length - 1).join(' ');
-                    if (_source == 'danbooru' && _countable(before) >= 2) {
-                      _toast('Danbooru 免费账户最多搜 2 个标签，删掉一个再加');
-                      setState(() => _suggestions = []);
-                      return;
-                    }
-                    parts[parts.length - 1] = t.en.replaceAll(' ', '_');
-                    _search.text = '${parts.join(' ')} ';
-                    _search.selection =
-                        TextSelection.collapsed(offset: _search.text.length);
-                    setState(() => _suggestions = []);
-                  },
-                  child: Padding(
-                    padding:
-                        const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
-                    child: Row(children: [
-                      Expanded(
-                          child: Text(t.en,
-                              style: const TextStyle(
-                                  fontSize: 12.5,
-                                  fontWeight: FontWeight.w600,
-                                  letterSpacing: -0.25,
-                                  color: _kInk))),
-                      Text(t.cn,
-                          style: const TextStyle(fontSize: 12, color: _kGray)),
-                      const SizedBox(width: 8),
-                      Text(categoryName(t.category),
-                          style: const TextStyle(
-                              fontSize: 10,
-                              fontWeight: FontWeight.w700,
-                              color: _kGray)),
-                    ]),
-                  ),
-                ),
-            ]),
-          ),
         Padding(
           padding: const EdgeInsets.fromLTRB(16, 10, 16, 4),
           child: Row(children: [
@@ -1203,6 +1145,76 @@ class _ExplorePageState extends State<ExplorePage> {
             ),
           ),
         Expanded(child: _body(shown)),
+        ]),
+        // 搜索补全悬浮层：紧贴搜索框下沿，不挤压下方内容
+        if (_suggestions.isNotEmpty)
+          Positioned(
+            top: 96,
+            left: 16,
+            right: 16,
+            child: Container(
+            decoration: BoxDecoration(
+              color: const Color(0xE0FFFFFF),
+              borderRadius: BorderRadius.circular(14),
+              border: Border.all(color: const Color(0xA6FFFFFF)),
+              boxShadow: const [
+                BoxShadow(
+                    color: Color(0x0F000000),
+                    blurRadius: 14,
+                    offset: Offset(0, 4)),
+                BoxShadow(
+                    color: Color(0x2E000000),
+                    blurRadius: 48,
+                    offset: Offset(0, 22)),
+              ],
+            ),
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxHeight: 180),
+              child: SingleChildScrollView(
+                child: Column(children: [
+              for (final t in _suggestions)
+                InkWell(
+                  onTap: () {
+                    final parts = _search.text.split(RegExp(r'[, ]'));
+                    final before = parts.sublist(0, parts.length - 1).join(' ');
+                    if (_source == 'danbooru' && _countable(before) >= 2) {
+                      _toast('Danbooru 免费账户最多搜 2 个标签，删掉一个再加');
+                      setState(() => _suggestions = []);
+                      return;
+                    }
+                    parts[parts.length - 1] = t.en.replaceAll(' ', '_');
+                    _search.text = '${parts.join(' ')} ';
+                    _search.selection =
+                        TextSelection.collapsed(offset: _search.text.length);
+                    setState(() => _suggestions = []);
+                  },
+                  child: Padding(
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
+                    child: Row(children: [
+                      Expanded(
+                          child: Text(t.en,
+                              style: const TextStyle(
+                                  fontSize: 12.5,
+                                  fontWeight: FontWeight.w600,
+                                  letterSpacing: -0.25,
+                                  color: _kInk))),
+                      Text(t.cn,
+                          style: const TextStyle(fontSize: 12, color: _kGray)),
+                      const SizedBox(width: 8),
+                      Text(categoryName(t.category),
+                          style: const TextStyle(
+                              fontSize: 10,
+                              fontWeight: FontWeight.w700,
+                              color: _kGray)),
+                    ]),
+                  ),
+                ),
+                ]),
+              ),
+            ),
+            ),
+          ),
       ]),
     );
   }

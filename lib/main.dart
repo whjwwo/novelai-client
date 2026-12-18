@@ -3613,7 +3613,8 @@ class _HomePageState extends State<HomePage> {
                               : Padding(
                                   padding: const EdgeInsets.symmetric(
                                       horizontal: 14),
-                                  child: Column(children: [
+                                  child: Stack(children: [
+                                    Column(children: [
                                     Expanded(
                                       child: Container(
                                         padding: const EdgeInsets.symmetric(
@@ -3704,9 +3705,18 @@ class _HomePageState extends State<HomePage> {
                                         ]),
                                       ),
                                     ],
-                                    if (showCompletion) ...[
-                                      const SizedBox(height: 8),
-                                      Container(
+                                    ]),
+                                    // 补全悬浮层：紧贴编辑框下沿浮动，不挤压编辑区
+                                    if (showCompletion)
+                                      Positioned(
+                                        left: 0,
+                                        right: 0,
+                                        bottom:
+                                            findGluedArtists(controller.text)
+                                                    .isNotEmpty
+                                                ? 62
+                                                : 6,
+                                        child: Container(
                                         padding: const EdgeInsets.fromLTRB(
                                             6, 2, 6, 5),
                                         decoration: BoxDecoration(
@@ -3732,8 +3742,11 @@ class _HomePageState extends State<HomePage> {
                                           }),
                                           const SizedBox(height: 4),
                                           SizedBox(
-                                            height: 42.0 *
-                                                max(1, suggestions.length),
+                                            height: 36.0 *
+                                                max(
+                                                    1,
+                                                    min(suggestions.length,
+                                                        5)),
                                             child: suggestions.isEmpty
                                                 ? const Center(
                                                     child: Text('该分类无匹配标签',
@@ -3742,7 +3755,7 @@ class _HomePageState extends State<HomePage> {
                                                             fontSize: 13)))
                                                 : ListView.builder(
                                                     physics:
-                                                        const NeverScrollableScrollPhysics(),
+                                                        const ClampingScrollPhysics(),
                                                     itemCount:
                                                         suggestions.length,
                                                     itemBuilder: (context, i) {
@@ -3754,7 +3767,7 @@ class _HomePageState extends State<HomePage> {
                                                             _showTagInfo(
                                                                 context, t),
                                                         child: SizedBox(
-                                                          height: 42,
+                                                          height: 36,
                                                           child: Padding(
                                                             padding:
                                                                 const EdgeInsets
@@ -3851,8 +3864,8 @@ class _HomePageState extends State<HomePage> {
                                                   ),
                                           ),
                                         ]),
+                                        ),
                                       ),
-                                    ],
                                   ]),
                                 ),
                         ),
