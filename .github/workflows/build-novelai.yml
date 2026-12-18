@@ -74,7 +74,7 @@ jobs:
           if 'useLegacyPackaging' not in t:
               t = t.replace('    buildTypes {', '    packaging {\n        jniLibs {\n            useLegacyPackaging = true\n        }\n    }\n    buildTypes {', 1)
           t = re.sub(r'minSdk\s*=\s*flutter\.minSdkVersion', 'minSdk = 26', t)
-          if 'signingConfigs' not in t:
+          if 'create("release")' not in t:
               signing = (
                   '    signingConfigs {\n'
                   '        create("release") {\n'
@@ -91,6 +91,7 @@ jobs:
           print('--- patch 后 build.gradle.kts ---')
           print(g.read_text())
           assert 'useLegacyPackaging = true' in g.read_text(), 'useLegacyPackaging missing after patch'
+          assert 'create("release")' in g.read_text(), 'create(release) missing after patch'
           assert 'keyAlias' in g.read_text() and 'novelai-client' in g.read_text()
           assert 'getByName("release")' in g.read_text()
           p = pathlib.Path('build_app/pubspec.yaml')
