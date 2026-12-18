@@ -248,7 +248,7 @@ class _ModelPickerPanel extends StatefulWidget {
 }
 
 class _ModelPickerPanelState extends State<_ModelPickerPanel> {
-  static const double _rowH = 56;
+  static const double _rowH = 46;
   int? _preview;
   double _dragStartY = 0;
   int _dragStartIndex = 0;
@@ -288,10 +288,10 @@ class _ModelPickerPanelState extends State<_ModelPickerPanel> {
       child: Material(
         type: MaterialType.transparency,
         child: Padding(
-          padding: const EdgeInsets.fromLTRB(8, 10, 8, 8),
+          padding: const EdgeInsets.fromLTRB(6, 8, 6, 6),
           child: Column(mainAxisSize: MainAxisSize.min, children: [
             const Padding(
-              padding: EdgeInsets.fromLTRB(10, 2, 10, 8),
+              padding: EdgeInsets.fromLTRB(10, 0, 10, 6),
               child: Row(children: [
                 Text('模型',
                     style: TextStyle(
@@ -337,12 +337,12 @@ class _ModelPickerPanelState extends State<_ModelPickerPanel> {
         duration: const Duration(milliseconds: 180),
         curve: AppMotion.ease,
         height: _rowH,
-        padding: const EdgeInsets.symmetric(horizontal: 12),
+        padding: const EdgeInsets.symmetric(horizontal: 10),
         decoration: BoxDecoration(
           color: highlighted
               ? AppColors.blue.withOpacity(previewing ? 0.14 : 0.08)
               : Colors.transparent,
-          borderRadius: BorderRadius.circular(16),
+          borderRadius: BorderRadius.circular(13),
         ),
         child: Row(children: [
           Expanded(
@@ -360,7 +360,7 @@ class _ModelPickerPanelState extends State<_ModelPickerPanel> {
                 const SizedBox(height: 2),
                 Text(m.note,
                     style:
-                        const TextStyle(fontSize: 12, color: AppColors.ink2)),
+                        const TextStyle(fontSize: 11.5, color: AppColors.ink2)),
               ],
             ),
           ),
@@ -2510,7 +2510,7 @@ class _HomePageState extends State<HomePage> {
     if (box != null && box.hasSize) {
       anchor = box.localToGlobal(Offset.zero) & box.size;
     }
-    final panelW = (media.size.width - 28).clamp(260.0, 308.0);
+    final panelW = (media.size.width - 28).clamp(240.0, 272.0);
     final left = anchor.left.clamp(14.0, media.size.width - panelW - 14);
     final top = anchor.bottom + 10;
     // 缩放锚点：胶囊中心在小窗内的相对位置
