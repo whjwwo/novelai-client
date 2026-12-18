@@ -94,6 +94,7 @@ class _BooruImageState extends State<BooruImage> {
       width: widget.width,
       height: widget.height,
       cacheWidth: widget.cacheWidth,
+      gaplessPlayback: true,
       headers: booruImageHeaders(widget.post.source),
       loadingBuilder: (context, child, progress) => progress == null
           ? child
@@ -159,6 +160,8 @@ class ExplorePage extends StatefulWidget {
   final Future<void> Function(Uint8List bytes, String name) onSendPrecise;
   final void Function(String artist, ExploreSession session)? onTestArtist;
   final ExploreSession? initialSession;
+  // 已生成/测过的画师（normalized 名 -> 次数），标记避免重复测试浪费额度
+  final Map<String, int> testedArtists;
   const ExplorePage({
     super.key,
     required this.onUsePrompt,
@@ -166,6 +169,7 @@ class ExplorePage extends StatefulWidget {
     required this.onSendPrecise,
     this.onTestArtist,
     this.initialSession,
+    this.testedArtists = const {},
   });
   @override
   State<ExplorePage> createState() => _ExplorePageState();
@@ -179,6 +183,10 @@ class _ExplorePageState extends State<ExplorePage> {
   // 顶部功能区自动折叠：下滑刷图收起留看图空间，上滑/回顶部展开。
   // ValueNotifier 局部刷新，只重建功能区不重建瀑布流。
   final _headerCollapsed = ValueNotifier<bool>(false);
+  // 收藏局部刷新：详情页收藏只 bump 此值更新爱心，不 setState 整页，
+  // 避免关闭详情动画期间整列瀑布流重建+图片重解码（返回浏览器后关闭很卡根因）
+  final _favTick = ValueNotifier<int>(0);
+  bool _favDirtyInDetail = false;
   double _lastScrollOffset = 0;
   double _scrollAccum = 0; // 同方向累计位移，滞回防抖
 
@@ -341,6 +349,7 @@ class _ExplorePageState extends State<ExplorePage> {
     _ratingRefreshTimer?.cancel();
     _search.dispose();
     _headerCollapsed.dispose();
+    _favTick.dispose();
     _scroll.dispose();
     super.dispose();
   }
@@ -407,15 +416,19 @@ class _ExplorePageState extends State<ExplorePage> {
   bool _isFav(BooruPost p) =>
       _favorites.any((e) => e.source == p.source && e.id == p.id);
 
-  Future<void> _toggleFavorite(BooruPost p) async {
+  Future<void> _toggleFavorite(BooruPost p, {bool fromDetail = false}) async {
     final nowFav = !_isFav(p);
-    setState(() {
-      if (nowFav) {
-        _favorites.add(p);
-      } else {
-        _favorites.removeWhere((e) => e.source == p.source && e.id == p.id);
-      }
-    });
+    if (nowFav) {
+      _favorites.add(p);
+    } else {
+      _favorites.removeWhere((e) => e.source == p.source && e.id == p.id);
+    }
+    _favTick.value++;
+    if (fromDetail) {
+      if (_favOnly) _favDirtyInDetail = true;
+    } else if (_favOnly) {
+      setState(() {}); // 收藏列表内取消收藏需移除卡片
+    }
     await _saveFavorites();
     if (!_loggedIn) {
       _toast(nowFav ? '已收藏到本地（点头像登录后可云同步）' : '已取消本地收藏');
@@ -1558,7 +1571,9 @@ class _ExplorePageState extends State<ExplorePage> {
     return Column(children: [
       for (final p in posts)
         Padding(
+          key: ValueKey('card_${p.source}_${p.id}'),
           padding: const EdgeInsets.only(bottom: 10),
+          child: RepaintBoundary(
           child: GestureDetector(
             onTap: () => _openDetail(p, shown),
             onLongPress: () => _cardMenu(p, shown),
@@ -1588,10 +1603,13 @@ class _ExplorePageState extends State<ExplorePage> {
                             offset: Offset(0, 2))
                       ],
                     ),
-                    child: Icon(
-                        _isFav(p) ? Icons.favorite : Icons.favorite_border,
-                        size: 16,
-                        color: _isFav(p) ? _kBlue : _kGray),
+                    child: ValueListenableBuilder<int>(
+                      valueListenable: _favTick,
+                      builder: (_, __, ___) => Icon(
+                          _isFav(p) ? Icons.favorite : Icons.favorite_border,
+                          size: 16,
+                          color: _isFav(p) ? _kBlue : _kGray),
+                    ),
                   ),
                 ),
               ),
@@ -1615,9 +1633,14 @@ class _ExplorePageState extends State<ExplorePage> {
               ),
             ]),
           ),
+          ),
         ),
     ]);
   }
+
+  int _testedCount(String artist) => widget.testedArtists[
+          artist.toLowerCase().replaceAll(RegExp(r'[_\s]+'), '')] ??
+      0;
 
   String _ratingLabel(String r) {
     switch (r.toLowerCase()) {
@@ -1719,8 +1742,12 @@ class _ExplorePageState extends State<ExplorePage> {
           for (final a in artists) ...[
             ListTile(
               leading: const Icon(Icons.bolt_outlined, color: _kBlue),
-              title: Text('测这个画师：$a'),
-              subtitle: const Text('填入提示词替换位，回生图界面'),
+              title: Text(_testedCount(a) > 0
+                  ? '测这个画师：$a（已测 ×${_testedCount(a)}）'
+                  : '测这个画师：$a'),
+              subtitle: Text(_testedCount(a) > 0
+                  ? '已生成过，重复测试会消耗额度'
+                  : '填入提示词替换位，回生图界面'),
               onTap: () {
                 Navigator.pop(ctx);
                 _testArtist(a, idx);
@@ -1751,7 +1778,7 @@ class _ExplorePageState extends State<ExplorePage> {
           initialIndex: idx < 0 ? 0 : idx,
           isFavorite: _isFav,
           onToggleFavorite: (post) async {
-            await _toggleFavorite(post);
+            await _toggleFavorite(post, fromDetail: true);
             return _isFav(post);
           },
           onUsePrompt: widget.onUsePrompt,
@@ -1761,6 +1788,7 @@ class _ExplorePageState extends State<ExplorePage> {
               _testArtist(artist, detailIndex),
           onAddToTray: _addToTray,
           resolveArtists: _resolveArtists,
+          testedArtists: widget.testedArtists,
           download: _api.downloadImage,
           onSearchTag: (tag) {
             final cur = _search.text.trim();
@@ -1774,7 +1802,14 @@ class _ExplorePageState extends State<ExplorePage> {
         ),
       ),
     ).then((_) {
-      if (mounted) setState(() {});
+      // 不整页 setState：爱心已由 _favTick 局部刷新。
+      // 仅收藏列表内容变化时，等关闭动画结束再刷新列表，避免动画期重建卡顿。
+      if (_favDirtyInDetail) {
+        _favDirtyInDetail = false;
+        Future<void>.delayed(const Duration(milliseconds: 380), () {
+          if (mounted) setState(() {});
+        });
+      }
     });
   }
 }
@@ -1794,6 +1829,7 @@ class _BooruDetailPage extends StatefulWidget {
   final void Function(String artist, int detailIndex) onTestArtist;
   final Future<void> Function(BooruPost post, String artist) onAddToTray;
   final Future<List<String>> Function(BooruPost post) resolveArtists;
+  final Map<String, int> testedArtists;
   const _BooruDetailPage({
     required this.posts,
     required this.initialIndex,
@@ -1807,6 +1843,7 @@ class _BooruDetailPage extends StatefulWidget {
     required this.onTestArtist,
     required this.onAddToTray,
     required this.resolveArtists,
+    this.testedArtists = const {},
   });
   @override
   State<_BooruDetailPage> createState() => _BooruDetailPageState();
@@ -1818,6 +1855,7 @@ class _BooruDetailPageState extends State<_BooruDetailPage> {
   late final ValueNotifier<int> _index =
       ValueNotifier<int>(widget.initialIndex);
   final ValueNotifier<bool> _detailZoomed = ValueNotifier(false);
+  final ValueNotifier<int> _favTick = ValueNotifier(0);
 
   BooruPost get _post => widget.posts[_index.value];
 
@@ -1826,6 +1864,7 @@ class _BooruDetailPageState extends State<_BooruDetailPage> {
     _pager.dispose();
     _index.dispose();
     _detailZoomed.dispose();
+    _favTick.dispose();
     super.dispose();
   }
 
@@ -1902,16 +1941,20 @@ class _BooruDetailPageState extends State<_BooruDetailPage> {
             valueListenable: _index,
             builder: (_, i, __) {
               final p = widget.posts[i];
-              final fav = widget.isFavorite(p);
-              return IconButton(
-                tooltip: fav ? '取消收藏' : '收藏',
+              return ValueListenableBuilder<int>(
+                valueListenable: _favTick,
+                builder: (_, __, ___) {
+                  final favNow = widget.isFavorite(p);
+                  return IconButton(
+                tooltip: favNow ? '取消收藏' : '收藏',
                 onPressed: () async {
                   await widget.onToggleFavorite(p);
-                  _index.value = i; // 刷新顶栏爱心
-                  if (mounted) setState(() {});
+                  _favTick.value++; // 只刷新爱心，不重建 PageView
                 },
-                icon: Icon(fav ? Icons.favorite : Icons.favorite_border,
-                    color: fav ? _kBlue : _kGray),
+                icon: Icon(favNow ? Icons.favorite : Icons.favorite_border,
+                    color: favNow ? _kBlue : _kGray),
+                  );
+                },
               );
             },
           ),
@@ -1980,6 +2023,7 @@ class _BooruDetailPageState extends State<_BooruDetailPage> {
           onTestArtist: (artist) => widget.onTestArtist(artist, i),
           onAddToTray: (artist) => widget.onAddToTray(widget.posts[i], artist),
           resolveArtists: () => widget.resolveArtists(widget.posts[i]),
+          testedArtists: widget.testedArtists,
           onZoomChanged: (z) => _detailZoomed.value = z,
         ),
         ),
@@ -2002,6 +2046,7 @@ class _DetailBody extends StatefulWidget {
   final void Function(String artist) onTestArtist;
   final Future<void> Function(String artist) onAddToTray;
   final Future<List<String>> Function() resolveArtists;
+  final Map<String, int> testedArtists;
   final ValueChanged<bool>? onZoomChanged;
   const _DetailBody({
     super.key,
@@ -2018,6 +2063,7 @@ class _DetailBody extends StatefulWidget {
     required this.onTestArtist,
     required this.onAddToTray,
     required this.resolveArtists,
+    this.testedArtists = const {},
     this.onZoomChanged,
   });
   @override
@@ -2167,6 +2213,10 @@ class _DetailBodyState extends State<_DetailBody> {
     _zoomed.dispose();
     super.dispose();
   }
+
+  int _testedOf(String artist) => widget.testedArtists[
+          artist.toLowerCase().replaceAll(RegExp(r'[_\s]+'), '')] ??
+      0;
 
   String _assemble() {
     final p = widget.post;
@@ -2458,13 +2508,16 @@ class _DetailBodyState extends State<_DetailBody> {
                 Expanded(
                   child: FilledButton.icon(
                     style: FilledButton.styleFrom(
-                        backgroundColor: _kBlue,
+                        backgroundColor: _testedOf(a) > 0 ? _kGray : _kBlue,
                         minimumSize: const Size.fromHeight(46),
                         shape: RoundedRectangleBorder(
                             borderRadius: BorderRadius.circular(15))),
                     onPressed: () => widget.onTestArtist(a),
                     icon: const Icon(Icons.bolt, size: 18),
-                    label: Text('测这个画师：$a',
+                    label: Text(
+                        _testedOf(a) > 0
+                            ? '已测 ×${_testedOf(a)} · 再测：$a'
+                            : '测这个画师：$a',
                         overflow: TextOverflow.ellipsis,
                         style: const TextStyle(
                             fontSize: 13.5, fontWeight: FontWeight.w600)),

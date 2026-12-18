@@ -97,3 +97,70 @@ class ArtistTrayStore {
 }
 
 // v0.8.25 画师托盘存储
+
+/// 已测画师记录：生成成功时写入，删图后仍保留，避免重复测试浪费额度。
+/// 与生成历史扫描结果取较大次数合并（见 main）。
+class TestedArtistStore {
+  TestedArtistStore._();
+  static final TestedArtistStore instance = TestedArtistStore._();
+  // normalized name -> {name, count, lastAt}
+  final ValueNotifier<Map<String, Map<String, dynamic>>> records =
+      ValueNotifier<Map<String, Map<String, dynamic>>>(const {});
+  bool _loaded = false;
+
+  static String normalize(String name) =>
+      name.toLowerCase().replaceAll(RegExp(r'[_\s]+'), '');
+
+  Future<File> _file() async {
+    final dir = await getApplicationDocumentsDirectory();
+    return File('${dir.path}/tested_artists.json');
+  }
+
+  Future<void> init() async {
+    if (_loaded) return;
+    _loaded = true;
+    try {
+      final f = await _file();
+      if (await f.exists()) {
+        final data = jsonDecode(await f.readAsString());
+        if (data is Map) {
+          records.value = {
+            for (final e in data.entries)
+              if (e.value is Map)
+                e.key.toString(): Map<String, dynamic>.from(e.value as Map),
+          };
+        }
+      }
+    } catch (_) {}
+  }
+
+  Future<void> _save() async {
+    try {
+      final f = await _file();
+      await f.writeAsString(jsonEncode(records.value));
+    } catch (_) {}
+  }
+
+  int countOf(String name) =>
+      (records.value[normalize(name)]?['count'] as num?)?.toInt() ?? 0;
+
+  Future<void> record(String name) async {
+    if (name.trim().isEmpty) return;
+    await init();
+    final key = normalize(name);
+    final next = Map<String, Map<String, dynamic>>.of(records.value);
+    final cur = next[key];
+    next[key] = {
+      'name': name.trim(),
+      'count': ((cur?['count'] as num?)?.toInt() ?? 0) + 1,
+      'lastAt': DateTime.now().millisecondsSinceEpoch,
+    };
+    records.value = next;
+    await _save();
+  }
+
+  Future<void> clear() async {
+    records.value = const {};
+    await _save();
+  }
+}

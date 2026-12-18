@@ -54,8 +54,12 @@ const Color kCard = AppColors.fillSolid;
 void main() {
   runZonedGuarded(() async {
     WidgetsFlutterBinding.ensureInitialized();
+    // 图片缓存扩容：灵感图库瀑布流+详情大图并存时默认 100MB 易被挤出，
+    // 切浏览器回来关闭详情要整列重解码。扩到 256MB/600 张保留解码结果。
+    PaintingBinding.instance.imageCache.maximumSizeBytes = 256 << 20;
+    PaintingBinding.instance.imageCache.maximumSize = 600;
     await AppLog.instance.init();
-    AppLog.instance.info('启动', '水苍玉 v0.8.41 启动');
+    AppLog.instance.info('启动', '水苍玉 v0.8.42 启动');
     _startFrameMonitor();
     FlutterError.onError = (details) {
       AppLog.instance
@@ -840,6 +844,49 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
   List<({int start, int end, String text})> _fixedSegs = [];
   ExploreSession? _exploreReturn; // 速测后返回图库原位的会话
   String? _lastTestedArtist;
+  Map<String, int>? _testedCache;
+  int _testedCacheKey = -1;
+
+  /// 已生成/测过的画师次数：持久记录与生成历史扫描合并取较大值。
+  /// key 为 normalized 名（去下划线/空格小写）。
+  Map<String, int> _testedArtists() {
+    final key = _images.length * 1000003 +
+        (_images.isEmpty ? 0 : _images.last.createdAt) +
+        TestedArtistStore.instance.records.value.length * 7919 +
+        TestedArtistStore.instance.records.value.values
+            .fold<int>(0, (a, e) => a + ((e['count'] as num?)?.toInt() ?? 0));
+    if (_testedCache != null && _testedCacheKey == key) return _testedCache!;
+    final out = <String, int>{};
+    final re = RegExp(r'artist:([^,]+?)(?=::|,|$)');
+    for (final img in _images) {
+      if (img.kind == '超分') continue; // 超分副本不重复计数
+      final seen = <String>{};
+      for (final m in re.allMatches(img.prompt)) {
+        final name = m.group(1)!.trim();
+        if (name.isEmpty) continue;
+        final k = TestedArtistStore.normalize(name);
+        if (seen.add(k)) out[k] = (out[k] ?? 0) + 1;
+      }
+    }
+    TestedArtistStore.instance.records.value.forEach((k, v) {
+      final c = (v['count'] as num?)?.toInt() ?? 0;
+      if (c > (out[k] ?? 0)) out[k] = c;
+    });
+    _testedCache = out;
+    _testedCacheKey = key;
+    return out;
+  }
+
+  int _testedCountOf(String artist) =>
+      _testedArtists()[TestedArtistStore.normalize(artist)] ?? 0;
+
+  List<String> _artistsInPrompt(String prompt) {
+    final re = RegExp(r'artist:([^,]+?)(?=::|,|$)');
+    return [
+      for (final m in re.allMatches(prompt))
+        if (m.group(1)!.trim().isNotEmpty) m.group(1)!.trim()
+    ];
+  }
 
   List<GenImage> _images = [];
   int _current = 0;
@@ -1044,6 +1091,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
       AmenoriraManager.instance.ensurePinyinIndex();
     }();
     await ArtistTrayStore.instance.init();
+    await TestedArtistStore.instance.init();
     await AccountManager.instance.init();
     await SettingsStore.instance.init();
     applyHighRefreshRate(_settings.highRefreshRate);
@@ -1478,6 +1526,10 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                   ? '精确参考'
                   : '文生图',
         ));
+        // 记录已测画师（删图后仍保留，避免重复测试浪费额度）
+        for (final a in _artistsInPrompt(_prompt.text)) {
+          TestedArtistStore.instance.record(a);
+        }
         completed++;
         lastImagePath = img.path;
         setState(() {
@@ -2606,15 +2658,14 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
   }
 
   Widget _infoRow() {
+    final img = _currentImage;
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 2),
       child: Row(
         children: [
           Expanded(
             child: Text(
-              _currentImage == null
-                  ? '创作'
-                  : '${_currentImage!.kind} · ${_currentImage!.modelLabel}',
+              img == null ? '创作' : '${img.kind} · ${img.modelLabel}',
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
               style: const TextStyle(
@@ -2624,6 +2675,43 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                   color: kInk),
             ),
           ),
+          if (img != null)
+            GestureDetector(
+              behavior: HitTestBehavior.opaque,
+              onTap: () {
+                setState(() => img.favorite = !img.favorite);
+                _saveIndex();
+                _toast(img.favorite ? '已收藏' : '已取消收藏');
+              },
+              child: Container(
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                decoration: BoxDecoration(
+                  color: img.favorite
+                      ? kBlue.withOpacity(0.10)
+                      : Colors.white.withOpacity(0.65),
+                  borderRadius: BorderRadius.circular(99),
+                  border: Border.all(
+                      color: img.favorite
+                          ? kBlue.withOpacity(0.30)
+                          : AppColors.line),
+                ),
+                child: Row(mainAxisSize: MainAxisSize.min, children: [
+                  Icon(
+                      img.favorite
+                          ? Icons.favorite
+                          : Icons.favorite_border,
+                      size: 15,
+                      color: img.favorite ? kBlue : kGray),
+                  const SizedBox(width: 4),
+                  Text(img.favorite ? '已收藏' : '收藏',
+                      style: TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w600,
+                          color: img.favorite ? kBlue : kInk)),
+                ]),
+              ),
+            ),
         ],
       ),
     );
@@ -5020,7 +5108,29 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
 
   /// 把画师填入替换位：保留权重外壳（如 1.2::artist:x:: 只换名字段）；
   /// 无替换位则插入提示词开头并自动设为替换位。
-  void _applyArtist(String artist) {
+  Future<void> _applyArtist(String artist) async {
+    final tested = _testedCountOf(artist);
+    if (tested > 0 && artist != _lastTestedArtist && mounted) {
+      final go = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          shape:
+              RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+          title: const Text('这个画师测过啦'),
+          content: Text(
+              '$artist 已生成过 $tested 次，重复测试会消耗额度。\n还要填入替换位再测吗？'),
+          actions: [
+            TextButton(
+                onPressed: () => Navigator.pop(ctx, false),
+                child: const Text('取消')),
+            FilledButton(
+                onPressed: () => Navigator.pop(ctx, true),
+                child: const Text('仍要再测')),
+          ],
+        ),
+      );
+      if (go != true) return;
+    }
     final tag = 'artist:$artist';
     if (!_relocateSlot()) {
       if (_slotText.isNotEmpty) {
@@ -5054,6 +5164,79 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     _saveIndex();
   }
 
+  void _showTestedArtists(BuildContext ctx) {
+    final tested = _testedArtists();
+    // 显示名优先取持久记录原名，其次托盘名，最后 normalized 名
+    final names = <String, String>{
+      for (final e in TestedArtistStore.instance.records.value.entries)
+        e.key: (e.value['name'] ?? e.key).toString(),
+      for (final it in ArtistTrayStore.instance.items.value)
+        TestedArtistStore.normalize(it.name): it.name,
+    };
+    final rows = tested.entries.toList()
+      ..sort((a, b) => b.value.compareTo(a.value));
+    showModalBottomSheet<void>(
+      context: ctx,
+      isScrollControlled: true,
+      backgroundColor: Colors.white,
+      shape: const RoundedRectangleBorder(
+          borderRadius: BorderRadius.vertical(top: Radius.circular(22))),
+      builder: (sheetCtx) => SafeArea(
+        child: ConstrainedBox(
+          constraints:
+              BoxConstraints(maxHeight: MediaQuery.sizeOf(sheetCtx).height * 0.7),
+          child: Column(mainAxisSize: MainAxisSize.min, children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(20, 16, 12, 4),
+              child: Row(children: [
+                const Text('已测画师',
+                    style: TextStyle(
+                        fontSize: 17, fontWeight: FontWeight.w700, color: kInk)),
+                const SizedBox(width: 8),
+                Text('${rows.length} 位 · 生成历史自动检测',
+                    style: const TextStyle(fontSize: 12, color: kGray)),
+                const Spacer(),
+                IconButton(
+                    onPressed: () => Navigator.pop(sheetCtx),
+                    icon: const Icon(Icons.close, color: kGray)),
+              ]),
+            ),
+            if (rows.isEmpty)
+              const Padding(
+                padding: EdgeInsets.fromLTRB(24, 18, 24, 30),
+                child: Text('还没有生成过的画师',
+                    style: TextStyle(fontSize: 13, color: kGray)),
+              )
+            else
+              Flexible(
+                child: ListView.builder(
+                  shrinkWrap: true,
+                  padding: const EdgeInsets.fromLTRB(20, 4, 20, 20),
+                  itemCount: rows.length,
+                  itemBuilder: (_, i) => Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 5),
+                    child: Row(children: [
+                      const Icon(Icons.check_circle_outline,
+                          size: 16, color: kBlue),
+                      const SizedBox(width: 9),
+                      Expanded(
+                          child: Text(names[rows[i].key] ?? rows[i].key,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(
+                                  fontSize: 13.5, color: kInk))),
+                      Text('已测 ×${rows[i].value}',
+                          style: const TextStyle(
+                              fontSize: 12, color: Color(0xFFB25E00))),
+                    ]),
+                  ),
+                ),
+              ),
+          ]),
+        ),
+      ),
+    );
+  }
+
   void _openArtistTray() {
     showModalBottomSheet<void>(
       context: context,
@@ -5084,6 +5267,11 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                   Text('${items.length} 位',
                       style: const TextStyle(fontSize: 12, color: kGray)),
                   const Spacer(),
+                  TextButton(
+                    onPressed: () => _showTestedArtists(ctx),
+                    child: Text('已测 ${_testedArtists().length} 位',
+                        style: const TextStyle(fontSize: 12)),
+                  ),
                   if (items.isNotEmpty)
                     TextButton(
                       onPressed: () async {
@@ -5197,9 +5385,12 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                                               fontWeight: FontWeight.w600,
                                               color: kInk)),
                                       Text(
-                                          '${it.source == 'danbooru' ? 'Danbooru' : 'Gelbooru'}${it.postId > 0 ? ' · #${it.postId}' : ''}${active ? ' · 当前测试中' : ''}',
-                                          style: const TextStyle(
-                                              fontSize: 11.5, color: kGray)),
+                                          '${it.source == 'danbooru' ? 'Danbooru' : 'Gelbooru'}${it.postId > 0 ? ' · #${it.postId}' : ''}${active ? ' · 当前测试中' : ''}${_testedCountOf(it.name) > 0 ? ' · 已测 ×${_testedCountOf(it.name)}' : ''}',
+                                          style: TextStyle(
+                                              fontSize: 11.5,
+                                              color: _testedCountOf(it.name) > 0
+                                                  ? const Color(0xFFB25E00)
+                                                  : kGray)),
                                     ]),
                               ),
                               IconButton(
@@ -5232,6 +5423,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
       MaterialPageRoute(
         builder: (context) => ExplorePage(
           initialSession: restore,
+          testedArtists: _testedArtists(),
           onTestArtist: (artist, session) {
             setState(() => _exploreReturn = session);
             _applyArtist(artist);
@@ -5664,8 +5856,8 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                                               _saveIndex();
                                               if (_artistTestMode) {
                                                 _toast(_slotText.isEmpty
-                                                    ? '画师测试框选已开启：长按框选画师段设替换位（补全已暂停）'
-                                                    : '画师测试框选已开启：替换位 $_slotText');
+                                                    ? '画师测试已开启：长按框选画师段设替换位 · 已检测到生成过的画师 ${_testedArtists().length} 位，托盘与图库会标记已测'
+                                                    : '画师测试已开启：替换位 $_slotText · 已测画师 ${_testedArtists().length} 位会标记避免重复');
                                               } else if (_slotText.isNotEmpty) {
                                                 _toast('框选已关闭，替换位仍生效');
                                               }
@@ -8061,7 +8253,7 @@ class _SettingsPageState extends State<SettingsPage> with WidgetsBindingObserver
                 ],
                 const ListTile(
                   contentPadding: EdgeInsets.zero,
-                  title: Text('水苍玉 v0.8.41'),
+                  title: Text('水苍玉 v0.8.42'),
                   subtitle: Text(
                       '仓库：github.com/whjwwo/novelai-client\n数据源致谢：ffdkj Danbooru 中英对照表（MIT）、amenorira danbooru-tags-data-zh 中文标签库、mozillazg pinyin-data 拼音数据、skywind3000 ECDICT 英汉词典、AgIzT NovelAI-Tag 法典（用户自行下载）、Danbooru、Gelbooru'),
                 ),
