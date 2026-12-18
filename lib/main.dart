@@ -393,6 +393,30 @@ class _ModelPickerPanelState extends State<_ModelPickerPanel> {
 }
 
 /// 权重高亮编辑控制器：1.3::text:: 段落显示蓝色。
+/// 画师名粘连检测：artist:xxx 后紧跟 :: 或 , 且名字含数字/下划线/连字符/括号
+/// 等易粘连字符时，NAI 可能识别异常（出鬼图），名字后需补空格。
+final RegExp _gluedArtistRe = RegExp(r'artist:([^\s:,]+?)(::|,)');
+
+bool _isGluedArtistName(String name) =>
+    name.contains(RegExp(r'[0-9_\-()]'));
+
+List<String> findGluedArtists(String text) {
+  final out = <String>[];
+  for (final m in _gluedArtistRe.allMatches(text)) {
+    final name = m.group(1)!;
+    if (_isGluedArtistName(name) && !out.contains(name)) out.add(name);
+  }
+  return out;
+}
+
+String fixGluedArtists(String text) {
+  return text.replaceAllMapped(_gluedArtistRe, (m) {
+    final name = m.group(1)!;
+    if (!_isGluedArtistName(name)) return m.group(0)!;
+    return 'artist:$name ${m.group(2)}';
+  });
+}
+
 class HighlightController extends TextEditingController {
   HighlightController({super.text});
   @override
@@ -772,6 +796,44 @@ class _HomePageState extends State<HomePage> {
       return;
     }
     final token = _token!;
+    // 生成前画师名粘连检测
+    final glued = <String>{
+      ...findGluedArtists(_prompt.text),
+      ...findGluedArtists(_uc.text),
+      ...findGluedArtists(_charPrompt.text),
+    };
+    if (glued.isNotEmpty) {
+      final ctx = sheetContext ?? context;
+      final choice = await showDialog<String>(
+        context: ctx,
+        builder: (context) => AlertDialog(
+          title: const Text('画师名可能粘连'),
+          content: Text(
+              '${glued.map((n) => 'artist:$n').join('、')} 名字后紧跟分隔符，NAI 可能识别异常出鬼图。建议名字后补空格再生成。'),
+          actions: [
+            TextButton(
+                onPressed: () => Navigator.pop(context, 'cancel'),
+                child: const Text('取消')),
+            TextButton(
+                onPressed: () => Navigator.pop(context, 'raw'),
+                child: const Text('直接生成')),
+            FilledButton(
+              style: FilledButton.styleFrom(backgroundColor: kBlue),
+              onPressed: () => Navigator.pop(context, 'fix'),
+              child: const Text('修复并生成'),
+            ),
+          ],
+        ),
+      );
+      if (choice == null || choice == 'cancel') return;
+      if (choice == 'fix') {
+        for (final c in [_prompt, _uc, _charPrompt]) {
+          c.text = fixGluedArtists(c.text);
+        }
+        _saveIndex();
+        if (mounted) setState(() {});
+      }
+    }
     _batchCancel = false;
     _batchTotal = batch;
     var completed = 0;
@@ -3479,7 +3541,7 @@ class _HomePageState extends State<HomePage> {
                 : const <TagItem>[];
 
             void insertTag(TagItem t) {
-              final insert = t.category == 1 ? 'artist:${t.en}' : t.en;
+              final insert = t.category == 1 ? 'artist:${t.en} ' : t.en; // 画师名后带空格防粘连
               final after = text.substring(cursor.clamp(0, text.length));
               final head = before.substring(0, segStart);
               final newText = '$head $insert, $after'.replaceAll('  ', ' ');
@@ -3586,6 +3648,62 @@ class _HomePageState extends State<HomePage> {
                                         ),
                                       ),
                                     ),
+                                    if (findGluedArtists(controller.text)
+                                        .isNotEmpty) ...[
+                                      const SizedBox(height: 8),
+                                      Container(
+                                        padding: const EdgeInsets.fromLTRB(
+                                            12, 7, 6, 7),
+                                        decoration: BoxDecoration(
+                                          color: const Color(0xFFFFF3E8),
+                                          borderRadius:
+                                              BorderRadius.circular(12),
+                                          border: Border.all(
+                                              color: const Color(0x33E8836B)),
+                                        ),
+                                        child: Row(children: [
+                                          const Icon(
+                                              Icons.warning_amber_rounded,
+                                              size: 16,
+                                              color: Color(0xFFB5472A)),
+                                          const SizedBox(width: 7),
+                                          Expanded(
+                                            child: Text(
+                                              '画师名可能粘连：${findGluedArtists(controller.text).map((n) => 'artist:$n').join('、')} 名字后需空格，否则可能出鬼图',
+                                              style: const TextStyle(
+                                                  fontSize: 11.5,
+                                                  height: 1.35,
+                                                  color: Color(0xFF8A3B22)),
+                                            ),
+                                          ),
+                                          TextButton(
+                                            onPressed: () {
+                                              for (final c in [
+                                                _prompt,
+                                                _uc,
+                                                _charPrompt
+                                              ]) {
+                                                final fixed =
+                                                    fixGluedArtists(c.text);
+                                                if (fixed != c.text) {
+                                                  c.value = TextEditingValue(
+                                                    text: fixed,
+                                                    selection:
+                                                        TextSelection.collapsed(
+                                                            offset:
+                                                                fixed.length),
+                                                  );
+                                                }
+                                              }
+                                              setSheet(() {});
+                                              _saveIndex();
+                                              _toast('已为画师名补空格');
+                                            },
+                                            child: const Text('一键修复'),
+                                          ),
+                                        ]),
+                                      ),
+                                    ],
                                     if (showCompletion) ...[
                                       const SizedBox(height: 8),
                                       Container(
