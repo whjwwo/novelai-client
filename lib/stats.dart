@@ -12,6 +12,7 @@ const Color _kInk = AppColors.ink;
 const Color _kGray = AppColors.ink2;
 const Color _kBg = AppColors.bg;
 const Color _kCard = AppColors.fillSolid;
+
 class GenRecord {
   final int createdAt;
   final String model;
@@ -113,8 +114,8 @@ class _StatsPageState extends State<StatsPage> {
         buckets.add(('${day.month}/${day.day}', q, p, c));
       }
     }
-    final maxBucket = buckets.fold<int>(
-        1, (a, b) => (b.$2 + b.$3) > a ? (b.$2 + b.$3) : a);
+    final maxBucket =
+        buckets.fold<int>(1, (a, b) => (b.$2 + b.$3) > a ? (b.$2 + b.$3) : a);
 
     Map<String, int> dist(String Function(GenRecord) key) {
       final m = <String, int>{};
@@ -140,11 +141,11 @@ class _StatsPageState extends State<StatsPage> {
       final k = '${d.year}-${d.month}-${d.day}';
       dayCounts[k] = (dayCounts[k] ?? 0) + 1;
     }
-    final singleMax =
-        dayCounts.values.fold<int>(0, (a, b) => b > a ? b : a);
+    final singleMax = dayCounts.values.fold<int>(0, (a, b) => b > a ? b : a);
     var streak = 0;
     var cursor = today;
-    while (dayCounts.containsKey('${cursor.year}-${cursor.month}-${cursor.day}')) {
+    while (
+        dayCounts.containsKey('${cursor.year}-${cursor.month}-${cursor.day}')) {
       streak++;
       cursor = cursor.subtract(const Duration(days: 1));
     }
@@ -201,8 +202,9 @@ class _StatsPageState extends State<StatsPage> {
             const SizedBox(height: 10),
             LayoutBuilder(builder: (context, constraints) {
               final chartW = constraints.maxWidth;
-              int indexAt(double dx) =>
-                  (dx / (chartW / buckets.length)).floor().clamp(0, buckets.length - 1);
+              int indexAt(double dx) => (dx / (chartW / buckets.length))
+                  .floor()
+                  .clamp(0, buckets.length - 1);
               final sel = (_trendSel != null && _trendSel! < buckets.length)
                   ? _trendSel!
                   : null;
@@ -256,10 +258,13 @@ class _StatsPageState extends State<StatsPage> {
                                     AnimatedContainer(
                                       duration:
                                           const Duration(milliseconds: 180),
-                                      height: 92.0 * (buckets[bi].$3 / maxBucket),
+                                      height:
+                                          92.0 * (buckets[bi].$3 / maxBucket),
                                       decoration: BoxDecoration(
                                         color: _kBlueDark.withOpacity(
-                                            sel == null || bi == sel ? 1 : 0.45),
+                                            sel == null || bi == sel
+                                                ? 1
+                                                : 0.45),
                                         borderRadius:
                                             const BorderRadius.vertical(
                                                 top: Radius.circular(3)),
@@ -268,9 +273,12 @@ class _StatsPageState extends State<StatsPage> {
                                     AnimatedContainer(
                                       duration:
                                           const Duration(milliseconds: 180),
-                                      height: 92.0 * (buckets[bi].$2 / maxBucket),
+                                      height:
+                                          92.0 * (buckets[bi].$2 / maxBucket),
                                       color: _kBlue.withOpacity(
-                                          sel == null || bi == sel ? 0.35 : 0.18),
+                                          sel == null || bi == sel
+                                              ? 0.35
+                                              : 0.18),
                                     ),
                                     const SizedBox(height: 4),
                                     Text(buckets[bi].$1,
@@ -299,33 +307,29 @@ class _StatsPageState extends State<StatsPage> {
                               Transform.scale(scale: scale, child: child),
                           child: ClipRRect(
                             borderRadius: BorderRadius.circular(14),
-                            child: BackdropFilter(
-                              filter:
-                                  ui.ImageFilter.blur(sigmaX: 8, sigmaY: 8),
-                              child: Container(
-                                width: 124,
-                                padding: const EdgeInsets.symmetric(
-                                    horizontal: 10, vertical: 7),
-                                decoration: BoxDecoration(
-                                  color: Colors.white.withOpacity(0.78),
-                                  borderRadius: BorderRadius.circular(14),
-                                  boxShadow: [
-                                    BoxShadow(
-                                      color: _kBlue.withOpacity(0.18),
-                                      blurRadius: 16,
-                                      offset: const Offset(0, 4),
-                                    ),
-                                  ],
-                                ),
-                                child: Text(
-                                  '${buckets[sel].$1} · ${buckets[sel].$2 + buckets[sel].$3} 张\n额度内 ${buckets[sel].$2} · −${buckets[sel].$4} Anlas',
-                                  textAlign: TextAlign.center,
-                                  style: const TextStyle(
-                                      fontSize: 12,
-                                      fontWeight: FontWeight.w600,
-                                      color: _kInk,
-                                      height: 1.35),
-                                ),
+                            child: Container(
+                              width: 124,
+                              padding: const EdgeInsets.symmetric(
+                                  horizontal: 10, vertical: 7),
+                              decoration: BoxDecoration(
+                                color: Colors.white.withOpacity(0.94),
+                                borderRadius: BorderRadius.circular(14),
+                                boxShadow: [
+                                  BoxShadow(
+                                    color: _kBlue.withOpacity(0.18),
+                                    blurRadius: 16,
+                                    offset: const Offset(0, 4),
+                                  ),
+                                ],
+                              ),
+                              child: Text(
+                                '${buckets[sel].$1} · ${buckets[sel].$2 + buckets[sel].$3} 张\n额度内 ${buckets[sel].$2} · −${buckets[sel].$4} Anlas',
+                                textAlign: TextAlign.center,
+                                style: const TextStyle(
+                                    fontSize: 12,
+                                    fontWeight: FontWeight.w600,
+                                    color: _kInk,
+                                    height: 1.35),
                               ),
                             ),
                           ),
@@ -396,35 +400,36 @@ class _StatsPageState extends State<StatsPage> {
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-        for (var w = 0; w < 12; w++)
-          Expanded(
-            child: Column(children: [
-              for (var d = 0; d < 7; d++)
-                Builder(builder: (context) {
-                  final day = start.add(Duration(days: w * 7 + d));
-                  final key = '${day.year}-${day.month}-${day.day}';
-                  final count = dayCounts[key] ?? 0;
-                  final isToday = day == today;
-                  return GestureDetector(
-                    onTap: () => setState(() =>
-                        _heatSel = '${day.month}月${day.day}日：$count 张'),
-                    child: Container(
-                      height: 18,
-                      margin: const EdgeInsets.all(1.5),
-                      decoration: BoxDecoration(
-                        color: count == 0
-                            ? _kCard
-                            : _kBlue.withOpacity(0.18 + 0.72 * count / maxDay),
-                        borderRadius: BorderRadius.circular(4),
-                        border: isToday
-                            ? Border.all(color: _kBlueDark, width: 1.4)
-                            : null,
+          for (var w = 0; w < 12; w++)
+            Expanded(
+              child: Column(children: [
+                for (var d = 0; d < 7; d++)
+                  Builder(builder: (context) {
+                    final day = start.add(Duration(days: w * 7 + d));
+                    final key = '${day.year}-${day.month}-${day.day}';
+                    final count = dayCounts[key] ?? 0;
+                    final isToday = day == today;
+                    return GestureDetector(
+                      onTap: () => setState(
+                          () => _heatSel = '${day.month}月${day.day}日：$count 张'),
+                      child: Container(
+                        height: 18,
+                        margin: const EdgeInsets.all(1.5),
+                        decoration: BoxDecoration(
+                          color: count == 0
+                              ? _kCard
+                              : _kBlue
+                                  .withOpacity(0.18 + 0.72 * count / maxDay),
+                          borderRadius: BorderRadius.circular(4),
+                          border: isToday
+                              ? Border.all(color: _kBlueDark, width: 1.4)
+                              : null,
+                        ),
                       ),
-                    ),
-                  );
-                }),
-            ]),
-          ),
+                    );
+                  }),
+              ]),
+            ),
         ],
       ),
     );
@@ -440,9 +445,7 @@ class _StatsPageState extends State<StatsPage> {
           border: Border.all(color: Colors.white.withOpacity(0.70)),
           boxShadow: const [
             BoxShadow(
-                color: Color(0x0A000000),
-                blurRadius: 10,
-                offset: Offset(0, 2))
+                color: Color(0x0A000000), blurRadius: 10, offset: Offset(0, 2))
           ],
         ),
         child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [

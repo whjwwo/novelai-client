@@ -113,16 +113,10 @@ class Frosted extends StatelessWidget {
   });
   @override
   Widget build(BuildContext context) {
-    // 流畅度：独立绘制层隔离重绘；blur<=0 时纯实底不走 BackdropFilter
-    final inner = Container(
-      decoration: BoxDecoration(
-        color: color,
-        borderRadius: borderRadius,
-        border: border ??
-            Border.all(color: const Color(0x9EFFFFFF), width: 1),
-      ),
-      child: child,
-    );
+    // 流畅度根治：彻底移除 BackdropFilter。面板展开动画期间毛玻璃会逐帧
+    // 对底下整张大图重算模糊，是掉帧主因；改高不透明实底+发丝边+单层
+    // 轻阴影维持质感。颜色变化走 AnimatedContainer 只重绘颜色层，
+    // child 子树不重建（氛围呼吸不牵动整栏）。
     return RepaintBoundary(
       child: Container(
         decoration: BoxDecoration(
@@ -131,12 +125,17 @@ class Frosted extends StatelessWidget {
         ),
         child: ClipRRect(
           borderRadius: borderRadius,
-          child: blur <= 0
-              ? inner
-              : BackdropFilter(
-                  filter: ui.ImageFilter.blur(sigmaX: blur, sigmaY: blur),
-                  child: inner,
-                ),
+          child: AnimatedContainer(
+            duration: const Duration(milliseconds: 600),
+            curve: Curves.easeOutCubic,
+            decoration: BoxDecoration(
+              color: color,
+              borderRadius: borderRadius,
+              border: border ??
+                  Border.all(color: const Color(0x9EFFFFFF), width: 1),
+            ),
+            child: child,
+          ),
         ),
       ),
     );
@@ -218,8 +217,7 @@ ThemeData buildAppTheme() {
         backgroundColor: AppColors.blue,
         foregroundColor: Colors.white,
         minimumSize: const Size(0, 48),
-        shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(14)),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
         textStyle: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600),
       ),
     ),
@@ -228,8 +226,7 @@ ThemeData buildAppTheme() {
       selectedColor: AppColors.blue.withValues(alpha: 0.14),
       labelStyle: const TextStyle(fontSize: 13, color: AppColors.ink),
       side: BorderSide.none,
-      shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(99)),
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(99)),
     ),
     sliderTheme: SliderThemeData(
       activeTrackColor: AppColors.blue,
@@ -237,7 +234,8 @@ ThemeData buildAppTheme() {
       thumbColor: Colors.white,
       overlayColor: AppColors.blue.withValues(alpha: 0.12),
       trackHeight: 3,
-      thumbShape: const RoundSliderThumbShape(enabledThumbRadius: 11, elevation: 2),
+      thumbShape:
+          const RoundSliderThumbShape(enabledThumbRadius: 11, elevation: 2),
       overlayShape: const RoundSliderOverlayShape(overlayRadius: 18),
     ),
     switchTheme: SwitchThemeData(
@@ -268,8 +266,8 @@ ThemeData buildAppTheme() {
       ),
       focusedBorder: OutlineInputBorder(
         borderRadius: BorderRadius.circular(12),
-        borderSide:
-            BorderSide(color: AppColors.blue.withValues(alpha: 0.45), width: 1.5),
+        borderSide: BorderSide(
+            color: AppColors.blue.withValues(alpha: 0.45), width: 1.5),
       ),
     ),
   );
@@ -432,9 +430,9 @@ Future<T?> showFrostedPanel<T>(
       return FadeTransition(
         opacity: animation,
         child: SlideTransition(
-          position: Tween<Offset>(
-                  begin: const Offset(0, 0.08), end: Offset.zero)
-              .animate(curved),
+          position:
+              Tween<Offset>(begin: const Offset(0, 0.08), end: Offset.zero)
+                  .animate(curved),
           child: ScaleTransition(
             scale: Tween<double>(begin: 0.96, end: 1).animate(curved),
             alignment: Alignment.bottomCenter,
@@ -477,8 +475,7 @@ class IosSwitch extends StatelessWidget {
               child: AnimatedAlign(
                 duration: const Duration(milliseconds: 220),
                 curve: Curves.easeOut,
-                alignment:
-                    value ? Alignment.centerRight : Alignment.centerLeft,
+                alignment: value ? Alignment.centerRight : Alignment.centerLeft,
                 child: Container(
                   width: 27,
                   height: 27,

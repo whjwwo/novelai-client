@@ -11,6 +11,7 @@ import 'theme.dart';
 const Color _blue = AppColors.blue;
 const Color _ink = AppColors.ink;
 const Color _gray = AppColors.ink2;
+
 /// 因此横滑滚动/翻页不会误触发 scrub。
 const Duration _grabDelay = Duration(milliseconds: 250);
 const double _cancelMovePx = 10;
@@ -55,10 +56,9 @@ mixin _ScrubMixin<T extends StatefulWidget> on State<T> {
   double get fingerLocalX => _fingerLocal.dx;
 
   /// 当前应显示为选中的索引：scrub/落定期间用预览，否则用 widget.selected。
-  int get displayIndex =>
-      (_scrubbing || _settling) && _previewIndex != null
-          ? _previewIndex!
-          : selectedIndex;
+  int get displayIndex => (_scrubbing || _settling) && _previewIndex != null
+      ? _previewIndex!
+      : selectedIndex;
 
   void handlePointerDown(PointerDownEvent event) {
     if (_pointer != null || itemCount == 0) return;
@@ -193,8 +193,7 @@ mixin _ScrubMixin<T extends StatefulWidget> on State<T> {
 
   Widget _buildBubble(BuildContext overlayContext) {
     final idx = _previewIndex ?? selectedIndex;
-    final text =
-        (idx >= 0 && idx < itemCount) ? bubbleTextFor(idx) : '';
+    final text = (idx >= 0 && idx < itemCount) ? bubbleTextFor(idx) : '';
     const style =
         TextStyle(fontSize: 14, fontWeight: FontWeight.w600, color: _ink);
     final painter = TextPainter(
@@ -238,16 +237,13 @@ mixin _ScrubMixin<T extends StatefulWidget> on State<T> {
             builder: (context, scale, child) =>
                 Transform.scale(scale: scale, child: child),
             child: ClipRRect(
-            borderRadius: BorderRadius.circular(14),
-            child: BackdropFilter(
-              filter: ui.ImageFilter.blur(sigmaX: 8, sigmaY: 8),
+              borderRadius: BorderRadius.circular(14),
               child: Container(
                 padding:
                     const EdgeInsets.symmetric(horizontal: 14, vertical: 7),
-                color: Colors.white.withOpacity(0.72),
+                color: Colors.white.withOpacity(0.94),
                 child: Text(text, style: style),
               ),
-            ),
             ),
           ),
         ),
@@ -386,19 +382,19 @@ class _DragSegmentedState<T> extends State<DragSegmented<T>>
                       duration: const Duration(milliseconds: 180),
                       curve: AppMotion.fluidSpring,
                       child: Container(
-                      decoration: BoxDecoration(
-                        color: Colors.white,
-                        borderRadius: BorderRadius.circular(9),
-                        boxShadow: [
-                          BoxShadow(
-                            color: isScrubbing
-                                ? AppColors.blue.withOpacity(0.22)
-                                : Colors.black.withOpacity(0.07),
-                            blurRadius: 6,
-                            offset: const Offset(0, 2),
-                          ),
-                        ],
-                      ),
+                        decoration: BoxDecoration(
+                          color: Colors.white,
+                          borderRadius: BorderRadius.circular(9),
+                          boxShadow: [
+                            BoxShadow(
+                              color: isScrubbing
+                                  ? AppColors.blue.withOpacity(0.22)
+                                  : Colors.black.withOpacity(0.07),
+                              blurRadius: 6,
+                              offset: const Offset(0, 2),
+                            ),
+                          ],
+                        ),
                       ),
                     ),
                   ),
@@ -409,8 +405,7 @@ class _DragSegmentedState<T> extends State<DragSegmented<T>>
                         child: Center(
                           child: AnimatedOpacity(
                             duration: const Duration(milliseconds: 150),
-                            opacity:
-                                isScrubbing && i != display ? 0.4 : 1.0,
+                            opacity: isScrubbing && i != display ? 0.4 : 1.0,
                             child: Text(
                               items[i].$2,
                               maxLines: 1,
@@ -517,8 +512,7 @@ class _DragChipsState<T> extends State<DragChips<T>>
       return best;
     }
     // 尚未测量的第一帧兜底：按内容宽度等分估算。
-    final box =
-        _contentKey.currentContext?.findRenderObject() as RenderBox?;
+    final box = _contentKey.currentContext?.findRenderObject() as RenderBox?;
     final width = (box != null && box.hasSize) ? box.size.width : 0.0;
     if (width <= 0) return 0;
     return min(n - 1, max(0, (x / width * n).floor()));
@@ -600,8 +594,7 @@ class _DragChipsState<T> extends State<DragChips<T>>
             Container(
               width: 5.5,
               height: 5.5,
-              decoration:
-                  BoxDecoration(color: item.$4, shape: BoxShape.circle),
+              decoration: BoxDecoration(color: item.$4, shape: BoxShape.circle),
             ),
             const SizedBox(width: 3),
           ],
@@ -705,8 +698,7 @@ class _DragChipsState<T> extends State<DragChips<T>>
                     height: _rowHeight,
                     padding: const EdgeInsets.symmetric(horizontal: 6),
                     alignment: Alignment.center,
-                    child: _chipContent(i,
-                        dimmed: isScrubbing && i != display),
+                    child: _chipContent(i, dimmed: isScrubbing && i != display),
                   ),
                 ),
               ),
