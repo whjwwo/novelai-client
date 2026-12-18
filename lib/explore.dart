@@ -396,7 +396,7 @@ class _ExplorePageState extends State<ExplorePage> {
         if (!mounted) return;
         if (_scroll.hasClients && sess.scrollOffset > 0) {
           final target =
-              sess.scrollOffset.clamp(0, _scroll.position.maxScrollExtent);
+              sess.scrollOffset.clamp(0.0, _scroll.position.maxScrollExtent).toDouble();
           if ((_scroll.offset - target).abs() > 1) _scroll.jumpTo(target);
         }
         if (sess.detailIndex >= 0 && sess.detailIndex < sess.posts.length) {
