@@ -74,7 +74,6 @@ jobs:
           if 'useLegacyPackaging' not in t:
               t = t.replace('    buildTypes {', '    packaging {\n        jniLibs {\n            useLegacyPackaging = true\n        }\n    }\n    buildTypes {', 1)
           t = re.sub(r'minSdk\s*=\s*flutter\.minSdkVersion', 'minSdk = 26', t)
-          t = t.replace('applicationId = "com.xie.novelai_client"', 'applicationId = "com.xie.novelai"')
           if 'signingConfigs' not in t:
               signing = (
                   '    signingConfigs {\n'
