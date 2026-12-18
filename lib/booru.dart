@@ -101,16 +101,22 @@ List<String> _splitTags(dynamic v) {
       .toList();
 }
 
-/// 图片 CDN 请求头。Gelbooru 图片站（img*.gelbooru.com）有防盗链：
-/// 无 Referer 时返回 302/空响应，带站点 Referer 才返回图片（2026-12-18 实测）。
-/// Danbooru CDN 无此限制，带 Referer 无害。
-Map<String, String> booruImageHeaders(String source) => {
-      'User-Agent':
-          'Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Mobile Safari/537.36 NovelAI-Client/0.8',
-      'Referer':
-          source == 'danbooru' ? 'https://danbooru.donmai.us/' : 'https://gelbooru.com/',
-      'Accept': 'image/avif,image/webp,image/png,image/jpeg,*/*;q=0.8',
-    };
+/// 图片 CDN 请求头，双站机制完全分离（2026-12-18 逐项实测）：
+/// - Danbooru CDN（cdn.donmai.us）：浏览器式 UA 触发 403（机器人检测），
+///   App UA / 无 UA 均 200。只用 App UA，不带 Referer、不伪装浏览器。
+/// - Gelbooru 图片站（img*.gelbooru.com）：防盗链，无 Referer 返回 302/空，
+///   必须带站点 Referer + 浏览器式 UA 才返回图片。
+Map<String, String> booruImageHeaders(String source) => source == 'danbooru'
+    ? const {
+        'User-Agent': 'NovelAI-Client-Flutter/0.8',
+        'Accept': 'image/png,image/jpeg,image/webp,*/*;q=0.8',
+      }
+    : const {
+        'User-Agent':
+            'Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Mobile Safari/537.36 NovelAI-Client/0.8',
+        'Referer': 'https://gelbooru.com/',
+        'Accept': 'image/avif,image/webp,image/png,image/jpeg,*/*;q=0.8',
+      };
 
 /// 规范化图片 URL：协议相对（//host/...）、站内相对路径补全为 https 绝对地址。
 String normalizeBooruUrl(dynamic v, String source) {

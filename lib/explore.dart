@@ -25,8 +25,8 @@ const Color _kBg = AppColors.bg;
 const Color _kCard = AppColors.fillSolid;
 
 
-/// 灵感图库图片：带站点 Referer（Gelbooru CDN 防盗链必需），
-/// 失败自动降级 preview→sample→file，并记录失败域名（不记完整 URL 参数）。
+/// 灵感图库图片：请求头按站点分离（见 booruImageHeaders），
+/// 失败自动降级 preview→sample→file，并分站点记录失败域名。
 class BooruImage extends StatefulWidget {
   final BooruPost post;
   final bool detail;
@@ -85,6 +85,7 @@ class _BooruImageState extends State<BooruImage> {
     final url = urls[_idx];
     return Image.network(
       url,
+      key: ValueKey('${widget.post.source}:$url'),
       fit: widget.fit,
       width: widget.width,
       height: widget.height,
