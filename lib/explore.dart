@@ -561,6 +561,38 @@ class _ExplorePageState extends State<ExplorePage> {
       _refresh();
     }
     _retryPending();
+    _classifyLocalGel();
+  }
+
+  /// 旧版本地收藏/会话恢复的 Gelbooru 帖子未分类（标签全挤常规），
+  /// 后台补分类后回填列表与收藏文件，详情分组与画师名随之恢复。
+  Future<void> _classifyLocalGel() async {
+    bool unclassified(BooruPost p) =>
+        p.source == 'gelbooru' &&
+        p.artistTags.isEmpty &&
+        p.copyrightTags.isEmpty &&
+        p.characterTags.isEmpty &&
+        p.metaTags.isEmpty &&
+        p.generalTags.isNotEmpty;
+    final favTargets = _favorites.where(unclassified).toList();
+    final postTargets = _posts.where(unclassified).toList();
+    if (favTargets.isEmpty && postTargets.isEmpty) return;
+    final all = {...favTargets, ...postTargets}.toList();
+    final classified = await _api.classifyGelbooruPosts(all,
+        apiKey: _gelKey, userId: _gelUserId);
+    if (!mounted) return;
+    final byId = {for (final p in classified) p.id: p};
+    var changed = false;
+    List<BooruPost> swap(List<BooruPost> list) => list.map((p) {
+          final c = unclassified(p) ? byId[p.id] : null;
+          if (c != null && !identical(c, p)) changed = true;
+          return c ?? p;
+        }).toList();
+    _favorites = swap(_favorites);
+    _posts = swap(_posts);
+    if (!changed) return;
+    await _saveFavorites();
+    if (mounted) setState(() {});
   }
 
   Future<void> _saveFavorites() async {
@@ -1910,7 +1942,8 @@ class _ExplorePageState extends State<ExplorePage> {
     _toast(added ? '已加入画师托盘：$artist' : '托盘里已有 $artist');
   }
 
-  /// Gelbooru 标签无分类：用本地标签库（amenorira/对照表）识别画师。
+  /// 画师识别：分类后 artistTags 直接可用；分类接口失败等兜底时
+  /// 再用本地标签库（amenorira/对照表）从常规标签里识别。
   Future<List<String>> _resolveArtists(BooruPost post) async {
     if (post.artistTags.isNotEmpty) return post.artistTags;
     final found = <String>[];
@@ -1950,7 +1983,7 @@ class _ExplorePageState extends State<ExplorePage> {
             const ListTile(
               leading: Icon(Icons.person_search_outlined, color: _kGray),
               title: Text('未识别到画师标签'),
-              subtitle: Text('下载 amenorira 标签库后可识别 Gelbooru 画师'),
+              subtitle: Text('Gelbooru 标签分类未返回画师，可稍后重试'),
             ),
           for (final a in artists) ...[
             ListTile(

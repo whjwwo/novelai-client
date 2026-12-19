@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'dart:io';
+import 'package:path_provider/path_provider.dart';
 import 'app_log.dart';
 import 'dart:typed_data';
 
@@ -43,6 +44,32 @@ class BooruPost {
     required this.generalTags,
     required this.metaTags,
   });
+
+  BooruPost copyWithTags({
+    required List<String> artistTags,
+    required List<String> copyrightTags,
+    required List<String> characterTags,
+    required List<String> generalTags,
+    required List<String> metaTags,
+  }) =>
+      BooruPost(
+        source: source,
+        id: id,
+        previewUrl: previewUrl,
+        sampleUrl: sampleUrl,
+        fileUrl: fileUrl,
+        width: width,
+        height: height,
+        rating: rating,
+        score: score,
+        favCount: favCount,
+        createdAt: createdAt,
+        artistTags: artistTags,
+        copyrightTags: copyrightTags,
+        characterTags: characterTags,
+        generalTags: generalTags,
+        metaTags: metaTags,
+      );
 
   String get pageUrl => source == 'danbooru'
       ? 'https://danbooru.donmai.us/posts/$id'
@@ -282,7 +309,9 @@ class BooruApi {
         }));
       }
       final posts = (data is Map ? data['post'] : data) as List? ?? const [];
-      return posts.whereType<Map<String, dynamic>>().map(_gelPost).toList();
+      final parsed =
+          posts.whereType<Map<String, dynamic>>().map(_gelPost).toList();
+      return classifyGelbooruPosts(parsed, apiKey: apiKey, userId: userId);
     }
   }
 
@@ -438,7 +467,9 @@ class BooruApi {
         }
       }
     }
-    final result = ids.where(byId.containsKey).map((id) => byId[id]!).toList();
+    final raw = ids.where(byId.containsKey).map((id) => byId[id]!).toList();
+    final result =
+        await classifyGelbooruPosts(raw, apiKey: apiKey, userId: userId);
     AppLog.instance
         .info('灵感图库', 'gelbooru 云端收藏详情拉取 ${result.length}/${ids.length} 张');
     return result;
@@ -534,6 +565,146 @@ class BooruApi {
       client.close();
     }
   }
+
+  /// Gelbooru 标签分类单独适配：dapi 帖子接口不带标签类型，全部标签
+  /// 挤在 tags 一串里。用 tag 接口批量查 type（0 常规 / 1 画师 /
+  /// 3 版权 / 4 角色 / 5 元数据）后按 Danbooru 同格式拆分，
+  /// 详情分组、列表画师名、画师专属页才有数据。
+  /// 分类结果内存 + 文件双缓存（gelbooru_tag_types.json），
+  /// 查不到的标签记 0 常规避免重复请求；接口失败不阻塞浏览，
+  /// 原样返回未分类帖子。
+  static final Map<String, int> _gelTagTypes = {};
+  static bool _gelTagCacheLoaded = false;
+  static Future<void>? _gelTagCacheLoading;
+
+  Future<void> _loadGelTagCache() {
+    if (_gelTagCacheLoaded) return Future.value();
+    return _gelTagCacheLoading ??= () async {
+      try {
+        final dir = await getApplicationDocumentsDirectory();
+        final f = File('${dir.path}/gelbooru_tag_types.json');
+        if (await f.exists()) {
+          final j = jsonDecode(await f.readAsString());
+          if (j is Map) {
+            j.forEach((k, v) {
+              if (v is num) _gelTagTypes['$k'] = v.toInt();
+            });
+          }
+        }
+      } catch (_) {}
+      _gelTagCacheLoaded = true;
+    }();
+  }
+
+  Future<void> _saveGelTagCache() async {
+    try {
+      final dir = await getApplicationDocumentsDirectory();
+      final tmp = File('${dir.path}/gelbooru_tag_types.json.tmp');
+      await tmp.writeAsString(jsonEncode(_gelTagTypes));
+      await tmp.rename('${dir.path}/gelbooru_tag_types.json');
+    } catch (_) {}
+  }
+
+  Future<List<BooruPost>> classifyGelbooruPosts(List<BooruPost> posts,
+      {String? apiKey, String? userId}) async {
+    final targets = posts
+        .where((p) =>
+            p.source == 'gelbooru' &&
+            p.artistTags.isEmpty &&
+            p.copyrightTags.isEmpty &&
+            p.characterTags.isEmpty &&
+            p.metaTags.isEmpty &&
+            p.generalTags.isNotEmpty)
+        .toList();
+    if (targets.isEmpty) return posts;
+    await _loadGelTagCache();
+    String keyOf(String t) => t.trim().replaceAll(' ', '_');
+    final unknown = <String>{};
+    for (final p in targets) {
+      for (final t in p.generalTags) {
+        final k = keyOf(t);
+        if (k.isNotEmpty && !_gelTagTypes.containsKey(k)) unknown.add(k);
+      }
+    }
+    if (unknown.isNotEmpty) {
+      final names = unknown.toList();
+      var fetched = 0;
+      // 每批 100 个 names，4 批并行；单批失败只跳过该批不缓存
+      final chunks = <List<String>>[
+        for (var i = 0; i < names.length; i += 100)
+          names.sublist(i, i + 100 > names.length ? names.length : i + 100),
+      ];
+      for (var i = 0; i < chunks.length; i += 4) {
+        final batch = chunks.sublist(
+            i, i + 4 > chunks.length ? chunks.length : i + 4);
+        await Future.wait(batch.map((chunk) async {
+          try {
+            final uri = Uri.parse(
+                'https://gelbooru.com/index.php?page=dapi&s=tag&q=index&json=1'
+                '&names=${chunk.map(Uri.encodeComponent).join('+')}'
+                '${apiKey != null && apiKey.isNotEmpty ? '&api_key=${Uri.encodeComponent(apiKey)}' : ''}'
+                '${userId != null && userId.isNotEmpty ? '&user_id=${Uri.encodeComponent(userId)}' : ''}');
+            final data = await _getJson(uri);
+            final list =
+                (data is Map ? data['tag'] : data) as List? ?? const [];
+            final seen = <String>{};
+            for (final e in list.whereType<Map<String, dynamic>>()) {
+              final name = (e['name'] ?? '').toString();
+              final type = e['type'] is num
+                  ? (e['type'] as num).toInt()
+                  : int.tryParse('${e['type']}') ?? 0;
+              if (name.isNotEmpty) {
+                _gelTagTypes[name] = type;
+                seen.add(name);
+              }
+            }
+            // 接口成功但没返回的标签按常规缓存，不再重复查
+            for (final n in chunk) {
+              _gelTagTypes.putIfAbsent(n, () => 0);
+            }
+            fetched += seen.length;
+          } catch (e) {
+            AppLog.instance.warn('灵感图库', 'Gelbooru 标签分类一批失败：$e');
+          }
+        }));
+      }
+      AppLog.instance.info('灵感图库',
+          'Gelbooru 标签分类 新查 ${names.length} 个，命中 $fetched，缓存共 ${_gelTagTypes.length}');
+      _saveGelTagCache();
+    }
+    BooruPost split(BooruPost p) {
+      if (!targets.contains(p)) return p;
+      final artist = <String>[], copy = <String>[], chara = <String>[];
+      final general = <String>[], meta = <String>[];
+      for (final t in p.generalTags) {
+        switch (_gelTagTypes[keyOf(t)] ?? 0) {
+          case 1:
+            artist.add(t);
+            break;
+          case 3:
+            copy.add(t);
+            break;
+          case 4:
+            chara.add(t);
+            break;
+          case 5:
+            meta.add(t);
+            break;
+          default:
+            general.add(t);
+        }
+      }
+      return p.copyWithTags(
+        artistTags: artist,
+        copyrightTags: copy,
+        characterTags: chara,
+        generalTags: general,
+        metaTags: meta,
+      );
+    }
+
+    return posts.map(split).toList();
+  }
 }
 
 BooruPost _gelPost(Map<String, dynamic> j) => BooruPost(
@@ -552,7 +723,7 @@ BooruPost _gelPost(Map<String, dynamic> j) => BooruPost(
       score: (j['score'] as num?)?.toInt() ?? 0,
       favCount: 0,
       createdAt: _gelCreatedAt(j['created_at']),
-      // Gelbooru dapi 不分类型，全部归常规
+      // Gelbooru dapi 不分类型，先全归常规，classifyGelbooruPosts 再拆分
       artistTags: const [],
       copyrightTags: const [],
       characterTags: const [],
