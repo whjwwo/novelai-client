@@ -81,39 +81,40 @@ class _StatsPageState extends State<StatsPage> {
     final favRate =
         widget.imageCount == 0 ? 0 : widget.favoriteCount / widget.imageCount;
 
-    // 趋势：7/30 天按日，全部按周
+    // 趋势：7/30 天按日，全部按周。单遍分桶，scrub 重建不做 days×records
     final now = DateTime.now();
     final today = DateTime(now.year, now.month, now.day);
-    final buckets = <(String, int, int, int)>[]; // label, quota, paid, cost
-    if (_range == 2) {
-      for (var w = 11; w >= 0; w--) {
-        final start = today.subtract(Duration(days: w * 7 + 6));
-        final end = start.add(const Duration(days: 7));
-        var q = 0, p = 0, c = 0;
-        for (final r in records) {
-          final d = DateTime.fromMillisecondsSinceEpoch(r.createdAt);
-          if (!d.isBefore(start) && d.isBefore(end)) {
-            r.inQuota ? q++ : p++;
-            c += r.costAnlas;
-          }
-        }
-        buckets.add(('${start.month}/${start.day}', q, p, c));
+    final bucketCount = _range == 2 ? 12 : (_range == 0 ? 7 : 30);
+    final bucketDays = _range == 2 ? 7 : 1;
+    final rangeStart =
+        today.subtract(Duration(days: bucketCount * bucketDays - 1));
+    final qArr = List<int>.filled(bucketCount, 0);
+    final pArr = List<int>.filled(bucketCount, 0);
+    final cArr = List<int>.filled(bucketCount, 0);
+    for (final r in records) {
+      final d = DateTime.fromMillisecondsSinceEpoch(r.createdAt);
+      final day = DateTime(d.year, d.month, d.day);
+      final idx = day.difference(rangeStart).inDays ~/ bucketDays;
+      if (idx < 0 || idx >= bucketCount) continue;
+      if (r.inQuota) {
+        qArr[idx]++;
+      } else {
+        pArr[idx]++;
       }
-    } else {
-      final days = _range == 0 ? 7 : 30;
-      for (var i = days - 1; i >= 0; i--) {
-        final day = today.subtract(Duration(days: i));
-        var q = 0, p = 0, c = 0;
-        for (final r in records) {
-          final d = DateTime.fromMillisecondsSinceEpoch(r.createdAt);
-          if (d.year == day.year && d.month == day.month && d.day == day.day) {
-            r.inQuota ? q++ : p++;
-            c += r.costAnlas;
-          }
-        }
-        buckets.add(('${day.month}/${day.day}', q, p, c));
-      }
+      cArr[idx] += r.costAnlas;
     }
+    final buckets = <(String, int, int, int)>[
+      for (var i = 0; i < bucketCount; i++)
+        (
+          () {
+            final d = rangeStart.add(Duration(days: i * bucketDays));
+            return '${d.month}/${d.day}';
+          }(),
+          qArr[i],
+          pArr[i],
+          cArr[i],
+        )
+    ];
     final maxBucket =
         buckets.fold<int>(1, (a, b) => (b.$2 + b.$3) > a ? (b.$2 + b.$3) : a);
 

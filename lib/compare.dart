@@ -61,7 +61,7 @@ class _CompareViewState extends State<CompareView> {
                     child: Image.file(
                       File(widget.upscaledPath),
                       fit: BoxFit.cover,
-                      cacheWidth: 1440,
+                      cacheWidth: 1080,
                       errorBuilder: (_, __, ___) => const ColoredBox(
                         color: AppColors.fillSolid,
                         child: Center(child: Text('超分图加载失败')),

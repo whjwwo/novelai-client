@@ -284,11 +284,16 @@ class _UpscaleSheetState extends State<UpscaleSheet> {
     _sub = RealsrEngine.progressStream().listen((e) {
       if (!mounted) return;
       final raw = (e['percent'] as num?)?.toDouble() ?? -1;
+      final stage = e['stage'] as String? ?? _stage;
+      // 原生层 percent 为 0-100（-1 未知），归一化到 0-1
+      final pct = raw < 0 ? -1.0 : (raw > 1 ? raw / 100 : raw).clamp(0.0, 1.0);
+      // 节流：阶段变化或进度变化>=1% 才重建面板，防高频事件整页 rebuild
+      if (stage == _stage && (pct - _percent).abs() < 0.01 && pct < 1) {
+        return;
+      }
       setState(() {
-        _stage = e['stage'] as String? ?? _stage;
-        // 原生层 percent 为 0-100（-1 未知），归一化到 0-1；
-        // 此前直接 clamp(0,1)，推理 1% 就显示 100% 卡住。
-        _percent = raw < 0 ? -1 : (raw > 1 ? raw / 100 : raw).clamp(0.0, 1.0);
+        _stage = stage;
+        _percent = pct;
       });
     }, onError: (_) {});
     try {

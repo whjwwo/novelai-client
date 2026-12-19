@@ -89,7 +89,7 @@ class _MaskPainter extends CustomPainter {
   void paint(Canvas canvas, Size size) {
     _paintStrokes(
       canvas,
-      [...strokes, if (current != null) current!],
+      [...strokes, if (current case final c?) c],
       size,
       _blue.withOpacity(0.45),
     );
