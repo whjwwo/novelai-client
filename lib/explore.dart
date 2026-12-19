@@ -129,6 +129,123 @@ class _BooruImageState extends State<BooruImage> {
   }
 }
 
+/// 瀑布流卡片（图库列表与画师专属页共用）：图 + 收藏爱心 + 分级胶囊，
+/// 有画师名时图下显示可点画师名，进画师专属页。
+class _BooruCard extends StatelessWidget {
+  final BooruPost post;
+  final String ratingLabel;
+  final bool Function(BooruPost) isFavorite;
+  final ValueNotifier<int> favTick;
+  final VoidCallback onTap;
+  final VoidCallback? onLongPress;
+  final VoidCallback onToggleFavorite;
+  final String? artistName;
+  final VoidCallback? onArtistTap;
+  const _BooruCard({
+    required this.post,
+    required this.ratingLabel,
+    required this.isFavorite,
+    required this.favTick,
+    required this.onTap,
+    this.onLongPress,
+    required this.onToggleFavorite,
+    this.artistName,
+    this.onArtistTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final p = post;
+    return RepaintBoundary(
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        GestureDetector(
+          onTap: onTap,
+          onLongPress: onLongPress,
+          child: Stack(children: [
+            ClipRRect(
+              borderRadius: BorderRadius.circular(14),
+              child: AspectRatio(
+                aspectRatio: p.aspect.clamp(0.4, 2.2),
+                child: BooruImage(post: p, cacheWidth: 400),
+              ),
+            ),
+            Positioned(
+              top: 6,
+              right: 6,
+              child: GestureDetector(
+                onTap: onToggleFavorite,
+                child: Container(
+                  width: 30,
+                  height: 30,
+                  decoration: BoxDecoration(
+                    color: Colors.white.withOpacity(0.9),
+                    shape: BoxShape.circle,
+                    boxShadow: const [
+                      BoxShadow(
+                          color: Color(0x1A000000),
+                          blurRadius: 6,
+                          offset: Offset(0, 2))
+                    ],
+                  ),
+                  child: ValueListenableBuilder<int>(
+                    valueListenable: favTick,
+                    builder: (_, __, ___) => Icon(
+                        isFavorite(p)
+                            ? Icons.favorite
+                            : Icons.favorite_border,
+                        size: 16,
+                        color: isFavorite(p) ? _kBlue : _kGray),
+                  ),
+                ),
+              ),
+            ),
+            Positioned(
+              left: 6,
+              bottom: 6,
+              child: Container(
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+                decoration: BoxDecoration(
+                  color: Colors.black.withOpacity(0.42),
+                  borderRadius: BorderRadius.circular(99),
+                ),
+                child: Text(
+                    '$ratingLabel${p.score > 0 ? ' · ★${p.score}' : ''}${p.width > 0 && p.height > 0 ? ' · ${p.width}×${p.height}' : ''}',
+                    style: const TextStyle(
+                        fontSize: 10,
+                        fontWeight: FontWeight.w600,
+                        color: Colors.white)),
+              ),
+            ),
+          ]),
+        ),
+        if (artistName != null && artistName!.isNotEmpty)
+          GestureDetector(
+            onTap: onArtistTap,
+            behavior: HitTestBehavior.opaque,
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(2, 5, 2, 1),
+              child: Row(children: [
+                const Icon(Icons.palette_outlined, size: 13, color: _kBlue),
+                const SizedBox(width: 4),
+                Expanded(
+                  child: Text(artistName!,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w600,
+                          color: _kBlueDark)),
+                ),
+                const Icon(Icons.chevron_right, size: 14, color: _kGray),
+              ]),
+            ),
+          ),
+      ]),
+    );
+  }
+}
+
 /// 灵感图库会话快照：画师速测回生图界面后，凭它回到原作品位置
 /// （来源/搜索/分级/排序/列表/滚动/详情下标全保留）。
 class ExploreSession {
@@ -141,6 +258,12 @@ class ExploreSession {
   final bool favOnly;
   final double scrollOffset;
   final int detailIndex; // -1 = 只回列表
+  // 画师专属页快照：artist 非空时，返回图库后自动重开画师页原位
+  final String? artist;
+  final List<BooruPost> artistPosts;
+  final int artistPage;
+  final double artistScroll;
+  final int artistDetailIndex; // -1 = 只回画师作品列表
   const ExploreSession({
     required this.source,
     required this.queryBySource,
@@ -151,6 +274,11 @@ class ExploreSession {
     required this.favOnly,
     required this.scrollOffset,
     required this.detailIndex,
+    this.artist,
+    this.artistPosts = const [],
+    this.artistPage = 1,
+    this.artistScroll = 0,
+    this.artistDetailIndex = -1,
   });
 }
 
@@ -401,7 +529,7 @@ class _ExplorePageState extends State<ExplorePage> {
       }
     }
     final sess = widget.initialSession;
-    if (sess != null && sess.posts.isNotEmpty) {
+    if (sess != null && (sess.posts.isNotEmpty || sess.artist != null)) {
       // 速测返回：恢复列表/滚动/详情，不重新请求
       // 等淡入过渡结束再开详情，避免过渡+列表解码+详情构建三者叠加卡顿
       Future.delayed(const Duration(milliseconds: 280), () {
@@ -411,7 +539,15 @@ class _ExplorePageState extends State<ExplorePage> {
               sess.scrollOffset.clamp(0.0, _scroll.position.maxScrollExtent).toDouble();
           if ((_scroll.offset - target).abs() > 1) _scroll.jumpTo(target);
         }
-        if (sess.detailIndex >= 0 && sess.detailIndex < sess.posts.length) {
+        if (sess.artist != null) {
+          // 从画师专属页一键生图/测画师返回：重开画师页原位（含详情）
+          _openArtist(sess.artist!,
+              restorePosts: sess.artistPosts,
+              restorePage: sess.artistPage,
+              restoreScroll: sess.artistScroll,
+              restoreDetailIndex: sess.artistDetailIndex);
+        } else if (sess.detailIndex >= 0 &&
+            sess.detailIndex < sess.posts.length) {
           final shown = _favOnly
               ? _favorites.where((e) => e.source == _source).toList()
               : _posts;
@@ -1599,66 +1735,18 @@ class _ExplorePageState extends State<ExplorePage> {
         Padding(
           key: ValueKey('card_${p.source}_${p.id}'),
           padding: const EdgeInsets.only(bottom: 10),
-          child: RepaintBoundary(
-          child: GestureDetector(
+          child: _BooruCard(
+            post: p,
+            ratingLabel: _ratingLabel(p.rating),
+            isFavorite: _isFav,
+            favTick: _favTick,
             onTap: () => _openDetail(p, shown),
             onLongPress: () => _cardMenu(p, shown),
-            child: Stack(children: [
-              ClipRRect(
-                borderRadius: BorderRadius.circular(14),
-                child: AspectRatio(
-                  aspectRatio: p.aspect.clamp(0.4, 2.2),
-                  child: BooruImage(post: p, cacheWidth: 400),
-                ),
-              ),
-              Positioned(
-                top: 6,
-                right: 6,
-                child: GestureDetector(
-                  onTap: () => _toggleFavorite(p),
-                  child: Container(
-                    width: 30,
-                    height: 30,
-                    decoration: BoxDecoration(
-                      color: Colors.white.withOpacity(0.9),
-                      shape: BoxShape.circle,
-                      boxShadow: const [
-                        BoxShadow(
-                            color: Color(0x1A000000),
-                            blurRadius: 6,
-                            offset: Offset(0, 2))
-                      ],
-                    ),
-                    child: ValueListenableBuilder<int>(
-                      valueListenable: _favTick,
-                      builder: (_, __, ___) => Icon(
-                          _isFav(p) ? Icons.favorite : Icons.favorite_border,
-                          size: 16,
-                          color: _isFav(p) ? _kBlue : _kGray),
-                    ),
-                  ),
-                ),
-              ),
-              Positioned(
-                left: 6,
-                bottom: 6,
-                child: Container(
-                  padding:
-                      const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
-                  decoration: BoxDecoration(
-                    color: Colors.black.withOpacity(0.42),
-                    borderRadius: BorderRadius.circular(99),
-                  ),
-                  child: Text(
-                      '${_ratingLabel(p.rating)}${p.score > 0 ? ' · ★${p.score}' : ''}${p.width > 0 && p.height > 0 ? ' · ${p.width}×${p.height}' : ''}',
-                      style: const TextStyle(
-                          fontSize: 10,
-                          fontWeight: FontWeight.w600,
-                          color: Colors.white)),
-                ),
-              ),
-            ]),
-          ),
+            onToggleFavorite: () => _toggleFavorite(p),
+            artistName: p.artistTags.isEmpty ? null : p.artistTags.first,
+            onArtistTap: p.artistTags.isEmpty
+                ? null
+                : () => _openArtist(p.artistTags.first),
           ),
         ),
     ]);
@@ -1687,7 +1775,12 @@ class _ExplorePageState extends State<ExplorePage> {
     }
   }
 
-  ExploreSession _snapshot(int detailIndex) {
+  ExploreSession _snapshot(int detailIndex,
+      {String? artist,
+      List<BooruPost> artistPosts = const [],
+      int artistPage = 1,
+      double artistScroll = 0,
+      int artistDetailIndex = -1}) {
     _queryBySource[_source] = _search.text;
     return ExploreSession(
       source: _source,
@@ -1701,7 +1794,74 @@ class _ExplorePageState extends State<ExplorePage> {
       favOnly: _favOnly,
       scrollOffset: _scroll.hasClients ? _scroll.offset : 0,
       detailIndex: detailIndex,
+      artist: artist,
+      artistPosts: artistPosts,
+      artistPage: artistPage,
+      artistScroll: artistScroll,
+      artistDetailIndex: artistDetailIndex,
     );
+  }
+
+  /// 打开画师专属作品页：按当前站机制分离查询（Danbooru/Gelbooru 各自
+  /// 凭据与请求头），分级/排序沿用图库当前设置。
+  void _openArtist(String artist,
+      {List<BooruPost>? restorePosts,
+      int restorePage = 1,
+      double restoreScroll = 0,
+      int restoreDetailIndex = -1}) {
+    Navigator.push(
+      context,
+      MaterialPageRoute(
+        builder: (context) => _ArtistWorksPage(
+          artist: artist,
+          source: _source,
+          ratingMax: _ratingMax,
+          sort: _sort,
+          danLogin: _danLogin,
+          danKey: _danKey,
+          gelUserId: _gelUserId,
+          gelKey: _gelKey,
+          testedArtists: widget.testedArtists,
+          isFavorite: _isFav,
+          onToggleFavorite: (post) async {
+            await _toggleFavorite(post, fromDetail: true);
+            return _isFav(post);
+          },
+          onUsePrompt: widget.onUsePrompt,
+          onTestArtist: widget.onTestArtist,
+          onSendImg2Img: (bytes, name) async =>
+              _sendToHome(widget.onSendImg2Img, bytes, name),
+          onSendPrecise: (bytes, name) async =>
+              _sendToHome(widget.onSendPrecise, bytes, name),
+          onAddToTray: _addToTray,
+          resolveArtists: _resolveArtists,
+          download: _api.downloadImage,
+          onSearchTag: _searchTagFromDetail,
+          openArtistPage: _openArtist,
+          sessionBuilder: (detailIndex, posts, page, scroll) => _snapshot(-1,
+              artist: artist,
+              artistPosts: List.of(posts),
+              artistPage: page,
+              artistScroll: scroll,
+              artistDetailIndex: detailIndex),
+          restorePosts: restorePosts,
+          restorePage: restorePage,
+          restoreScroll: restoreScroll,
+          restoreDetailIndex: restoreDetailIndex,
+        ),
+      ),
+    );
+  }
+
+  /// 详情标签点按加入搜索（画师页详情同走此路，先退回图库列表）。
+  void _searchTagFromDetail(String tag) {
+    final cur = _search.text.trim();
+    var next = cur.isEmpty ? tag : '$cur $tag';
+    if (_source == 'danbooru') next = _applyDanLimit(next);
+    _search.text = next;
+    _queryBySource[_source] = next;
+    _favOnly = false;
+    _refresh();
   }
 
   /// 画师速测：先带会话快照自动跳回主页，下一帧再填入替换位。
@@ -1814,6 +1974,16 @@ class _ExplorePageState extends State<ExplorePage> {
                 _addToTray(post, a);
               },
             ),
+            ListTile(
+              leading:
+                  const Icon(Icons.collections_outlined, color: _kInk),
+              title: Text('查看画师全部作品：$a'),
+              subtitle: const Text('打开画师专属页，浏览他发布的所有作品'),
+              onTap: () {
+                Navigator.pop(ctx);
+                _openArtist(a);
+              },
+            ),
           ],
           const SizedBox(height: 8),
         ]),
@@ -1845,15 +2015,8 @@ class _ExplorePageState extends State<ExplorePage> {
           resolveArtists: _resolveArtists,
           testedArtists: widget.testedArtists,
           download: _api.downloadImage,
-          onSearchTag: (tag) {
-            final cur = _search.text.trim();
-            var next = cur.isEmpty ? tag : '$cur $tag';
-            if (_source == 'danbooru') next = _applyDanLimit(next);
-            _search.text = next;
-            _queryBySource[_source] = next;
-            _favOnly = false;
-            _refresh();
-          },
+          onSearchTag: _searchTagFromDetail,
+          onOpenArtist: _openArtist,
         ),
       ),
     ).then((_) {
@@ -1884,6 +2047,7 @@ class _BooruDetailPage extends StatefulWidget {
   final void Function(String artist, int detailIndex) onTestArtist;
   final Future<void> Function(BooruPost post, String artist) onAddToTray;
   final Future<List<String>> Function(BooruPost post) resolveArtists;
+  final void Function(String artist) onOpenArtist;
   final Map<String, int> testedArtists;
   const _BooruDetailPage({
     required this.posts,
@@ -1898,6 +2062,7 @@ class _BooruDetailPage extends StatefulWidget {
     required this.onTestArtist,
     required this.onAddToTray,
     required this.resolveArtists,
+    required this.onOpenArtist,
     this.testedArtists = const {},
   });
   @override
@@ -2078,6 +2243,7 @@ class _BooruDetailPageState extends State<_BooruDetailPage> {
           onTestArtist: (artist) => widget.onTestArtist(artist, i),
           onAddToTray: (artist) => widget.onAddToTray(widget.posts[i], artist),
           resolveArtists: () => widget.resolveArtists(widget.posts[i]),
+          onOpenArtist: widget.onOpenArtist,
           testedArtists: widget.testedArtists,
           onZoomChanged: (z) => _detailZoomed.value = z,
         ),
@@ -2101,6 +2267,7 @@ class _DetailBody extends StatefulWidget {
   final void Function(String artist) onTestArtist;
   final Future<void> Function(String artist) onAddToTray;
   final Future<List<String>> Function() resolveArtists;
+  final void Function(String artist) onOpenArtist;
   final Map<String, int> testedArtists;
   final ValueChanged<bool>? onZoomChanged;
   const _DetailBody({
@@ -2118,6 +2285,7 @@ class _DetailBody extends StatefulWidget {
     required this.onTestArtist,
     required this.onAddToTray,
     required this.resolveArtists,
+    required this.onOpenArtist,
     this.testedArtists = const {},
     this.onZoomChanged,
   });
@@ -2595,6 +2763,20 @@ class _DetailBodyState extends State<_DetailBody> {
                   onPressed: () => widget.onAddToTray(a),
                   icon: const Icon(Icons.palette_outlined, size: 19),
                 ),
+                const SizedBox(width: 9),
+                IconButton.filledTonal(
+                  style: IconButton.styleFrom(
+                    backgroundColor: AppColors.blueTint,
+                    foregroundColor: _kBlueDark,
+                    minimumSize: const Size(46, 46),
+                    shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(15),
+                        side: const BorderSide(color: AppColors.line)),
+                  ),
+                  tooltip: '查看画师全部作品',
+                  onPressed: () => widget.onOpenArtist(a),
+                  icon: const Icon(Icons.collections_outlined, size: 19),
+                ),
               ]),
             ),
         ],
@@ -2617,13 +2799,14 @@ class _DetailBodyState extends State<_DetailBody> {
                           fontWeight: FontWeight.w600,
                           color: _kInk)),
                   SizedBox(width: 8),
-                  Text('点按加入搜索 · 长按复制/释义',
+                  Text('点画师看全部作品 · 其他标签点按搜索',
                       style: TextStyle(fontSize: 11, color: _kGray)),
                 ]),
                 const SizedBox(height: 10),
                 _group('角色', p.characterTags, AppColors.catCharacter),
                 _group('版权', p.copyrightTags, AppColors.catCopyright),
-                _group('画师', p.artistTags, AppColors.catArtist),
+                _group('画师', p.artistTags, AppColors.catArtist,
+                    onTagTap: widget.onOpenArtist),
                 _group('常规', p.generalTags, _kBlue),
                 _group('元数据', p.metaTags, AppColors.catMeta),
               ]),
@@ -2786,7 +2969,8 @@ class _DetailBodyState extends State<_DetailBody> {
     );
   }
 
-  Widget _group(String title, List<String> tags, Color color) {
+  Widget _group(String title, List<String> tags, Color color,
+      {void Function(String tag)? onTagTap}) {
     if (tags.isEmpty) return const SizedBox.shrink();
     return Padding(
       padding: const EdgeInsets.only(bottom: 13),
@@ -2813,8 +2997,12 @@ class _DetailBodyState extends State<_DetailBody> {
             for (final t in tags)
               GestureDetector(
                 onTap: () {
-                  Navigator.pop(context);
-                  widget.onSearchTag(t.replaceAll(' ', '_'));
+                  if (onTagTap != null) {
+                    onTagTap(t);
+                  } else {
+                    Navigator.pop(context);
+                    widget.onSearchTag(t.replaceAll(' ', '_'));
+                  }
                 },
                 onLongPress: () => _tagLongPress(t),
                 child: Container(
@@ -2839,4 +3027,587 @@ class _DetailBodyState extends State<_DetailBody> {
   }
 }
 
-// v0.8.35
+/// 画师专属作品页：点击画师名进入，查看该画师发布的所有作品。
+/// 按当前站机制分离查询（凭据/请求头与图库一致），分级/排序沿用图库
+/// 设置且可在此调整；瀑布流分页渲染+分页加载；点作品进详情，一键生图/
+/// 测画师带会话快照回主页，返回图库时重开本页原位。
+class _ArtistWorksPage extends StatefulWidget {
+  final String artist;
+  final String source;
+  final String ratingMax;
+  final String sort;
+  final String? danLogin, danKey, gelUserId, gelKey;
+  final Map<String, int> testedArtists;
+  final bool Function(BooruPost) isFavorite;
+  final Future<bool> Function(BooruPost) onToggleFavorite;
+  final void Function(String prompt, ExploreSession session) onUsePrompt;
+  final void Function(String artist, ExploreSession session)? onTestArtist;
+  final Future<void> Function(Uint8List bytes, String name) onSendImg2Img;
+  final Future<void> Function(Uint8List bytes, String name) onSendPrecise;
+  final Future<void> Function(BooruPost post, String artist) onAddToTray;
+  final Future<List<String>> Function(BooruPost post) resolveArtists;
+  final Future<Uint8List> Function(String url) download;
+  final void Function(String tag) onSearchTag;
+  final void Function(String artist) openArtistPage;
+  final ExploreSession Function(
+      int detailIndex, List<BooruPost> posts, int page, double scroll)
+      sessionBuilder;
+  final List<BooruPost>? restorePosts;
+  final int restorePage;
+  final double restoreScroll;
+  final int restoreDetailIndex;
+  const _ArtistWorksPage({
+    required this.artist,
+    required this.source,
+    required this.ratingMax,
+    required this.sort,
+    required this.danLogin,
+    required this.danKey,
+    required this.gelUserId,
+    required this.gelKey,
+    required this.testedArtists,
+    required this.isFavorite,
+    required this.onToggleFavorite,
+    required this.onUsePrompt,
+    required this.onTestArtist,
+    required this.onSendImg2Img,
+    required this.onSendPrecise,
+    required this.onAddToTray,
+    required this.resolveArtists,
+    required this.download,
+    required this.onSearchTag,
+    required this.openArtistPage,
+    required this.sessionBuilder,
+    this.restorePosts,
+    this.restorePage = 1,
+    this.restoreScroll = 0,
+    this.restoreDetailIndex = -1,
+  });
+  @override
+  State<_ArtistWorksPage> createState() => _ArtistWorksPageState();
+}
+
+class _ArtistWorksPageState extends State<_ArtistWorksPage> {
+  final _api = BooruApi();
+  late final ScrollController _scroll;
+  final _favTick = ValueNotifier<int>(0);
+  late String _ratingMax;
+  late String _sort;
+  int _page = 1;
+  List<BooruPost> _posts = [];
+  bool _loading = true;
+  bool _loadingMore = false;
+  bool _endReached = false;
+  String? _error;
+  int _renderCount = 40;
+  Timer? _ratingTimer;
+
+  bool get _dan => widget.source == 'danbooru';
+  String get _query => widget.artist.replaceAll(' ', '_');
+  int get _tested =>
+      widget.testedArtists[
+          widget.artist.toLowerCase().replaceAll(RegExp(r'[_\s]+'), '')] ??
+      0;
+
+  @override
+  void initState() {
+    super.initState();
+    _ratingMax = widget.ratingMax;
+    // 随机排序无法分页看全部作品，画师页落到最新优先
+    _sort = widget.sort == 'random' ? 'new' : widget.sort;
+    _scroll = ScrollController(initialScrollOffset: widget.restoreScroll);
+    _scroll.addListener(() {
+      if (!_scroll.hasClients) return;
+      final pos = _scroll.position;
+      if (pos.pixels > pos.maxScrollExtent - 1400 &&
+          _renderCount < _posts.length) {
+        setState(() => _renderCount += 40);
+      }
+      if (pos.pixels > pos.maxScrollExtent - 600 &&
+          !_loadingMore &&
+          !_loading &&
+          !_endReached) {
+        _loadMore();
+      }
+    });
+    final restore = widget.restorePosts;
+    if (restore != null && restore.isNotEmpty) {
+      _posts = List.of(restore);
+      _page = widget.restorePage;
+      _loading = false;
+      _renderCount = restore.length < 120 ? 120 : restore.length;
+      if (widget.restoreDetailIndex >= 0) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted) {
+            _openDetail(_posts[widget.restoreDetailIndex
+                .clamp(0, _posts.length - 1)]);
+          }
+        });
+      }
+    } else {
+      _refresh();
+    }
+  }
+
+  @override
+  void dispose() {
+    _ratingTimer?.cancel();
+    _favTick.dispose();
+    _scroll.dispose();
+    super.dispose();
+  }
+
+  void _toast(String msg) {
+    if (mounted) showTopToast(context, msg);
+  }
+
+  Future<List<BooruPost>> _fetch(int page) => _api.fetchPosts(
+        source: widget.source,
+        query: _query,
+        page: page,
+        ratingMax: _ratingMax,
+        sort: _sort,
+        login: widget.danLogin,
+        apiKey: _dan ? widget.danKey : widget.gelKey,
+        userId: widget.gelUserId,
+      );
+
+  Future<void> _refresh() async {
+    setState(() {
+      _loading = true;
+      _error = null;
+      _page = 1;
+      _endReached = false;
+      _renderCount = 40;
+    });
+    try {
+      final posts = await _fetch(1);
+      if (!mounted) return;
+      setState(() {
+        _posts = posts;
+        _loading = false;
+        _endReached = posts.length < 40;
+      });
+      AppLog.instance.info('灵感图库',
+          '画师页 ${widget.artist} @${widget.source} 首屏 ${posts.length} 张');
+    } catch (e) {
+      if (mounted) {
+        setState(() {
+          _loading = false;
+          _error = '$e';
+        });
+      }
+    }
+  }
+
+  Future<void> _loadMore() async {
+    if (_loading || _posts.isEmpty) return;
+    setState(() => _loadingMore = true);
+    try {
+      final more = await _fetch(_page + 1);
+      if (!mounted) return;
+      setState(() {
+        _page++;
+        final seen = _posts.map((p) => p.id).toSet();
+        _posts.addAll(more.where((p) => !seen.contains(p.id)));
+        _loadingMore = false;
+        _endReached = more.length < 40;
+      });
+    } catch (_) {
+      if (mounted) {
+        setState(() {
+          _loadingMore = false;
+          _endReached = true;
+        });
+      }
+    }
+  }
+
+  ExploreSession _session(int detailIndex) => widget.sessionBuilder(
+      detailIndex, _posts, _page, _scroll.hasClients ? _scroll.offset : 0);
+
+  /// 与图库一致：先带会话快照自动跳回主页，下一帧再填入，
+  /// 避免主页弹框/提示词页被随后 pop 关掉。
+  void _usePrompt(String prompt, int detailIndex) {
+    final session = _session(detailIndex);
+    Navigator.of(context).popUntil((r) => r.isFirst);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      widget.onUsePrompt(prompt, session);
+    });
+  }
+
+  void _testArtist(String artist, int detailIndex) {
+    final cb = widget.onTestArtist;
+    if (cb == null) return;
+    final session = _session(detailIndex);
+    Navigator.of(context).popUntil((r) => r.isFirst);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      cb(artist, session);
+    });
+  }
+
+  void _openDetail(BooruPost p) {
+    final idx = _posts.indexWhere((e) => e.id == p.id);
+    Navigator.push(
+      context,
+      MaterialPageRoute(
+        builder: (context) => _BooruDetailPage(
+          posts: _posts,
+          initialIndex: idx < 0 ? 0 : idx,
+          isFavorite: widget.isFavorite,
+          onToggleFavorite: (post) async {
+            final v = await widget.onToggleFavorite(post);
+            _favTick.value++;
+            return v;
+          },
+          onUsePrompt: _usePrompt,
+          onSendImg2Img: widget.onSendImg2Img,
+          onSendPrecise: widget.onSendPrecise,
+          onTestArtist: _testArtist,
+          onAddToTray: widget.onAddToTray,
+          resolveArtists: widget.resolveArtists,
+          onOpenArtist: (a) {
+            if (a.toLowerCase() == widget.artist.toLowerCase()) {
+              _toast('已在 ${widget.artist} 的作品页');
+            } else {
+              widget.openArtistPage(a);
+            }
+          },
+          testedArtists: widget.testedArtists,
+          download: widget.download,
+          onSearchTag: (tag) {
+            // 详情已 pop，接着 pop 画师页回图库列表再搜索
+            Navigator.of(context).pop();
+            widget.onSearchTag(tag);
+          },
+        ),
+      ),
+    );
+  }
+
+  String _ratingLabel(String r) {
+    switch (r.toLowerCase()) {
+      case 'g':
+      case 'general':
+        return '安全';
+      case 's':
+      case 'sensitive':
+        return '敏感';
+      case 'q':
+      case 'questionable':
+        return '擦边';
+      case 'e':
+      case 'explicit':
+        return '露骨';
+      default:
+        return r;
+    }
+  }
+
+  Widget _header() {
+    final siteColor = _dan ? _kBlue : const Color(0xFF7D4FA6);
+    return Container(
+      margin: const EdgeInsets.fromLTRB(16, 4, 16, 10),
+      padding: const EdgeInsets.fromLTRB(14, 13, 14, 13),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(18),
+        border: Border.all(color: AppColors.line),
+      ),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Row(children: [
+          Container(
+            width: 46,
+            height: 46,
+            alignment: Alignment.center,
+            decoration: BoxDecoration(
+              shape: BoxShape.circle,
+              gradient: LinearGradient(
+                begin: Alignment.topLeft,
+                end: Alignment.bottomRight,
+                colors: [siteColor, siteColor.withOpacity(0.6)],
+              ),
+            ),
+            child: Text(
+                widget.artist.isEmpty
+                    ? '?'
+                    : widget.artist.substring(0, 1).toUpperCase(),
+                style: const TextStyle(
+                    fontSize: 19,
+                    fontWeight: FontWeight.w700,
+                    color: Colors.white)),
+          ),
+          const SizedBox(width: 11),
+          Expanded(
+            child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(widget.artist,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                          fontSize: 17,
+                          fontWeight: FontWeight.w700,
+                          color: _kInk)),
+                  const SizedBox(height: 3),
+                  Wrap(spacing: 6, runSpacing: 4, children: [
+                    _miniChip(_dan ? 'Danbooru' : 'Gelbooru', siteColor),
+                    _miniChip(_tested > 0 ? '已测 ×$_tested' : '未测过',
+                        _tested > 0 ? _kGray : _kBlue),
+                    if (_posts.isNotEmpty)
+                      _miniChip('已加载 ${_posts.length} 张', _kGray),
+                  ]),
+                ]),
+          ),
+        ]),
+        const SizedBox(height: 12),
+        Row(children: [
+          Expanded(
+            child: FilledButton.icon(
+              style: FilledButton.styleFrom(
+                  backgroundColor: _tested > 0 ? _kGray : _kBlue,
+                  minimumSize: const Size.fromHeight(44),
+                  shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(14))),
+              onPressed: widget.onTestArtist == null
+                  ? null
+                  : () => _testArtist(widget.artist, -1),
+              icon: const Icon(Icons.bolt, size: 18),
+              label: Text(_tested > 0 ? '已测 ×$_tested · 再测这个画师' : '测这个画师',
+                  style: const TextStyle(
+                      fontSize: 13.5, fontWeight: FontWeight.w600)),
+            ),
+          ),
+          const SizedBox(width: 9),
+          IconButton.filledTonal(
+            style: IconButton.styleFrom(
+              backgroundColor: Colors.white,
+              foregroundColor: _kInk,
+              minimumSize: const Size(44, 44),
+              shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(14),
+                  side: const BorderSide(color: AppColors.line)),
+            ),
+            tooltip: '加入画师托盘',
+            onPressed: _posts.isEmpty
+                ? null
+                : () => widget.onAddToTray(_posts.first, widget.artist),
+            icon: const Icon(Icons.palette_outlined, size: 19),
+          ),
+        ]),
+      ]),
+    );
+  }
+
+  Widget _miniChip(String text, Color color) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+      decoration: BoxDecoration(
+        color: color.withOpacity(0.10),
+        borderRadius: BorderRadius.circular(99),
+      ),
+      child: Text(text,
+          style: TextStyle(
+              fontSize: 11, fontWeight: FontWeight.w600, color: color)),
+    );
+  }
+
+  Widget _controls() {
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+      child: Row(children: [
+        Expanded(
+          child: DragSegmented<String>(
+            height: 34,
+            items: const [
+              ('all', '全部'),
+              ('g', '安全'),
+              ('s', '敏感'),
+              ('q', '擦边'),
+              ('e', '露骨'),
+            ],
+            selected: _ratingMax,
+            onChanged: (v) {
+              if (v == _ratingMax) return;
+              setState(() => _ratingMax = v);
+              _ratingTimer?.cancel();
+              _ratingTimer = Timer(const Duration(milliseconds: 350), () {
+                if (mounted) _refresh();
+              });
+            },
+          ),
+        ),
+        const SizedBox(width: 8),
+        PopupMenuButton<String>(
+          tooltip: '排序',
+          shape:
+              RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+          onSelected: (v) {
+            setState(() => _sort = v);
+            _refresh();
+          },
+          itemBuilder: (_) => const [
+            PopupMenuItem(value: 'new', child: Text('最新优先')),
+            PopupMenuItem(value: 'score', child: Text('评分优先')),
+            PopupMenuItem(value: 'fav', child: Text('收藏数优先')),
+          ],
+          child: Container(
+            height: 34,
+            padding: const EdgeInsets.symmetric(horizontal: 10),
+            decoration: BoxDecoration(
+              color: Colors.white,
+              borderRadius: BorderRadius.circular(99),
+              border: Border.all(color: AppColors.line),
+            ),
+            child: Row(mainAxisSize: MainAxisSize.min, children: [
+              const Icon(Icons.swap_vert, size: 14, color: _kGray),
+              const SizedBox(width: 3),
+              Text(
+                  _sort == 'new'
+                      ? '最新'
+                      : _sort == 'score'
+                          ? '评分'
+                          : '收藏数',
+                  style: const TextStyle(fontSize: 12.5, color: _kInk)),
+              const Icon(Icons.expand_more, size: 14, color: _kGray),
+            ]),
+          ),
+        ),
+      ]),
+    );
+  }
+
+  Widget _body() {
+    if (_loading) {
+      return const Center(
+        child: Column(mainAxisSize: MainAxisSize.min, children: [
+          CircularProgressIndicator(color: _kBlue),
+          SizedBox(height: 12),
+          Text('正在加载画师作品…',
+              style: TextStyle(fontSize: 12.5, color: _kGray)),
+        ]),
+      );
+    }
+    if (_error != null) {
+      return Center(
+        child: Padding(
+          padding: const EdgeInsets.all(32),
+          child: Column(mainAxisSize: MainAxisSize.min, children: [
+            const Icon(Icons.cloud_off_outlined, size: 30, color: _kGray),
+            const SizedBox(height: 12),
+            Text(_error!,
+                textAlign: TextAlign.center,
+                style: const TextStyle(fontSize: 13, color: _kGray)),
+            const SizedBox(height: 16),
+            FilledButton(
+              style: FilledButton.styleFrom(
+                  backgroundColor: _kBlue,
+                  shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(99))),
+              onPressed: _refresh,
+              child: const Text('重试'),
+            ),
+          ]),
+        ),
+      );
+    }
+    if (_posts.isEmpty) {
+      return const Center(
+        child: Padding(
+          padding: EdgeInsets.all(32),
+          child: Text('这个分级下没有作品\n放宽分级再试试',
+              textAlign: TextAlign.center,
+              style: TextStyle(fontSize: 13, color: _kGray, height: 1.6)),
+        ),
+      );
+    }
+    final render =
+        _posts.length > _renderCount ? _posts.sublist(0, _renderCount) : _posts;
+    final cols = <List<BooruPost>>[[], []];
+    final heights = [0.0, 0.0];
+    for (final p in render) {
+      final i = heights[0] <= heights[1] ? 0 : 1;
+      cols[i].add(p);
+      heights[i] += p.aspect == 0 ? 1.3 : 1 / p.aspect;
+    }
+    return RefreshIndicator(
+      color: _kBlue,
+      onRefresh: _refresh,
+      child: SingleChildScrollView(
+        controller: _scroll,
+        physics: const AlwaysScrollableScrollPhysics(),
+        padding: const EdgeInsets.fromLTRB(16, 2, 16, 22),
+        child: Column(children: [
+          Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Expanded(child: _column(cols[0])),
+            const SizedBox(width: 10),
+            Expanded(child: _column(cols[1])),
+          ]),
+          if (_loadingMore)
+            const Padding(
+              padding: EdgeInsets.all(16),
+              child: CircularProgressIndicator(color: _kBlue),
+            )
+          else if (_endReached && _posts.isNotEmpty)
+            const Padding(
+              padding: EdgeInsets.all(14),
+              child: Text('已加载全部作品',
+                  style: TextStyle(fontSize: 12, color: _kGray)),
+            ),
+        ]),
+      ),
+    );
+  }
+
+  Widget _column(List<BooruPost> posts) {
+    return Column(children: [
+      for (final p in posts)
+        Padding(
+          key: ValueKey('artist_card_${p.source}_${p.id}'),
+          padding: const EdgeInsets.only(bottom: 10),
+          child: _BooruCard(
+            post: p,
+            ratingLabel: _ratingLabel(p.rating),
+            isFavorite: widget.isFavorite,
+            favTick: _favTick,
+            onTap: () => _openDetail(p),
+            onToggleFavorite: () async {
+              await widget.onToggleFavorite(p);
+              _favTick.value++;
+            },
+          ),
+        ),
+    ]);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      backgroundColor: _kBg,
+      appBar: AppBar(
+        backgroundColor: _kBg,
+        elevation: 0,
+        scrolledUnderElevation: 0,
+        foregroundColor: _kInk,
+        titleSpacing: 0,
+        title: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Text(widget.artist,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: const TextStyle(
+                  fontSize: 17, fontWeight: FontWeight.w700)),
+          Text(
+              '${_dan ? 'Danbooru' : 'Gelbooru'} 画师作品${_tested > 0 ? ' · 已测 ×$_tested' : ''}',
+              style: const TextStyle(fontSize: 11.5, color: _kGray)),
+        ]),
+      ),
+      body: Column(children: [
+        _header(),
+        _controls(),
+        Expanded(child: _body()),
+      ]),
+    );
+  }
+}
+
+// v0.8.48
