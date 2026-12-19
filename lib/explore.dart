@@ -155,7 +155,8 @@ class ExploreSession {
 }
 
 class ExplorePage extends StatefulWidget {
-  final void Function(String prompt) onUsePrompt;
+  // 一键生图（填入提示词）：带会话快照，生图后可一键返回图库原作品位置
+  final void Function(String prompt, ExploreSession session) onUsePrompt;
   final Future<void> Function(Uint8List bytes, String name) onSendImg2Img;
   final Future<void> Function(Uint8List bytes, String name) onSendPrecise;
   final void Function(String artist, ExploreSession session)? onTestArtist;
@@ -1792,7 +1793,8 @@ class _ExplorePageState extends State<ExplorePage> {
             await _toggleFavorite(post, fromDetail: true);
             return _isFav(post);
           },
-          onUsePrompt: widget.onUsePrompt,
+          onUsePrompt: (prompt, detailIndex) =>
+              widget.onUsePrompt(prompt, _snapshot(detailIndex)),
           onSendImg2Img: widget.onSendImg2Img,
           onSendPrecise: widget.onSendPrecise,
           onTestArtist: (artist, detailIndex) =>
@@ -1832,7 +1834,7 @@ class _BooruDetailPage extends StatefulWidget {
   final int initialIndex;
   final bool Function(BooruPost) isFavorite;
   final Future<bool> Function(BooruPost) onToggleFavorite;
-  final void Function(String prompt) onUsePrompt;
+  final void Function(String prompt, int detailIndex) onUsePrompt;
   final Future<void> Function(Uint8List bytes, String name) onSendImg2Img;
   final Future<void> Function(Uint8List bytes, String name) onSendPrecise;
   final Future<Uint8List> Function(String url) download;
@@ -2024,7 +2026,7 @@ class _BooruDetailPageState extends State<_BooruDetailPage> {
           isFavorite: widget.isFavorite(widget.posts[i]),
           onToggleFavorite: () =>
               widget.onToggleFavorite(widget.posts[i]),
-          onUsePrompt: widget.onUsePrompt,
+          onUsePrompt: (prompt) => widget.onUsePrompt(prompt, i),
           onSendImg2Img: widget.onSendImg2Img,
           onSendPrecise: widget.onSendPrecise,
           download: widget.download,
@@ -2233,9 +2235,11 @@ class _DetailBodyState extends State<_DetailBody> {
     final p = widget.post;
     final parts = <String>[
       ...p.characterTags,
-      ...p.generalTags,
+      // Gelbooru 画师混在常规标签里：包含画师时去掉裸名，只留 artist: 形式，
+      // 保证一键生图带画师标签、生成后能记录已测画师
+      ...p.generalTags.where((t) => !_inclArtist || !_artists.contains(t)),
       if (_inclArtist)
-        for (final a in p.artistTags) 'artist:$a',
+        for (final a in _artists) 'artist:$a',
       if (_inclCopyright) ...p.copyrightTags,
       if (_inclMeta) ...p.metaTags,
     ];
