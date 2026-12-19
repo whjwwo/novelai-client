@@ -554,13 +554,13 @@ class _MascotCompanionState extends State<MascotCompanion>
                   ),
                 ),
               ),
-              if (_bubble != null)
+              if (_bubble case final bubble?)
                 Positioned(
                   right: 40,
                   top: 0,
                   child: _DropletBubble(
                     key: ValueKey(_bubbleSeq),
-                    text: _bubble!,
+                    text: bubble,
                     mood: widget.mood,
                     leaving: _bubbleLeaving,
                   ),

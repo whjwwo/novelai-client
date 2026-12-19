@@ -1,6 +1,7 @@
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 
 import 'app_log.dart';
@@ -109,7 +110,7 @@ class SaveExport {
     }
     final tmp = File(
         '${Directory.systemTemp.path}/novelai_export_${DateTime.now().millisecondsSinceEpoch}.zip');
-    await tmp.writeAsBytes(buildStoredZip(effective));
+    await tmp.writeAsBytes(await compute(buildStoredZip, effective));
     try {
       return await exportFile(tmp.path, suggestedName: zipName);
     } finally {

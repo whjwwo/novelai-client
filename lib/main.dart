@@ -5,6 +5,7 @@ import 'dart:math';
 import 'dart:typed_data';
 import 'dart:ui' as ui;
 
+import 'package:flutter/foundation.dart' show compute;
 import 'package:flutter/material.dart';
 import 'package:flutter/scheduler.dart';
 import 'package:flutter/services.dart';
@@ -51,6 +52,13 @@ const Color kGray = AppColors.ink2;
 const Color kBg = AppColors.bg;
 const Color kCard = AppColors.fillSolid;
 
+/// 堆栈截断：保留前 14 行足够定位，又不把日志撑爆。
+String _shortStack(StackTrace? stack) {
+  if (stack == null) return '(无堆栈)';
+  final lines = stack.toString().trim().split('\n');
+  return lines.take(14).join('\n');
+}
+
 void main() {
   runZonedGuarded(() async {
     WidgetsFlutterBinding.ensureInitialized();
@@ -59,16 +67,23 @@ void main() {
     PaintingBinding.instance.imageCache.maximumSizeBytes = 256 << 20;
     PaintingBinding.instance.imageCache.maximumSize = 600;
     await AppLog.instance.init();
-    AppLog.instance.info('启动', '水苍玉 v0.8.45 启动');
+    AppLog.instance.info('启动', '水苍玉 v0.8.46 启动');
     _startFrameMonitor();
     FlutterError.onError = (details) {
-      AppLog.instance
-          .error('异常', 'FlutterError: ${details.exceptionAsString()}');
+      AppLog.instance.error('异常',
+          'FlutterError: ${details.exceptionAsString()}\n${_shortStack(details.stack)}');
       FlutterError.presentError(details);
+    };
+    // 平台/引擎层异步错误也留堆栈，避免只剩一行无从定位
+    ui.PlatformDispatcher.instance.onError = (error, stack) {
+      AppLog.instance
+          .error('异常', '平台未捕获异常: $error\n${_shortStack(stack)}');
+      return true;
     };
     runApp(const NovelAiApp());
   }, (error, stack) {
-    AppLog.instance.error('异常', '未捕获异常: $error');
+    AppLog.instance
+        .error('异常', '未捕获异常: $error\n${_shortStack(stack)}');
   });
 }
 
@@ -1154,7 +1169,27 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     _refreshAllSubs();
   }
 
+  bool _savingIndex = false;
+  bool _indexDirty = false;
+
   Future<void> _saveIndex() async {
+    if (_docsDir == null) return;
+    if (_savingIndex) {
+      _indexDirty = true; // 合并高频调用，写完再补一次最新状态
+      return;
+    }
+    _savingIndex = true;
+    try {
+      do {
+        _indexDirty = false;
+        await _writeIndex();
+      } while (_indexDirty);
+    } finally {
+      _savingIndex = false;
+    }
+  }
+
+  Future<void> _writeIndex() async {
     if (_docsDir == null) return;
     final data = {
       'images': _images.map((e) => e.toJson()).toList(),
@@ -1170,7 +1205,8 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
           .toList(),
       'records': _records.map((e) => e.toJson()).toList(),
     };
-    await File('${_docsDir!.path}/index.json').writeAsString(jsonEncode(data));
+    final encoded = await compute(jsonEncode, data);
+    await File('${_docsDir!.path}/index.json').writeAsString(encoded);
   }
 
   /// 查询当前账号订阅。序号防竞态：切换账号后旧请求结果直接丢弃。
@@ -1446,7 +1482,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
         _seed = seed;
       });
       _genTimer?.cancel();
-      _genTimer = Timer.periodic(const Duration(milliseconds: 350), (t) {
+      _genTimer = Timer.periodic(const Duration(milliseconds: 500), (t) {
         if (!mounted || !_generating) {
           t.cancel();
           return;
@@ -1638,9 +1674,11 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
         stage: e['stage'] as String? ?? _autoUpN.value?.stage ?? '推理',
         percent: raw < 0 ? -1 : (raw > 1 ? raw / 100 : raw).clamp(0.0, 1.0),
       );
-      final pct = _autoUpN.value!.percent;
+      final cur = _autoUpN.value;
+      if (cur == null) return;
+      final pct = cur.percent;
       BackgroundGen.update('自动超分中',
-          '${_autoUpN.value!.stage}${pct >= 0 ? ' ${(pct * 100).round()}%' : ''}',
+          '${cur.stage}${pct >= 0 ? ' ${(pct * 100).round()}%' : ''}',
           progress: pct >= 0 ? (pct * 100).round() : -1);
     }, onError: (_) {});
     try {
@@ -2538,7 +2576,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
         valueListenable: _genStepN,
         builder: (c, step, _) {
           final p = _steps == 0 ? 0.0 : (step / _steps).clamp(0.0, 1.0);
-          final sigma = 20 * (1 - p) + 2;
+          final sigma = 12 * (1 - p) + 2; // 模糊半径封顶降载，120Hz 下逐帧重算大半径最贵
           return Stack(fit: StackFit.passthrough, children: [
             base,
             Positioned.fill(
@@ -5725,7 +5763,9 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                   }
                 }
                 dictSuggestions = merged.values.toList();
-                setSheet(() {});
+                if (sheetContext.mounted) setSheet(() {});
+              }).catchError((Object e) {
+                AppLog.instance.warn('补全', '词库查询失败：$e');
               });
             }
             if (!showCompletion) {
@@ -8268,7 +8308,7 @@ class _SettingsPageState extends State<SettingsPage> with WidgetsBindingObserver
                 ],
                 const ListTile(
                   contentPadding: EdgeInsets.zero,
-                  title: Text('水苍玉 v0.8.45'),
+                  title: Text('水苍玉 v0.8.46'),
                   subtitle: Text(
                       '仓库：github.com/whjwwo/novelai-client\n数据源致谢：ffdkj Danbooru 中英对照表（MIT）、amenorira danbooru-tags-data-zh 中文标签库、mozillazg pinyin-data 拼音数据、skywind3000 ECDICT 英汉词典、AgIzT NovelAI-Tag 法典（用户自行下载）、Danbooru、Gelbooru'),
                 ),
@@ -8317,8 +8357,15 @@ class _GalleryPageState extends State<GalleryPage> {
   final Set<String> _selected = {};
   final ScrollController _scroll = ScrollController();
   final FocusNode _searchFocus = FocusNode();
-  bool _headerCollapsed = false;
+  // 头部折叠走 ValueNotifier 局部刷新，滚动时不重建瀑布流
+  final ValueNotifier<bool> _headerCollapsedN = ValueNotifier(false);
+  bool get _headerCollapsed => _headerCollapsedN.value;
+  set _headerCollapsed(bool v) => _headerCollapsedN.value = v;
   double _lastOffset = 0;
+  // 分页渲染：进页只构建首屏附近卡片，滚近底部再扩，避免全量解码长帧
+  int _renderCount = 36;
+  List<GenImage>? _filteredCache;
+  String _filteredKey = '';
 
   bool get _filterActive =>
       _query.isNotEmpty ||
@@ -8339,7 +8386,7 @@ class _GalleryPageState extends State<GalleryPage> {
     _scroll.addListener(_onScroll);
     _searchFocus.addListener(() {
       if (_searchFocus.hasFocus && _headerCollapsed) {
-        setState(() => _headerCollapsed = false);
+        _headerCollapsed = false;
       }
     });
   }
@@ -8347,15 +8394,21 @@ class _GalleryPageState extends State<GalleryPage> {
   void _onScroll() {
     if (!_scroll.hasClients) return;
     final offset = _scroll.offset;
+    // 滚近底部扩一页渲染（提前 1200px 预扩，滚动不露白）
+    final pos = _scroll.position;
+    if (pos.maxScrollExtent - offset < 1200 &&
+        _renderCount < _filtered.length) {
+      setState(() => _renderCount += 36);
+    }
     final delta = offset - _lastOffset;
     _lastOffset = offset;
     if (_selecting || _searchFocus.hasFocus) return;
     if (offset < 24 && _headerCollapsed) {
-      setState(() => _headerCollapsed = false);
+      _headerCollapsed = false;
     } else if (offset > 80 && delta > 6 && !_headerCollapsed) {
-      setState(() => _headerCollapsed = true);
+      _headerCollapsed = true;
     } else if (delta < -6 && _headerCollapsed) {
-      setState(() => _headerCollapsed = false);
+      _headerCollapsed = false;
     }
   }
 
@@ -8363,10 +8416,16 @@ class _GalleryPageState extends State<GalleryPage> {
   void dispose() {
     _scroll.dispose();
     _searchFocus.dispose();
+    _headerCollapsedN.dispose();
     super.dispose();
   }
 
   List<GenImage> get _filtered {
+    // 过滤+排序结果缓存：滚动/头部折叠等重建不再全量重算
+    final key =
+        '$_tab|$_query|$_modelFilter|$_ratioFilter|$_newestFirst|${widget.images.length}|$_favCount|$_srCount|${widget.images.isEmpty ? '' : widget.images.last.path}';
+    final cached = _filteredCache;
+    if (cached != null && _filteredKey == key) return cached;
     var list = widget.images.reversed.toList();
     if (_tab == 1) list = list.where((e) => e.favorite).toList();
     if (_tab == 2) list = list.where((e) => e.kind == '超分').toList();
@@ -8387,13 +8446,17 @@ class _GalleryPageState extends State<GalleryPage> {
     list.sort((a, b) => _newestFirst
         ? b.createdAt.compareTo(a.createdAt)
         : a.createdAt.compareTo(b.createdAt));
+    _filteredCache = list;
+    _filteredKey = key;
     return list;
   }
 
   Widget _galleryMasonry(List<GenImage> list) {
+    final shown =
+        list.length > _renderCount ? list.sublist(0, _renderCount) : list;
     final cols = <List<GenImage>>[[], []];
     final heights = [0.0, 0.0];
-    for (final img in list) {
+    for (final img in shown) {
       final aspect = img.height == 0 ? 0.75 : img.width / img.height;
       final i = heights[0] <= heights[1] ? 0 : 1;
       cols[i].add(img);
@@ -8458,7 +8521,7 @@ class _GalleryPageState extends State<GalleryPage> {
             child: Stack(children: [
               Positioned.fill(
                 child: Image.file(File(img.path),
-                    fit: BoxFit.cover, cacheWidth: 600),
+                    fit: BoxFit.cover, cacheWidth: 420, gaplessPlayback: true),
               ),
               // 左下比例尺寸胶囊（原型）+ 功能角标叠在其上
               Positioned(
@@ -8771,14 +8834,20 @@ class _GalleryPageState extends State<GalleryPage> {
                     if (widget.artistTestMode) (3, '画师 $_artistCount'),
                   ],
                   selected: _tab,
-                  onChanged: (v) => setState(() => _tab = v),
+                  onChanged: (v) => setState(() {
+                    _tab = v;
+                    _renderCount = 36;
+                  }),
                 ),
               ),
-              if (_headerCollapsed && !totallyEmpty)
-                Stack(children: [
+              ValueListenableBuilder<bool>(
+                valueListenable: _headerCollapsedN,
+                builder: (c, collapsed, _) =>
+                    (collapsed && !totallyEmpty)
+                        ? Stack(children: [
                   IconButton(
                     tooltip: '展开搜索与筛选',
-                    onPressed: () => setState(() => _headerCollapsed = false),
+                    onPressed: () => _headerCollapsed = false,
                     icon:
                         Icon(Icons.tune, color: _filterActive ? kBlue : kGray),
                   ),
@@ -8793,15 +8862,19 @@ class _GalleryPageState extends State<GalleryPage> {
                             color: kBlue, shape: BoxShape.circle),
                       ),
                     ),
-                ]),
+                          ])
+                        : const SizedBox.shrink(),
+              ),
             ]),
           ),
           // 空画廊时搜索/筛选收起不占位（截图对照）
-          AnimatedSize(
+          ValueListenableBuilder<bool>(
+            valueListenable: _headerCollapsedN,
+            builder: (c, collapsed, _) => AnimatedSize(
             duration: const Duration(milliseconds: 290),
             curve: AppMotion.ease,
             alignment: Alignment.topCenter,
-            child: (totallyEmpty || (_headerCollapsed && !_selecting))
+            child: (totallyEmpty || (collapsed && !_selecting))
                 ? const SizedBox(width: double.infinity, height: 6)
                 : Column(children: [
                     Padding(
@@ -8823,7 +8896,10 @@ class _GalleryPageState extends State<GalleryPage> {
                           ),
                           isDense: true,
                         ),
-                        onChanged: (v) => setState(() => _query = v.trim()),
+                        onChanged: (v) => setState(() {
+                          _query = v.trim();
+                          _renderCount = 36;
+                        }),
                       ),
                     ),
                     Padding(
@@ -8871,6 +8947,7 @@ class _GalleryPageState extends State<GalleryPage> {
                       ]),
                     ),
                   ]),
+            ),
           ),
           Expanded(
             child: list.isEmpty ? _emptyState() : _galleryMasonry(list),
@@ -9475,7 +9552,9 @@ class _ImageDetailPageState extends State<ImageDetailPage> {
                         child: ClipRRect(
                           borderRadius: BorderRadius.circular(20),
                           child: Image.file(File(e.path),
-                              fit: BoxFit.cover, cacheWidth: 1080),
+                              fit: BoxFit.cover,
+                              cacheWidth: 960,
+                              gaplessPlayback: true),
                         ),
                       ),
                     );

@@ -62,17 +62,20 @@ class BackgroundGen {
   static void update(String title, String text, {int progress = -1}) {
     if (!_running) return;
     final now = DateTime.now();
-    if (_lastUpdate != null &&
-        now.difference(_lastUpdate!).inMilliseconds < 800 &&
+    final last = _lastUpdate;
+    if (last != null &&
+        now.difference(last).inMilliseconds < 800 &&
         progress < 100) {
       return;
     }
     _lastUpdate = now;
-    _channel.invokeMethod<bool>('updateProgress', {
-      'title': title,
-      'text': text,
-      'progress': progress,
-    }).catchError((_) => false);
+    _channel
+        .invokeMethod<bool>('updateProgress', {
+          'title': title,
+          'text': text,
+          'progress': progress,
+        })
+        .then((_) {}, onError: (_) {});
   }
 
   /// 停止前台服务（生成结束/取消/失败都调）。

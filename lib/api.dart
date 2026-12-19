@@ -347,11 +347,24 @@ class NovelAiApi {
         });
       } catch (e) {
         final code = e is ApiException ? e.statusCode : null;
+        // 断连降级：零帧到达且失败很早（<6s，服务端尚未开始出图）时
+        // 自动降级非流式重试一次防丢图；已收到帧或耗时较长说明服务端
+        // 可能已生成并扣费，绝不重试防双扣。
+        final connDropped = e is HttpException ||
+            e is SocketException ||
+            e is TimeoutException;
         if (frames == 0 &&
             const [400, 404, 405, 415, 422].contains(code)) {
           AppLog.instance.warn(
               '生成', '流式接口拒绝 HTTP $code，自动降级非流式生成');
           parameters.remove('stream');
+        } else if (frames == 0 &&
+            connDropped &&
+            sw.elapsedMilliseconds < 6000) {
+          AppLog.instance.warn('生成',
+              '流式连接中断（零帧，${sw.elapsedMilliseconds}ms），1.5s 后自动降级非流式重试一次');
+          parameters.remove('stream');
+          await Future<void>.delayed(const Duration(milliseconds: 1500));
         } else {
           rethrow;
         }

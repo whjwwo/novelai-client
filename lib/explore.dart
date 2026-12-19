@@ -190,6 +190,9 @@ class _ExplorePageState extends State<ExplorePage> {
   bool _favDirtyInDetail = false;
   double _lastScrollOffset = 0;
   double _scrollAccum = 0; // 同方向累计位移，滞回防抖
+  // 分页渲染：列表越刷越长时只构建前段卡片，滚近底部再扩，
+  // 避免全量 Column 构建+网络图同时解码的长帧（进出/滚动卡顿主因）
+  int _renderCount = 40;
 
   String _source = 'danbooru';
   String _ratingMax = 'g';
@@ -314,6 +317,7 @@ class _ExplorePageState extends State<ExplorePage> {
       _page = sess.page;
       _posts = List.of(sess.posts);
       _favOnly = sess.favOnly;
+      _renderCount = sess.posts.length < 120 ? 120 : sess.posts.length;
       _queryBySource.addAll(sess.queryBySource);
       _search.text = _queryBySource[_source] ?? '';
     }
@@ -336,6 +340,13 @@ class _ExplorePageState extends State<ExplorePage> {
         } else if (_scrollAccum < -70 && _headerCollapsed.value) {
           _headerCollapsed.value = false;
           _scrollAccum = 0;
+        }
+      }
+      if (_scroll.position.pixels >
+          _scroll.position.maxScrollExtent - 1400) {
+        final total = _favOnly ? _favorites.length : _posts.length;
+        if (_renderCount < total) {
+          setState(() => _renderCount += 40);
         }
       }
       if (_scroll.position.pixels > _scroll.position.maxScrollExtent - 600 &&
@@ -1548,10 +1559,13 @@ class _ExplorePageState extends State<ExplorePage> {
               onAction: () => _manualSync(_source))
           : _emptyState(Icons.search_off, '没有结果', '换个 tag，或放宽分级再试试');
     }
-    // 两列瀑布流（按预估高度分配）
+    // 两列瀑布流（按预估高度分配），只渲染前 _renderCount 张
+    final render = shown.length > _renderCount
+        ? shown.sublist(0, _renderCount)
+        : shown;
     final cols = <List<BooruPost>>[[], []];
     final heights = [0.0, 0.0];
-    for (final p in shown) {
+    for (final p in render) {
       final i = heights[0] <= heights[1] ? 0 : 1;
       cols[i].add(p);
       heights[i] += p.aspect == 0 ? 1.3 : 1 / p.aspect;
@@ -1594,7 +1608,7 @@ class _ExplorePageState extends State<ExplorePage> {
                 borderRadius: BorderRadius.circular(14),
                 child: AspectRatio(
                   aspectRatio: p.aspect.clamp(0.4, 2.2),
-                  child: BooruImage(post: p, cacheWidth: 440),
+                  child: BooruImage(post: p, cacheWidth: 400),
                 ),
               ),
               Positioned(

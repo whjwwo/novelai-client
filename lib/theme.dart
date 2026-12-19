@@ -534,9 +534,12 @@ class _DragClosePanelState extends State<_DragClosePanel>
   }
 
   void _springBack() {
-    _anim = Tween<double>(begin: _dy.value, end: 0).animate(
+    final anim = Tween<double>(begin: _dy.value, end: 0).animate(
         CurvedAnimation(parent: _back, curve: AppMotion.fluidSpring));
-    _anim!.addListener(() => _dy.value = _anim!.value);
+    _anim = anim;
+    anim.addListener(() {
+      if (mounted && identical(_anim, anim)) _dy.value = anim.value;
+    });
     _back.forward(from: 0);
   }
 

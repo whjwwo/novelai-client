@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
@@ -29,6 +30,8 @@ class AppLog {
   final List<LogEntry> _entries = [];
   File? _file;
   bool _ready = false;
+  final List<String> _pendingLines = [];
+  Timer? _flushTimer;
 
   List<LogEntry> get entries => List.unmodifiable(_entries);
 
@@ -82,14 +85,23 @@ class AppLog {
         LogEntry(DateTime.now(), level, tag, maskSecrets(message));
     _entries.add(entry);
     _trim();
+    if (_file != null) {
+      // 批量落盘：800ms 合并追加，生成流式帧等高频日志不逐条写文件
+      _pendingLines.add(entry.line);
+      _flushTimer ??= Timer(const Duration(milliseconds: 800), _flush);
+    }
+  }
+
+  void _flush() {
+    _flushTimer = null;
     final f = _file;
-    if (f != null) {
-      // 追加写入；超限时偶尔全量重写修剪
-      f.writeAsString('${entry.line}\n', mode: FileMode.append).catchError(
-          (_) => f);
-      if (_entries.length >= _maxEntries && _entries.length % 100 == 0) {
-        f.writeAsString(exportText()).catchError((_) => f);
-      }
+    if (f == null || _pendingLines.isEmpty) return;
+    final text = '${_pendingLines.join('\n')}\n';
+    _pendingLines.clear();
+    if (_entries.length >= _maxEntries) {
+      f.writeAsString(exportText()).catchError((_) => f);
+    } else {
+      f.writeAsString(text, mode: FileMode.append).catchError((_) => f);
     }
   }
 
