@@ -1690,12 +1690,39 @@ class _ExplorePageState extends State<ExplorePage> {
     );
   }
 
-  /// 画师速测：把画师交给生图界面填入替换位，并带会话快照以便返回原位。
+  /// 画师速测：先带会话快照自动跳回主页，下一帧再填入替换位。
+  /// 顺序不能反：主页回调可能弹已测确认框，若在图库页未关时先调，
+  /// 随后的 popUntil 会把确认框一并关掉，填入被取消。
   void _testArtist(String artist, int detailIndex) {
     final cb = widget.onTestArtist;
     if (cb == null) return;
-    cb(artist, _snapshot(detailIndex));
+    final session = _snapshot(detailIndex);
     Navigator.of(context).popUntil((r) => r.isFirst);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      cb(artist, session);
+    });
+  }
+
+  /// 一键生图：先带会话快照自动跳回主页，下一帧再填入提示词并打开提示词页。
+  /// 此前主页先开提示词页、详情再连 pop 两次，pop 掉的是提示词页+详情，
+  /// 只剩图库列表，看起来就是没跳主页。
+  void _usePrompt(String prompt, int detailIndex) {
+    final session = _snapshot(detailIndex);
+    Navigator.of(context).popUntil((r) => r.isFirst);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      widget.onUsePrompt(prompt, session);
+    });
+  }
+
+  /// 图生图/精确参考同理：先回主页，下一帧再设参考并打开对应面板。
+  void _sendToHome(
+      Future<void> Function(Uint8List bytes, String name) cb,
+      Uint8List bytes,
+      String name) {
+    Navigator.of(context).popUntil((r) => r.isFirst);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      cb(bytes, name);
+    });
   }
 
   Future<void> _addToTray(BooruPost post, String artist) async {
@@ -1793,10 +1820,11 @@ class _ExplorePageState extends State<ExplorePage> {
             await _toggleFavorite(post, fromDetail: true);
             return _isFav(post);
           },
-          onUsePrompt: (prompt, detailIndex) =>
-              widget.onUsePrompt(prompt, _snapshot(detailIndex)),
-          onSendImg2Img: widget.onSendImg2Img,
-          onSendPrecise: widget.onSendPrecise,
+          onUsePrompt: _usePrompt,
+          onSendImg2Img: (bytes, name) async =>
+              _sendToHome(widget.onSendImg2Img, bytes, name),
+          onSendPrecise: (bytes, name) async =>
+              _sendToHome(widget.onSendPrecise, bytes, name),
           onTestArtist: (artist, detailIndex) =>
               _testArtist(artist, detailIndex),
           onAddToTray: _addToTray,
@@ -2257,14 +2285,12 @@ class _DetailBodyState extends State<_DetailBody> {
           : widget.post.fileUrl;
       final bytes = await widget.download(url);
       final name = '${widget.post.source}_${widget.post.id}.jpg';
+      // 回主页与开面板由图库页 _sendToHome 统一处理，这里不再 pop，
+      // 否则会把主页刚打开的面板关掉。
       if (precise) {
         await widget.onSendPrecise(bytes, name);
       } else {
         await widget.onSendImg2Img(bytes, name);
-      }
-      if (mounted) {
-        Navigator.pop(context); // 关详情
-        Navigator.pop(context); // 关图库回创作页
       }
     } catch (e) {
       _toast('$e');
@@ -2601,11 +2627,9 @@ class _DetailBodyState extends State<_DetailBody> {
               minimumSize: const Size.fromHeight(50),
               shape: RoundedRectangleBorder(
                   borderRadius: BorderRadius.circular(16))),
-          onPressed: () {
-            widget.onUsePrompt(_assemble());
-            Navigator.pop(context);
-            Navigator.pop(context);
-          },
+          // 自动跳主页由图库页 _usePrompt 处理（先 popUntil 回主页再填词），
+          // 这里不能再 pop，否则关掉的是主页刚打开的提示词页。
+          onPressed: () => widget.onUsePrompt(_assemble()),
           icon: const Icon(Icons.auto_awesome, size: 19),
           label: const Text('一键生图（填入提示词）',
               style: TextStyle(fontSize: 15, fontWeight: FontWeight.w600)),
