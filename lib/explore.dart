@@ -2271,7 +2271,7 @@ class _DetailBodyState extends State<_DetailBody> {
       if (_inclCopyright) ...p.copyrightTags,
       if (_inclMeta) ...p.metaTags,
     ];
-    // 去掉审查/分级标签（rating:explicit 等）：填入生图只会干扰出图，
+    // 去掉审查/分级标签（rating:explicit/questionable/sensitive/general 等）：
     // 无论藏在常规还是元数据标签里都不带入
     parts.removeWhere((t) => t.trim().toLowerCase().startsWith('rating:'));
     return parts.join(', ');
