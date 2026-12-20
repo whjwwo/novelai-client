@@ -291,6 +291,7 @@ class ExplorePage extends StatefulWidget {
   final ExploreSession? initialSession;
   // 已生成/测过的画师（normalized 名 -> 次数），标记避免重复测试浪费额度
   final Map<String, int> testedArtists;
+  final VoidCallback? onClose; // 保活模式关闭=隐藏不销毁，状态保留
   const ExplorePage({
     super.key,
     required this.onUsePrompt,
@@ -299,6 +300,7 @@ class ExplorePage extends StatefulWidget {
     this.onTestArtist,
     this.initialSession,
     this.testedArtists = const {},
+    this.onClose,
   });
   @override
   State<ExplorePage> createState() => _ExplorePageState();
@@ -1241,6 +1243,12 @@ class _ExplorePageState extends State<ExplorePage> {
     return Scaffold(
       backgroundColor: _kBg,
       appBar: AppBar(
+        leading: IconButton(
+          tooltip: '返回',
+          onPressed: () =>
+              widget.onClose?.call() ?? Navigator.pop(context),
+          icon: const Icon(Icons.arrow_back_ios_new, size: 19),
+        ),
         title: const Text('灵感图库',
             style: TextStyle(
                 fontSize: 21,

@@ -144,6 +144,12 @@ class AppSettings {
   /// 水苍玉看板娘：主页 Q 版陪伴小人 + 空状态/关于页展示。
   bool showMascot;
 
+  /// 启动时自动检查 GitHub 新版本（设置里可关/手动检查）。
+  bool autoCheckUpdate;
+
+  /// 上次已提示过的版本号，同一版本不反复弹窗。
+  String lastUpdatePromptVersion;
+
   /// 参数页记忆：模型 id（重启保留）。
   String genModel;
 
@@ -208,6 +214,8 @@ class AppSettings {
     this.notifyPermAsked = false,
     this.startupPermPrompted = false,
     this.showMascot = true,
+    this.autoCheckUpdate = true,
+    this.lastUpdatePromptVersion = '',
     this.genModel = 'nai-diffusion-5-full',
     this.genCfg = 5,
     this.genSampler = 'k_euler_ancestral',
@@ -256,6 +264,8 @@ class AppSettings {
     bool? notifyPermAsked,
     bool? startupPermPrompted,
     bool? showMascot,
+    bool? autoCheckUpdate,
+    String? lastUpdatePromptVersion,
     String? genModel,
     double? genCfg,
     String? genSampler,
@@ -303,6 +313,9 @@ class AppSettings {
       notifyPermAsked: notifyPermAsked ?? this.notifyPermAsked,
       startupPermPrompted: startupPermPrompted ?? this.startupPermPrompted,
       showMascot: showMascot ?? this.showMascot,
+      autoCheckUpdate: autoCheckUpdate ?? this.autoCheckUpdate,
+      lastUpdatePromptVersion:
+          lastUpdatePromptVersion ?? this.lastUpdatePromptVersion,
       genModel: genModel ?? this.genModel,
       genCfg: genCfg ?? this.genCfg,
       genSampler: genSampler ?? this.genSampler,
@@ -352,6 +365,8 @@ class AppSettings {
         'notifyPermAsked': notifyPermAsked,
         'startupPermPrompted': startupPermPrompted,
         'showMascot': showMascot,
+        'autoCheckUpdate': autoCheckUpdate,
+        'lastUpdatePromptVersion': lastUpdatePromptVersion,
         'genModel': genModel,
         'genCfg': genCfg,
         'genSampler': genSampler,
@@ -448,6 +463,11 @@ class AppSettings {
       // 旧版本升级用户已有设置文件：缺字段视为已提示，不在升级后弹窗
       startupPermPrompted: _parseBool(json['startupPermPrompted']) ?? true,
       showMascot: _parseBool(json['showMascot']) ?? defaults.showMascot,
+      autoCheckUpdate:
+          _parseBool(json['autoCheckUpdate']) ?? defaults.autoCheckUpdate,
+      lastUpdatePromptVersion: (json['lastUpdatePromptVersion'] is String)
+          ? json['lastUpdatePromptVersion'] as String
+          : defaults.lastUpdatePromptVersion,
       genModel: const [
         'nai-diffusion-5-full',
         'nai-diffusion-5-curated',

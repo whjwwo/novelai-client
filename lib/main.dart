@@ -42,6 +42,7 @@ import 'explore.dart';
 import 'refs.dart';
 import 'stats.dart';
 import 'tags.dart';
+import 'update_check.dart';
 
 import 'theme.dart';
 
@@ -67,7 +68,7 @@ void main() {
     PaintingBinding.instance.imageCache.maximumSizeBytes = 256 << 20;
     PaintingBinding.instance.imageCache.maximumSize = 600;
     await AppLog.instance.init();
-    AppLog.instance.info('启动', '水苍玉 v0.8.50 启动');
+    AppLog.instance.info('启动', '水苍玉 v0.8.51 启动');
     _startFrameMonitor();
     FlutterError.onError = (details) {
       AppLog.instance.error('异常',
@@ -656,7 +657,7 @@ class _SizePickerPanelState extends State<_SizePickerPanel> {
               child: const Text('当前图',
                   style: TextStyle(fontSize: 9.5, color: AppColors.ink2)),
             ),
-            const SizedBox(width: 6),
+            const SizedBox(width: 5),
           ],
           Text(s.note,
               style: TextStyle(
@@ -859,7 +860,12 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
   bool _fixedMode = false; // 固定标签开关
   bool _artistTestMode = false; // 画师测试开关
   List<({int start, int end, String text})> _fixedSegs = [];
-  ExploreSession? _exploreReturn; // 速测后返回图库原位的会话
+  // 画廊/灵感图库保活：页面常驻主页 Stack，隐藏切换不销毁，
+  // 滚动位置/筛选/已加载列表全保留，不再重载，也不用返回悬浮窗。
+  bool _galleryVisible = false;
+  bool _exploreVisible = false;
+  Widget? _galleryPageCache;
+  Widget? _explorePageCache;
   String? _lastTestedArtist;
   Map<String, int>? _testedCache;
   int _testedCacheKey = -1;
@@ -1170,6 +1176,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
         '已加载 ${AccountManager.instance.accounts.length} 个账号，当前「${AccountManager.instance.active?.name ?? '无'}」');
     _refreshAllSubs();
     _maybePromptStartupPermissions();
+    _maybeCheckUpdate();
   }
 
   /// 首次安装启动：中文说明用途后一次请求齐全运行时权限。
@@ -1206,6 +1213,102 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
       if (mounted && (r['notifications'] != true || r['media'] != true)) {
         _toast('有权限未授予，可在设置「后台生成」里补开');
       }
+    }
+  }
+
+  /// 启动自动检查更新：有新版弹窗，同一版本只提示一次。
+  Future<void> _maybeCheckUpdate() async {
+    if (!_settings.autoCheckUpdate) return;
+    await Future<void>.delayed(const Duration(milliseconds: 1600));
+    if (!mounted || _galleryVisible || _exploreVisible) return;
+    final info = await UpdateChecker.check();
+    if (!mounted || info == null) return;
+    if (info.version == _settings.lastUpdatePromptVersion) return;
+    _showUpdateDialog(info);
+  }
+
+  /// 设置里手动检查：无新版也给反馈。
+  Future<void> _manualCheckUpdate() async {
+    _toast('正在检查更新…');
+    final info = await UpdateChecker.check();
+    if (!mounted) return;
+    if (info == null) {
+      _toast('已是最新版 v$kAppVersion');
+      return;
+    }
+    _showUpdateDialog(info);
+  }
+
+  void _showUpdateDialog(ReleaseInfo info) {
+    final sizeMb = info.apkSize > 0
+        ? ' · ${(info.apkSize / 1048576).toStringAsFixed(1)} MB'
+        : '';
+    showDialog<void>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: Text('发现新版本 ${info.tag}'),
+        content: SingleChildScrollView(
+          child: Text(
+              '当前 v$kAppVersion$sizeMb\n\n${info.notes.isEmpty ? '更新内容见 GitHub Release。' : info.notes}'),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () async {
+              _settings.lastUpdatePromptVersion = info.version;
+              await SettingsStore.instance.save();
+              if (context.mounted) Navigator.pop(context);
+            },
+            child: const Text('稍后再说'),
+          ),
+          FilledButton(
+            style: FilledButton.styleFrom(backgroundColor: kBlue),
+            onPressed: () {
+              Navigator.pop(context);
+              _downloadAndInstall(info);
+            },
+            child: const Text('下载更新'),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Future<void> _downloadAndInstall(ReleaseInfo info) async {
+    final progress = ValueNotifier<double>(0);
+    showDialog<void>(
+      context: context,
+      barrierDismissible: false,
+      builder: (context) => AlertDialog(
+        title: Text('正在下载 ${info.tag}'),
+        content: ValueListenableBuilder<double>(
+          valueListenable: progress,
+          builder: (_, v, __) => Column(mainAxisSize: MainAxisSize.min, children: [
+            LinearProgressIndicator(
+                value: v > 0 ? v : null, color: kBlue),
+            const SizedBox(height: 12),
+            Text(v > 0 ? '${(v * 100).toStringAsFixed(0)}%' : '连接中…'),
+          ]),
+        ),
+      ),
+    );
+    try {
+      final apk = await UpdateChecker.download(info,
+          onProgress: (v) => progress.value = v);
+      if (!mounted) return;
+      Navigator.pop(context); // 关进度框
+      final r = await UpdateChecker.install(apk);
+      if (!mounted) return;
+      if (r == 'need_permission') {
+        _toast('已打开安装权限设置，允许后回来在设置里点「检查更新」即可安装');
+      } else if (r == 'error') {
+        _toast('调起安装失败，可到 GitHub Release 手动下载');
+      }
+    } catch (e) {
+      if (!mounted) return;
+      Navigator.pop(context);
+      _toast('下载失败：$e');
+    } finally {
+      progress.dispose();
     }
   }
 
@@ -1954,9 +2057,16 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     final img = _currentImage;
     return PopScope(
       // 沉浸模式下系统返回键先退出沉浸，永远有退路
-      canPop: !_immersive,
+      canPop: !_immersive && !_galleryVisible && !_exploreVisible,
       onPopInvokedWithResult: (didPop, _) {
-        if (!didPop) _exitImmersive('返回键');
+        if (didPop) return;
+        if (_exploreVisible) {
+          setState(() => _exploreVisible = false);
+        } else if (_galleryVisible) {
+          setState(() => _galleryVisible = false);
+        } else {
+          _exitImmersive('返回键');
+        }
       },
       child: Scaffold(
         body: Stack(
@@ -2190,46 +2300,24 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
             if (!_immersive && _settings.showMascot && !_funcOpen)
               Positioned(
                 right: 6,
-                bottom: _exploreReturn != null ? 192 : 146,
+                bottom: 132,
                 child: MascotCompanion(mood: _mascotMood),
               ),
-            if (!_immersive && _exploreReturn != null && !_funcOpen)
-              Positioned(
-                right: 16,
-                bottom: 150,
-                child: Frosted(
-                  blur: 8,
-                  color: const Color(0xE6FFFFFF),
-                  borderRadius: BorderRadius.circular(99),
-                  shadows: AppShadow.md,
-                  child: Row(mainAxisSize: MainAxisSize.min, children: [
-                    GestureDetector(
-                      onTap: () {
-                        final sess = _exploreReturn;
-                        setState(() => _exploreReturn = null);
-                        _openExplore(restore: sess);
-                      },
-                      child: const Padding(
-                        padding: EdgeInsets.fromLTRB(13, 9, 4, 9),
-                        child: Row(mainAxisSize: MainAxisSize.min, children: [
-                          Icon(Icons.explore_outlined, size: 16, color: kBlue),
-                          SizedBox(width: 6),
-                          Text('返回图库继续看',
-                              style: TextStyle(
-                                  fontSize: 12.5,
-                                  fontWeight: FontWeight.w600,
-                                  color: kInk)),
-                        ]),
-                      ),
-                    ),
-                    GestureDetector(
-                      onTap: () => setState(() => _exploreReturn = null),
-                      child: const Padding(
-                        padding: EdgeInsets.fromLTRB(2, 9, 10, 9),
-                        child: Icon(Icons.close, size: 14, color: kGray),
-                      ),
-                    ),
-                  ]),
+            // 保活层：首次打开才建，之后只切显隐，状态不丢不重载
+            if (_galleryPageCache != null)
+              Positioned.fill(
+                child: Offstage(
+                  offstage: !_galleryVisible,
+                  child: TickerMode(
+                      enabled: _galleryVisible, child: _galleryPageCache!),
+                ),
+              ),
+            if (_explorePageCache != null)
+              Positioned.fill(
+                child: Offstage(
+                  offstage: !_exploreVisible,
+                  child: TickerMode(
+                      enabled: _exploreVisible, child: _explorePageCache!),
                 ),
               ),
             if (_funcOpen) _funcOverlay(),
@@ -2443,7 +2531,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                       fontFeatures: [FontFeature.tabularFigures()]),
                 ),
                 if (_inQuota) ...[
-                  const SizedBox(width: 6),
+                  const SizedBox(width: 5),
                   _badge('额度内'),
                 ],
               ]),
@@ -2589,7 +2677,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                           borderRadius: BorderRadius.circular(99),
                         ),
                       ),
-                      const SizedBox(width: 6),
+                      const SizedBox(width: 5),
                       GestureDetector(
                         onTap: _cancelGenerate,
                         child: Container(
@@ -2735,7 +2823,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
   Widget _infoRow() {
     final img = _currentImage;
     return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 2),
+      padding: const EdgeInsets.fromLTRB(16, 4, 96, 0),
       child: Row(
         children: [
           if (img != null)
@@ -3083,14 +3171,14 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     // 第二行提示词/生成/灵感图库/画廊；旧左下角展开按钮退场。
     final trayCount = ArtistTrayStore.instance.items.value.length;
     return Padding(
-      padding: const EdgeInsets.fromLTRB(16, 4, 16, 12),
+      padding: const EdgeInsets.fromLTRB(14, 2, 14, 10),
       child: Frosted(
         blur: 8,
         color: AmbientTone.dock(tone),
         borderRadius: BorderRadius.circular(20),
         shadows: AppShadow.md,
         child: Container(
-          padding: const EdgeInsets.all(6),
+          padding: const EdgeInsets.fromLTRB(6, 6, 6, 6),
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
@@ -3102,18 +3190,18 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                           _img2img != null ? '图生图·用' : '图生图',
                           _openImg2ImgPanel,
                           active: _img2img != null)),
-                  const SizedBox(width: 6),
+                  const SizedBox(width: 5),
                   Expanded(
                       child: _toolButton(Icons.zoom_in, '超分',
                           () => _openUpscale(_currentImage))),
-                  const SizedBox(width: 6),
+                  const SizedBox(width: 5),
                   Expanded(
                       child: _toolButton(
                           Icons.palette_outlined,
                           trayCount == 0 ? '画师托盘' : '托盘×$trayCount',
                           _openArtistTray,
                           active: trayCount > 0)),
-                  const SizedBox(width: 6),
+                  const SizedBox(width: 5),
                   Expanded(
                       child: _toolButton(
                           _funcOpen ? Icons.close : Icons.more_horiz,
@@ -3122,19 +3210,19 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                           active: _funcOpen)),
                 ],
               ),
-              const SizedBox(height: 6),
+              const SizedBox(height: 5),
               Row(
                 children: [
                   Expanded(
                       child:
                           _dockButton(Icons.tune, '提示词', _openPromptSheet)),
-                  const SizedBox(width: 6),
-                  Expanded(flex: 3, child: _generateButton(height: 48)),
-                  const SizedBox(width: 6),
+                  const SizedBox(width: 5),
+                  Expanded(flex: 3, child: _generateButton(height: 46)),
+                  const SizedBox(width: 5),
                   Expanded(
                       child: _dockButton(
                           Icons.explore_outlined, '灵感图库', _openExplore)),
-                  const SizedBox(width: 6),
+                  const SizedBox(width: 5),
                   Expanded(
                       child: _dockButton(
                           Icons.photo_library_outlined, '画廊', _openGallery)),
@@ -3152,7 +3240,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     return GestureDetector(
       onTap: onTap,
       child: Container(
-        height: 44,
+        height: 40,
         decoration: BoxDecoration(
           color: active ? kBlue.withOpacity(0.13) : AppColors.fill,
           borderRadius: BorderRadius.circular(13),
@@ -3160,7 +3248,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
         child: Column(
           mainAxisAlignment: MainAxisAlignment.center,
           children: [
-            Icon(icon, size: 18, color: active ? kBlue : AppColors.ink2),
+            Icon(icon, size: 17, color: active ? kBlue : AppColors.ink2),
             const SizedBox(height: 2),
             Text(label,
                 maxLines: 1,
@@ -3180,7 +3268,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     return GestureDetector(
       onTap: onTap,
       child: Container(
-        height: 48,
+        height: 46,
         decoration: BoxDecoration(
           color: AppColors.fill,
           borderRadius: BorderRadius.circular(14),
@@ -3188,7 +3276,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
         child: Column(
           mainAxisAlignment: MainAxisAlignment.center,
           children: [
-            Icon(icon, size: 19, color: AppColors.ink2),
+            Icon(icon, size: 18, color: AppColors.ink2),
             const SizedBox(height: 3),
             Text(label,
                 style: const TextStyle(
@@ -3221,7 +3309,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
             child: Align(
               alignment: Alignment.bottomRight,
               child: Padding(
-                padding: const EdgeInsets.only(right: 16, bottom: 136),
+                padding: const EdgeInsets.only(right: 14, bottom: 122),
                 child: Column(
                   mainAxisSize: MainAxisSize.min,
                   crossAxisAlignment: CrossAxisAlignment.end,
@@ -3961,7 +4049,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
         // 类型四选项等宽整齐排列
         Row(children: [
           for (var t = 0; t < types.length; t++) ...[
-            if (t > 0) const SizedBox(width: 6),
+            if (t > 0) const SizedBox(width: 5),
             Expanded(
               child: GestureDetector(
                 onTap: (!isV5 && types[t].$1 == 'costume')
@@ -5114,7 +5202,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
             Row(children: [
               const Icon(Icons.push_pin_rounded,
                   size: 16, color: Color(0xFFD64F8C)),
-              const SizedBox(width: 6),
+              const SizedBox(width: 5),
               const Text('固定标签',
                   style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700)),
               const Spacer(),
@@ -5174,7 +5262,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                 style: TextButton.styleFrom(foregroundColor: kGray),
                 child: const Text('取消'),
               ),
-              const SizedBox(width: 6),
+              const SizedBox(width: 5),
               FilledButton(
                 onPressed: () => Navigator.pop(ctx, ctrl.text.trim()),
                 style: FilledButton.styleFrom(
@@ -5524,53 +5612,44 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     );
   }
 
-  void _openExplore({ExploreSession? restore}) {
-    final page = ExplorePage(
-          initialSession: restore,
-          testedArtists: _testedArtists(),
-          onTestArtist: (artist, session) {
-            setState(() => _exploreReturn = session);
-            _applyArtist(artist);
-          },
-          onUsePrompt: (prompt, session) {
-            // 一键生图与测画师一致：生成后出现「返回图库继续看」回原作品位置；
-            // 提示词含 artist: 时生成成功自动记录已测画师（见生成完成处）
-            setState(() {
-              _exploreReturn = session;
-              _applyExternalPrompt(prompt);
-            });
-            _saveIndex();
-            _toast('提示词已填入，打开提示词页确认');
-            _openPromptSheet();
-          },
-          onSendImg2Img: (bytes, name) async {
-            final path = await _saveRefBytes(bytes, name);
-            setState(() => _img2img = Img2ImgConfig(path: path));
-            _toast('已设为图生图参考');
-            _openImg2ImgPanel();
-          },
-          onSendPrecise: (bytes, name) async {
-            final path = await _saveRefBytes(bytes, name);
-            setState(() => _preciseRefs.add(PreciseRef(path: path)));
-            _toast('已加入精确参考');
-            _openPrecisePanel();
-          },
-        );
-    Navigator.push(
-      context,
-      // 返回图库原位用淡入过渡，避免与列表重建/图片解码叠加造成一顿卡顿
-      restore != null
-          ? PageRouteBuilder(
-              transitionDuration: const Duration(milliseconds: 240),
-              reverseTransitionDuration: const Duration(milliseconds: 200),
-              pageBuilder: (_, __, ___) => page,
-              transitionsBuilder: (_, anim, __, child) => FadeTransition(
-                opacity: CurvedAnimation(parent: anim, curve: Curves.easeOut),
-                child: child,
-              ),
-            )
-          : MaterialPageRoute(builder: (_) => page),
+  void _openExplore() {
+    // 保活：首次建页后常驻，之后只显隐，列表/滚动/详情位置全保留不重载
+    _explorePageCache ??= ExplorePage(
+      testedArtists: _testedArtists(),
+      onClose: () => setState(() => _exploreVisible = false),
+      onTestArtist: (artist, session) {
+        setState(() => _exploreVisible = false);
+        _applyArtist(artist);
+      },
+      onUsePrompt: (prompt, session) {
+        setState(() {
+          _exploreVisible = false;
+          _applyExternalPrompt(prompt);
+        });
+        _saveIndex();
+        _toast('提示词已填入，打开提示词页确认');
+        _openPromptSheet();
+      },
+      onSendImg2Img: (bytes, name) async {
+        final path = await _saveRefBytes(bytes, name);
+        setState(() {
+          _exploreVisible = false;
+          _img2img = Img2ImgConfig(path: path);
+        });
+        _toast('已设为图生图参考');
+        _openImg2ImgPanel();
+      },
+      onSendPrecise: (bytes, name) async {
+        final path = await _saveRefBytes(bytes, name);
+        setState(() {
+          _exploreVisible = false;
+          _preciseRefs.add(PreciseRef(path: path));
+        });
+        _toast('已加入精确参考');
+        _openPrecisePanel();
+      },
     );
+    setState(() => _exploreVisible = true);
   }
 
   /// 从相册导入图片入库；PNG 若带 NovelAI 元数据（tEXt/iTXt Comment JSON）
@@ -5696,63 +5775,61 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     }
   }
 
-  Future<void> _openGallery() async {
-    final result = await Navigator.push<GenImage>(
-      context,
-      MaterialPageRoute(
-        builder: (context) => GalleryPage(
-          images: _images,
-          artistTestMode: _artistTestMode,
-          testedArtistCount: _testedArtists().length,
-          onImport: _importToGallery,
-          onRegenerate: (img) {
-            setState(() {
-              _prompt.text = img.prompt;
-              _uc.text = img.uc;
-              _charPrompt.text = img.charPrompt;
-              _seed = img.seed;
-              _seedLocked = true;
-              _width = img.width;
-              _height = img.height;
-            });
-            _persistParams();
-            _saveIndex();
-            _generate();
-          },
-          onImg2Img: (img) {
-            setState(() => _img2img = Img2ImgConfig(path: img.path));
-            _openImg2ImgPanel();
-          },
-          onUpscale: (img) => _openUpscale(img),
-          onInpaint: (img) => _openInpaint(img),
-          onChanged: () {
-            _saveIndex();
-            if (mounted) setState(() {});
-          },
-          onReuse: (img) {
-            setState(() {
-              _prompt.text = img.prompt;
-              _uc.text = img.uc;
-              _charPrompt.text = img.charPrompt;
-              _seed = img.seed;
-              _seedLocked = true;
-              _width = img.width;
-              _height = img.height;
-              final idx = _images.indexOf(img);
-              if (idx >= 0) _current = idx;
-            });
-            _persistParams();
-            _saveIndex();
-            _toast('已复用提示词并锁定种子');
-          },
-        ),
-      ),
+  void _openGallery() {
+    // 保活：首次建页后常驻，之后只显隐，筛选/滚动/多选状态全保留不重载
+    _galleryPageCache ??= GalleryPage(
+      images: _images,
+      artistTestMode: _artistTestMode,
+      testedArtistCount: _testedArtists().length,
+      onClose: () => setState(() => _galleryVisible = false),
+      onImport: _importToGallery,
+      onRegenerate: (img) {
+        setState(() {
+          _galleryVisible = false;
+          _prompt.text = img.prompt;
+          _uc.text = img.uc;
+          _charPrompt.text = img.charPrompt;
+          _seed = img.seed;
+          _seedLocked = true;
+          _width = img.width;
+          _height = img.height;
+        });
+        _persistParams();
+        _saveIndex();
+        _generate();
+      },
+      onImg2Img: (img) {
+        setState(() {
+          _galleryVisible = false;
+          _img2img = Img2ImgConfig(path: img.path);
+        });
+        _openImg2ImgPanel();
+      },
+      onUpscale: (img) => _openUpscale(img),
+      onInpaint: (img) => _openInpaint(img),
+      onChanged: () {
+        _saveIndex();
+        if (mounted) setState(() {});
+      },
+      onReuse: (img) {
+        setState(() {
+          _galleryVisible = false;
+          _prompt.text = img.prompt;
+          _uc.text = img.uc;
+          _charPrompt.text = img.charPrompt;
+          _seed = img.seed;
+          _seedLocked = true;
+          _width = img.width;
+          _height = img.height;
+          final idx = _images.indexOf(img);
+          if (idx >= 0) _current = idx;
+        });
+        _persistParams();
+        _saveIndex();
+        _toast('已复用提示词并锁定种子');
+      },
     );
-    if (result != null && mounted) {
-      final idx = _images.indexOf(result);
-      if (idx >= 0) _selectImage(idx);
-    }
-    if (mounted) setState(() {});
+    setState(() => _galleryVisible = true);
   }
 
   void _openPromptSheet() {
@@ -6059,7 +6136,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                                               scrollDirection: Axis.horizontal,
                                               itemCount: _fixedSegs.length,
                                               separatorBuilder: (_, __) =>
-                                                  const SizedBox(width: 6),
+                                                  const SizedBox(width: 5),
                                               itemBuilder: (_, i) {
                                                 final seg = _fixedSegs[i];
                                                 final chip = Container(
@@ -6991,7 +7068,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
             Text(_seedLocked ? '已锁定' : '未锁定',
                 style: TextStyle(
                     fontSize: 12, color: _seedLocked ? kBlue : kGray)),
-            const SizedBox(width: 6),
+            const SizedBox(width: 5),
             IosSwitch(
               compact: true,
               value: _seedLocked,
@@ -8385,6 +8462,31 @@ class _SettingsPageState extends State<SettingsPage> with WidgetsBindingObserver
                       MaterialPageRoute(builder: (_) => const LogPage())),
                 ),
               ]),
+          _section('版本更新',
+              innerPadding: const EdgeInsets.fromLTRB(16, 6, 16, 6),
+              children: [
+                SettingSwitchRow(
+                  title: '启动时自动检查更新',
+                  subtitle: '有新版弹窗提示，同一版本只提示一次',
+                  value: _settings.autoCheckUpdate,
+                  onChanged: (v) {
+                    _settings.autoCheckUpdate = v;
+                    _saveSettings();
+                    setState(() {});
+                  },
+                ),
+                settingDivider,
+                ListTile(
+                  contentPadding: EdgeInsets.zero,
+                  leading: const Icon(Icons.system_update_outlined,
+                      color: kBlue),
+                  title: const Text('检查更新', style: TextStyle(fontSize: 15)),
+                  subtitle: const Text('当前 v$kAppVersion · 从 GitHub Release 下载安装',
+                      style: TextStyle(fontSize: 12, color: kGray)),
+                  trailing: const Icon(Icons.chevron_right, color: kGray),
+                  onTap: _manualCheckUpdate,
+                ),
+              ]),
           _section('关于',
               innerPadding: const EdgeInsets.fromLTRB(16, 14, 16, 14),
               children: [
@@ -8394,7 +8496,7 @@ class _SettingsPageState extends State<SettingsPage> with WidgetsBindingObserver
                 ],
                 const ListTile(
                   contentPadding: EdgeInsets.zero,
-                  title: Text('水苍玉 v0.8.50'),
+                  title: Text('水苍玉 v0.8.51'),
                   subtitle: Text(
                       '仓库：github.com/whjwwo/novelai-client\n数据源致谢：ffdkj Danbooru 中英对照表（MIT）、amenorira danbooru-tags-data-zh 中文标签库、mozillazg pinyin-data 拼音数据、skywind3000 ECDICT 英汉词典、AgIzT NovelAI-Tag 法典（用户自行下载）、Danbooru、Gelbooru'),
                 ),
@@ -8414,6 +8516,7 @@ class GalleryPage extends StatefulWidget {
   final void Function(GenImage img) onUpscale;
   final void Function(GenImage img) onInpaint;
   final Future<bool> Function() onImport;
+  final VoidCallback? onClose; // 保活模式关闭=隐藏不销毁
   final bool artistTestMode; // 画师测试开启时显示「画师」分页
   final int testedArtistCount; // 已测试画师数量
   const GalleryPage({
@@ -8426,6 +8529,7 @@ class GalleryPage extends StatefulWidget {
     required this.onUpscale,
     required this.onInpaint,
     required this.onImport,
+    this.onClose,
     this.artistTestMode = false,
     this.testedArtistCount = 0,
   });
@@ -8896,7 +9000,7 @@ class _GalleryPageState extends State<GalleryPage> {
                         fontWeight: FontWeight.w600)),
               ),
               GestureDetector(
-                onTap: () => Navigator.pop(context),
+                onTap: () => widget.onClose?.call() ?? Navigator.pop(context),
                 child: Container(
                   width: 38,
                   height: 38,
@@ -9189,17 +9293,14 @@ class _GalleryPageState extends State<GalleryPage> {
             if (mounted) setState(() {});
           },
           onReuse: (im) {
-            Navigator.pop(context); // 关详情
-            Navigator.pop(context); // 关画廊
+            Navigator.pop(context); // 关详情（画廊保活层由回调隐藏）
             widget.onReuse(im);
           },
           onRegenerate: (im) {
             Navigator.pop(context);
-            Navigator.pop(context);
             widget.onRegenerate(im);
           },
           onImg2Img: (im) {
-            Navigator.pop(context);
             Navigator.pop(context);
             widget.onImg2Img(im);
           },

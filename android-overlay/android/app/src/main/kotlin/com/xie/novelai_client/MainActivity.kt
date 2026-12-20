@@ -20,6 +20,7 @@ import androidx.core.app.NotificationManagerCompat
 import android.view.Display
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
+import androidx.core.content.FileProvider
 import java.io.File
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
@@ -124,6 +125,7 @@ class MainActivity : FlutterActivity() {
                 }
             }
         registerBackgroundChannel(flutterEngine)
+        registerUpdateChannel(flutterEngine)
         // 启动默认开启高刷新率；Dart 设置加载后会按用户开关再校准一次。
         applyRefreshRate(true)
     }
@@ -134,6 +136,54 @@ class MainActivity : FlutterActivity() {
      * 首次开启后台生成/首次生成时调用 requestNotificationPermission 主动申请；
      * 被拒绝后设置页可经 openNotificationSettings 跳系统设置开启。
      */
+
+    /**
+     * 版本更新通道（v0.8.51）：把下载好的 APK 交给系统安装器。
+     * Android 8+ 未授权「安装未知应用」时跳系统设置页，返回 need_permission，
+     * Dart 侧提示用户授权后回来再点检查更新（APK 已下载不重下）。
+     */
+    private fun registerUpdateChannel(flutterEngine: FlutterEngine) {
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "novelai_client/update")
+            .setMethodCallHandler { call, result ->
+                when (call.method) {
+                    "installApk" -> {
+                        val path = call.argument<String>("path") ?: ""
+                        try {
+                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
+                                !packageManager.canRequestPackageInstalls()
+                            ) {
+                                startActivity(
+                                    Intent(
+                                        Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                                        Uri.parse("package:$packageName")
+                                    )
+                                )
+                                result.success("need_permission")
+                            } else {
+                                val uri = FileProvider.getUriForFile(
+                                    this, "$packageName.fileprovider", File(path)
+                                )
+                                startActivity(
+                                    Intent(Intent.ACTION_VIEW).apply {
+                                        setDataAndType(
+                                            uri,
+                                            "application/vnd.android.package-archive"
+                                        )
+                                        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                    }
+                                )
+                                result.success("ok")
+                            }
+                        } catch (e: Exception) {
+                            result.error("INSTALL_FAILED", e.message, null)
+                        }
+                    }
+                    else -> result.notImplemented()
+                }
+            }
+    }
+
     private fun registerBackgroundChannel(flutterEngine: FlutterEngine) {
         GenerationService.ensureChannels(applicationContext)
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "novelai_client/background")

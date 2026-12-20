@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<paths>
+    <!-- 更新 APK 下载目录：外部文件目录 updates/（Dart getExternalStorageDirectory） -->
+    <external-files-path name="updates" path="updates/" />
+    <files-path name="app_updates" path="../app_flutter/updates/" />
+    <cache-path name="cache_updates" path="updates/" />
+</paths>
