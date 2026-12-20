@@ -210,7 +210,7 @@ class _MascotCompanionState extends State<MascotCompanion>
   void initState() {
     super.initState();
     // 开场只轻轻说一句闲话，深夜也不一上来就催睡
-    _showBubble(_nextIdleLine(), const Duration(milliseconds: 3600));
+    _showBubble(_nextIdleLine(), const Duration(milliseconds: 2400));
     _scheduleIdleBubble();
     _scheduleAct();
   }
@@ -221,9 +221,9 @@ class _MascotCompanionState extends State<MascotCompanion>
     if (old.mood != widget.mood) {
       final hold = switch (widget.mood) {
         MascotMood.done || MascotMood.fail =>
-          const Duration(milliseconds: 3500),
+          const Duration(milliseconds: 2600),
         MascotMood.generating || MascotMood.upscale =>
-          const Duration(seconds: 4),
+          const Duration(milliseconds: 2600),
         // 回到闲时/深夜不立刻说话，避免「夜深了」常驻感
         _ => Duration.zero,
       };
@@ -247,8 +247,8 @@ class _MascotCompanionState extends State<MascotCompanion>
 
   void _scheduleIdleBubble() {
     _idleTimer?.cancel();
-    // 闲时 32–52 秒随机说一句，停留 3.6 秒必消失，不刷屏
-    final gap = 32 + _random.nextInt(21);
+    // 闲时 45–75 秒随机说一句，停留 2.4 秒必消失，不刷屏不遮图
+    final gap = 45 + _random.nextInt(31);
     _idleTimer = Timer(Duration(seconds: gap), () {
       if (!mounted) return;
       if (_isIdle && _bubble == null) {
@@ -259,9 +259,9 @@ class _MascotCompanionState extends State<MascotCompanion>
               _nightBubbleCount % 4 == 0
                   ? MascotMood.night.bubble
                   : _nextIdleLine(),
-              const Duration(milliseconds: 3600));
+              const Duration(milliseconds: 2400));
         } else {
-          _showBubble(_nextIdleLine(), const Duration(milliseconds: 3600));
+          _showBubble(_nextIdleLine(), const Duration(milliseconds: 2400));
         }
       }
       _scheduleIdleBubble();
@@ -285,7 +285,7 @@ class _MascotCompanionState extends State<MascotCompanion>
         // 带台词的动作偶尔配一句气泡（约三成），其余安静地动
         final line = next.line;
         if (line != null && _bubble == null && _random.nextInt(10) < 3) {
-          _showBubble(line, const Duration(milliseconds: 3000));
+          _showBubble(line, const Duration(milliseconds: 2200));
         }
       }
       _scheduleAct();
@@ -337,11 +337,11 @@ class _MascotCompanionState extends State<MascotCompanion>
     if (_tapStreak >= 5) {
       _tapKind = 3;
       _tapAsset = MascotMood.fail.asset;
-      _showBubble('别戳啦，我躲起来了…', const Duration(milliseconds: 3200));
+      _showBubble('别戳啦，我躲起来了…', const Duration(milliseconds: 2400));
     } else if (_tapStreak >= 3) {
       _tapKind = 3;
       _tapAsset = MascotMood.fail.asset;
-      _showBubble('好痒，别戳啦', const Duration(milliseconds: 3000));
+      _showBubble('好痒，别戳啦', const Duration(milliseconds: 2200));
     } else {
       _tapKind = _random.nextInt(5);
       _tapAsset = switch (_tapKind) {
@@ -357,7 +357,7 @@ class _MascotCompanionState extends State<MascotCompanion>
       };
       _showBubble(
           _isIdle ? line : widget.mood.bubble,
-          const Duration(milliseconds: 3000));
+          const Duration(milliseconds: 2200));
     }
     setState(() {});
     _tapAnim.forward(from: 0);
@@ -522,8 +522,8 @@ class _MascotCompanionState extends State<MascotCompanion>
         behavior: HitTestBehavior.opaque,
         onTap: _onTap,
         child: SizedBox(
-          width: 132,
-          height: 168,
+          width: 108,
+          height: 132,
           child: Stack(
             clipBehavior: Clip.none,
             children: [
@@ -547,17 +547,17 @@ class _MascotCompanionState extends State<MascotCompanion>
                     child: Image.asset(
                       _asset,
                       key: ValueKey(_asset),
-                      height: 122,
+                      height: 88,
                       fit: BoxFit.contain,
-                      cacheHeight: 366,
+                      cacheHeight: 264,
                     ),
                   ),
                 ),
               ),
               if (_bubble case final bubble?)
                 Positioned(
-                  right: 40,
-                  top: 0,
+                  right: 0,
+                  bottom: 90,
                   child: _DropletBubble(
                     key: ValueKey(_bubbleSeq),
                     text: bubble,
@@ -628,25 +628,25 @@ class _DropletBubbleState extends State<_DropletBubble>
   /// 状态色调：(底色, 描边, 文字, 水滴/涟漪色)
   (Color, Color, Color, Color) get _tone => switch (widget.mood) {
         MascotMood.done => (
-            const Color(0xF2EAF4FB),
+            const Color(0xD9EAF4FB),
             const Color(0xFFB9D9EE),
             const Color(0xFF2C5A75),
             const Color(0xFF7FB6D9),
           ),
         MascotMood.fail => (
-            const Color(0xF2F7F1EA),
+            const Color(0xD9F7F1EA),
             const Color(0xFFE4D5C4),
             const Color(0xFF6B5847),
             const Color(0xFFC9AE93),
           ),
         MascotMood.night => (
-            const Color(0xF2E9EFF5),
+            const Color(0xD9E9EFF5),
             const Color(0xFFC3D2E2),
             const Color(0xFF44586E),
             const Color(0xFF93AEC9),
           ),
         _ => (
-            const Color(0xF2FFFFFF),
+            const Color(0xD9FFFFFF),
             const Color(0xFFD8E6EA),
             const Color(0xFF33565F),
             const Color(0xFF8FC3CC),
@@ -704,9 +704,9 @@ class _DropletBubbleState extends State<_DropletBubble>
                       clipBehavior: Clip.none,
                       children: [
                         Container(
-                          constraints: const BoxConstraints(maxWidth: 122),
+                          constraints: const BoxConstraints(maxWidth: 98),
                           padding: const EdgeInsets.symmetric(
-                              horizontal: 11, vertical: 8),
+                              horizontal: 9, vertical: 6),
                           decoration: BoxDecoration(
                             color: bg,
                             borderRadius: const BorderRadius.only(
@@ -719,7 +719,7 @@ class _DropletBubbleState extends State<_DropletBubble>
                             boxShadow: [
                               BoxShadow(
                                 color: drop.withValues(alpha: 0.22),
-                                blurRadius: 16,
+                                blurRadius: 10,
                                 offset: const Offset(0, 6),
                               ),
                             ],
@@ -731,7 +731,7 @@ class _DropletBubbleState extends State<_DropletBubble>
                                   TextSpan(
                                     text: chars[i],
                                     style: TextStyle(
-                                      fontSize: 11.5,
+                                      fontSize: 10.5,
                                       height: 1.35,
                                       fontWeight: FontWeight.w600,
                                       color: fg.withValues(
@@ -991,7 +991,7 @@ class MascotAvatar extends StatelessWidget {
         border: Border.all(color: const Color(0xFFBFD9DE), width: 1.2),
         boxShadow: const [
           BoxShadow(
-              color: Color(0x1F4F7F83), blurRadius: 16, offset: Offset(0, 6)),
+              color: Color(0x1F4F7F83), blurRadius: 10, offset: Offset(0, 6)),
         ],
       ),
       child: ClipOval(

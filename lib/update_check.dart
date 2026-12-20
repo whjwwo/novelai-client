@@ -7,7 +7,7 @@ import 'package:path_provider/path_provider.dart';
 import 'app_log.dart';
 
 /// 当前版本（与 pubspec.yaml 同步，发布时一起改）。
-const String kAppVersion = '0.8.53'; // 必须与 pubspec.yaml version 同步
+const String kAppVersion = '0.8.54'; // 必须与 pubspec.yaml version 同步
 
 class ReleaseInfo {
   final String tag; // v0.8.52
@@ -16,6 +16,7 @@ class ReleaseInfo {
   final String apkUrl;
   final String apkName;
   final int apkSize;
+  final bool prerelease;
   const ReleaseInfo({
     required this.tag,
     required this.version,
@@ -23,6 +24,7 @@ class ReleaseInfo {
     required this.apkUrl,
     required this.apkName,
     required this.apkSize,
+    this.prerelease = false,
   });
 }
 
@@ -39,8 +41,10 @@ class UpdateCheckResult {
 /// 只查公开仓库 whjwwo/novelai-client 的 latest release，不带任何凭据。
 class UpdateChecker {
   static const _channel = MethodChannel('novelai_client/update');
-  static const _api =
+  static const _apiLatest =
       'https://api.github.com/repos/whjwwo/novelai-client/releases/latest';
+  static const _apiList =
+      'https://api.github.com/repos/whjwwo/novelai-client/releases?per_page=10';
 
   static List<int> _parse(String v) => v
       .replaceFirst(RegExp(r'^v'), '')
@@ -59,15 +63,16 @@ class UpdateChecker {
   }
 
   /// 兼容旧调用：只取新版信息。
-  static Future<ReleaseInfo?> check() async => (await checkDetailed()).info;
+  static Future<ReleaseInfo?> check({bool preview = true}) async =>
+      (await checkDetailed(preview: preview)).info;
 
   /// 查最新版并区分状态：失败/新版附件未上传不能误报「已是最新版」，
   /// 发布流程先发 Release 后补 APK 时尤其如此，调用方应稍后重试。
-  static Future<UpdateCheckResult> checkDetailed() async {
+  static Future<UpdateCheckResult> checkDetailed({bool preview = true}) async {
     final client = HttpClient()
       ..connectionTimeout = const Duration(seconds: 12);
     try {
-      final req = await client.getUrl(Uri.parse(_api));
+      final req = await client.getUrl(Uri.parse(preview ? _apiList : _apiLatest));
       req.headers.set(HttpHeaders.acceptHeader, 'application/vnd.github+json');
       req.headers.set(HttpHeaders.userAgentHeader, 'shuicangyu/$kAppVersion');
       final resp = await req.close();
@@ -76,7 +81,25 @@ class UpdateChecker {
         return const UpdateCheckResult(UpdateCheckStatus.failed);
       }
       final body = await resp.transform(utf8.decoder).join();
-      final json = jsonDecode(body) as Map<String, dynamic>;
+      final decoded = jsonDecode(body);
+      // 预览通道：列表含 prerelease，取版本号最高的一条；正式通道 latest 已排除 prerelease。
+      Map<String, dynamic> json;
+      if (decoded is List) {
+        final items = decoded.whereType<Map<String, dynamic>>().where((e) =>
+            e['draft'] != true &&
+            ((e['tag_name'] ?? '') as String).isNotEmpty).toList()
+          ..sort((a, b) => isNewer(
+                  (a['tag_name'] as String).replaceFirst(RegExp(r'^v'), ''),
+                  (b['tag_name'] as String).replaceFirst(RegExp(r'^v'), ''))
+              ? -1
+              : 1);
+        if (items.isEmpty) {
+          return const UpdateCheckResult(UpdateCheckStatus.failed);
+        }
+        json = items.first;
+      } else {
+        json = decoded as Map<String, dynamic>;
+      }
       final tag = (json['tag_name'] ?? '') as String;
       final version = tag.replaceFirst(RegExp(r'^v'), '');
       if (version.isEmpty || !isNewer(version, kAppVersion)) {
@@ -104,6 +127,7 @@ class UpdateChecker {
         apkUrl: (apk['browser_download_url'] ?? '') as String,
         apkName: (apk['name'] ?? 'app-release-$tag.apk') as String,
         apkSize: (apk['size'] as num?)?.toInt() ?? 0,
+        prerelease: json['prerelease'] == true,
       ));
     } catch (e) {
       AppLog.instance.warn('更新', '检查异常：$e');

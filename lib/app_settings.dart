@@ -147,6 +147,9 @@ class AppSettings {
   /// 启动时自动检查 GitHub 新版本（设置里可关/手动检查）。
   bool autoCheckUpdate;
 
+  /// 更新通道：true 预览版（默认，含 prerelease）/ false 仅正式版。
+  bool previewUpdate;
+
   /// 上次已提示过的版本号，同一版本不反复弹窗。
   String lastUpdatePromptVersion;
 
@@ -215,6 +218,7 @@ class AppSettings {
     this.startupPermPrompted = false,
     this.showMascot = true,
     this.autoCheckUpdate = true,
+    this.previewUpdate = true,
     this.lastUpdatePromptVersion = '',
     this.genModel = 'nai-diffusion-5-full',
     this.genCfg = 5,
@@ -265,6 +269,7 @@ class AppSettings {
     bool? startupPermPrompted,
     bool? showMascot,
     bool? autoCheckUpdate,
+    bool? previewUpdate,
     String? lastUpdatePromptVersion,
     String? genModel,
     double? genCfg,
@@ -314,6 +319,7 @@ class AppSettings {
       startupPermPrompted: startupPermPrompted ?? this.startupPermPrompted,
       showMascot: showMascot ?? this.showMascot,
       autoCheckUpdate: autoCheckUpdate ?? this.autoCheckUpdate,
+      previewUpdate: previewUpdate ?? this.previewUpdate,
       lastUpdatePromptVersion:
           lastUpdatePromptVersion ?? this.lastUpdatePromptVersion,
       genModel: genModel ?? this.genModel,
@@ -366,6 +372,7 @@ class AppSettings {
         'startupPermPrompted': startupPermPrompted,
         'showMascot': showMascot,
         'autoCheckUpdate': autoCheckUpdate,
+        'previewUpdate': previewUpdate,
         'lastUpdatePromptVersion': lastUpdatePromptVersion,
         'genModel': genModel,
         'genCfg': genCfg,
@@ -465,6 +472,8 @@ class AppSettings {
       showMascot: _parseBool(json['showMascot']) ?? defaults.showMascot,
       autoCheckUpdate:
           _parseBool(json['autoCheckUpdate']) ?? defaults.autoCheckUpdate,
+      previewUpdate:
+          _parseBool(json['previewUpdate']) ?? defaults.previewUpdate,
       lastUpdatePromptVersion: (json['lastUpdatePromptVersion'] is String)
           ? json['lastUpdatePromptVersion'] as String
           : defaults.lastUpdatePromptVersion,

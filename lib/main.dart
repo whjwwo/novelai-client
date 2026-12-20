@@ -405,7 +405,7 @@ class _ModelPickerPanelState extends State<_ModelPickerPanel> {
         duration: const Duration(milliseconds: 180),
         curve: AppMotion.ease,
         height: _rowH,
-        padding: const EdgeInsets.symmetric(horizontal: 10),
+        padding: const EdgeInsets.symmetric(horizontal: 12),
         decoration: BoxDecoration(
           color: highlighted
               ? AppColors.blue.withOpacity(previewing ? 0.14 : 0.08)
@@ -415,10 +415,12 @@ class _ModelPickerPanelState extends State<_ModelPickerPanel> {
         child: Row(children: [
           Expanded(
             child: Column(
-              crossAxisAlignment: CrossAxisAlignment.end,
+              crossAxisAlignment: CrossAxisAlignment.start,
               mainAxisAlignment: MainAxisAlignment.center,
               children: [
                 Text(m.label,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
                     style: TextStyle(
                         fontSize: 15,
                         fontWeight: FontWeight.w600,
@@ -427,11 +429,14 @@ class _ModelPickerPanelState extends State<_ModelPickerPanel> {
                             highlighted ? AppColors.blueDeep : AppColors.ink)),
                 const SizedBox(height: 2),
                 Text(m.note,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
                     style:
                         const TextStyle(fontSize: 11.5, color: AppColors.ink2)),
               ],
             ),
           ),
+          const SizedBox(width: 10),
           AnimatedScale(
             scale: selected ? 1 : 0.6,
             duration: const Duration(milliseconds: 220),
@@ -538,7 +543,7 @@ class _SizePickerPanelState extends State<_SizePickerPanel> {
             Padding(
               padding: const EdgeInsets.fromLTRB(10, 0, 10, 6),
               child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.end,
+                  crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     const Text('生成分辨率',
                         style: TextStyle(
@@ -1230,7 +1235,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
       if (attempt < 30) _maybeCheckUpdate(attempt: attempt + 1);
       return;
     }
-    final result = await UpdateChecker.checkDetailed();
+    final result = await UpdateChecker.checkDetailed(preview: _settings.previewUpdate);
     if (!mounted) return;
     switch (result.status) {
       case UpdateCheckStatus.updateAvailable:
@@ -1248,7 +1253,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
   /// 设置里手动检查：任何结果都有明确反馈。
   Future<void> _manualCheckUpdate() async {
     _toast('正在检查更新…');
-    final result = await UpdateChecker.checkDetailed();
+    final result = await UpdateChecker.checkDetailed(preview: _settings.previewUpdate);
     if (!mounted) return;
     switch (result.status) {
       case UpdateCheckStatus.updateAvailable:
@@ -1271,7 +1276,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     showDialog<void>(
       context: context,
       builder: (context) => AlertDialog(
-        title: Text('发现新版本 ${info.tag}'),
+        title: Text('发现新版本 ${info.tag}${info.prerelease ? '（预览版）' : ''}'),
         content: SingleChildScrollView(
           child: Text(
               '当前 v$kAppVersion$sizeMb\n\n${info.notes.isEmpty ? '更新内容见 GitHub Release。' : info.notes}'),
@@ -7295,7 +7300,7 @@ class _SettingsPageState extends State<SettingsPage> with WidgetsBindingObserver
 
   Future<void> _manualCheckUpdate() async {
     showTopToast(context, '正在检查更新…');
-    final result = await UpdateChecker.checkDetailed();
+    final result = await UpdateChecker.checkDetailed(preview: _settings.previewUpdate);
     if (!mounted) return;
     if (result.status != UpdateCheckStatus.updateAvailable) {
       showTopToast(
@@ -7315,7 +7320,7 @@ class _SettingsPageState extends State<SettingsPage> with WidgetsBindingObserver
     showDialog<void>(
       context: context,
       builder: (context) => AlertDialog(
-        title: Text('发现新版本 ${info.tag}'),
+        title: Text('发现新版本 ${info.tag}${info.prerelease ? '（预览版）' : ''}'),
         content: SingleChildScrollView(
           child: Text(
               '当前 v$kAppVersion$sizeMb\n\n${info.notes.isEmpty ? '更新内容见 GitHub Release。' : info.notes}'),
@@ -8592,6 +8597,17 @@ class _SettingsPageState extends State<SettingsPage> with WidgetsBindingObserver
                   value: _settings.autoCheckUpdate,
                   onChanged: (v) {
                     _settings.autoCheckUpdate = v;
+                    _saveSettings();
+                    setState(() {});
+                  },
+                ),
+                settingDivider,
+                SettingSwitchRow(
+                  title: '获取预览版更新',
+                  subtitle: '默认开启：接收预览版（prerelease）；关闭只接收正式版',
+                  value: _settings.previewUpdate,
+                  onChanged: (v) {
+                    _settings.previewUpdate = v;
                     _saveSettings();
                     setState(() {});
                   },
