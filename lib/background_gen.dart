@@ -136,6 +136,24 @@ class BackgroundGen {
     }
   }
 
+  /// 一次请求齐全运行时权限：通知（Android 13+）+ 相册图片
+  /// （13+ READ_MEDIA_IMAGES / 旧系统存储）。返回各权限授予状态。
+  static Future<Map<String, bool>> requestStartupPermissions() async {
+    try {
+      final m = await _channel
+          .invokeMapMethod<String, dynamic>('requestStartupPermissions');
+      final out = <String, bool>{
+        'notifications': m?['notifications'] == true,
+        'media': m?['media'] == true,
+      };
+      AppLog.instance.info('权限', '启动权限申请结果=$out');
+      return out;
+    } catch (e) {
+      AppLog.instance.warn('权限', '启动权限申请失败：$e');
+      return {'notifications': false, 'media': false};
+    }
+  }
+
   static Future<void> openNotificationSettings() async {
     try {
       await _channel.invokeMethod<bool>('openNotificationSettings');

@@ -138,6 +138,9 @@ class AppSettings {
   /// 是否已主动申请过通知权限（首次开启/首次生成申请一次，拒绝后走设置跳转）。
   bool notifyPermAsked;
 
+  /// 首次安装启动权限说明是否已提示（拒绝/稍后都不再弹，设置里可补开）。
+  bool startupPermPrompted;
+
   /// 水苍玉看板娘：主页 Q 版陪伴小人 + 空状态/关于页展示。
   bool showMascot;
 
@@ -165,6 +168,7 @@ class AppSettings {
 
   /// 历史圆点窗口显示数量（默认 5，奇数 3-9，窗口随当前图滑动）。
   int dotsWindow;
+
 
   AppSettings({
     this.cancelMode = CancelMode.tap,
@@ -202,6 +206,7 @@ class AppSettings {
     this.backgroundGenerate = true,
     this.notifyOnComplete = true,
     this.notifyPermAsked = false,
+    this.startupPermPrompted = false,
     this.showMascot = true,
     this.genModel = 'nai-diffusion-5-full',
     this.genCfg = 5,
@@ -249,6 +254,7 @@ class AppSettings {
     bool? backgroundGenerate,
     bool? notifyOnComplete,
     bool? notifyPermAsked,
+    bool? startupPermPrompted,
     bool? showMascot,
     String? genModel,
     double? genCfg,
@@ -295,6 +301,7 @@ class AppSettings {
       backgroundGenerate: backgroundGenerate ?? this.backgroundGenerate,
       notifyOnComplete: notifyOnComplete ?? this.notifyOnComplete,
       notifyPermAsked: notifyPermAsked ?? this.notifyPermAsked,
+      startupPermPrompted: startupPermPrompted ?? this.startupPermPrompted,
       showMascot: showMascot ?? this.showMascot,
       genModel: genModel ?? this.genModel,
       genCfg: genCfg ?? this.genCfg,
@@ -343,6 +350,7 @@ class AppSettings {
         'backgroundGenerate': backgroundGenerate,
         'notifyOnComplete': notifyOnComplete,
         'notifyPermAsked': notifyPermAsked,
+        'startupPermPrompted': startupPermPrompted,
         'showMascot': showMascot,
         'genModel': genModel,
         'genCfg': genCfg,
@@ -437,6 +445,8 @@ class AppSettings {
           _parseBool(json['notifyOnComplete']) ?? defaults.notifyOnComplete,
       notifyPermAsked:
           _parseBool(json['notifyPermAsked']) ?? defaults.notifyPermAsked,
+      // 旧版本升级用户已有设置文件：缺字段视为已提示，不在升级后弹窗
+      startupPermPrompted: _parseBool(json['startupPermPrompted']) ?? true,
       showMascot: _parseBool(json['showMascot']) ?? defaults.showMascot,
       genModel: const [
         'nai-diffusion-5-full',

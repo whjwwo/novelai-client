@@ -1169,6 +1169,44 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     AppLog.instance.info('账户',
         '已加载 ${AccountManager.instance.accounts.length} 个账号，当前「${AccountManager.instance.active?.name ?? '无'}」');
     _refreshAllSubs();
+    _maybePromptStartupPermissions();
+  }
+
+  /// 首次安装启动：中文说明用途后一次请求齐全运行时权限。
+  /// 点「稍后」或拒绝都记已提示，不再反复弹；设置里可补开。
+  Future<void> _maybePromptStartupPermissions() async {
+    if (_settings.startupPermPrompted || !mounted) return;
+    await Future<void>.delayed(const Duration(milliseconds: 600));
+    if (!mounted || _settings.startupPermPrompted) return;
+    final go = await showDialog<bool>(
+      context: context,
+      barrierDismissible: false,
+      builder: (context) => AlertDialog(
+        title: const Text('需要用到这些权限'),
+        content: const Text(
+            '通知：后台生成进度与完成提醒，切后台或锁屏也能知道结果。\n\n'
+            '相册：图生图、精确参考时选图，以及把作品保存到相册。\n\n'
+            '点「去授权」会一次请求齐全；现在不给也没关系，之后可在设置里补开，不会反复弹窗。'),
+        actions: [
+          TextButton(
+              onPressed: () => Navigator.pop(context, false),
+              child: const Text('稍后')),
+          FilledButton(
+              style: FilledButton.styleFrom(backgroundColor: kBlue),
+              onPressed: () => Navigator.pop(context, true),
+              child: const Text('去授权')),
+        ],
+      ),
+    );
+    _settings.startupPermPrompted = true;
+    _settings.notifyPermAsked = true;
+    await SettingsStore.instance.save();
+    if (go == true) {
+      final r = await BackgroundGen.requestStartupPermissions();
+      if (mounted && (r['notifications'] != true || r['media'] != true)) {
+        _toast('有权限未授予，可在设置「后台生成」里补开');
+      }
+    }
   }
 
   bool _savingIndex = false;
@@ -7857,6 +7895,21 @@ class _SettingsPageState extends State<SettingsPage> with WidgetsBindingObserver
                   }
                 }
                 _loadBgPerm();
+              },
+            ),
+            settingDivider,
+            _bgPermRow(
+              title: '应用权限（通知+相册）',
+              subtitle: '一次补开通知与相册权限；系统不再弹框时跳转应用设置手动开启',
+              enabled: null,
+              onTap: () async {
+                final r = await BackgroundGen.requestStartupPermissions();
+                await _loadBgPerm();
+                if (mounted &&
+                    (r['notifications'] != true || r['media'] != true)) {
+                  _snack('仍有权限未授予，正在跳转应用设置手动开启');
+                  await BackgroundGen.openAppSettings();
+                }
               },
             ),
             settingDivider,

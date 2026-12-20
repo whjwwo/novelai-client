@@ -42,6 +42,7 @@ class MainActivity : FlutterActivity() {
     private var pendingGalleryArgs: Triple<String, String, String>? = null
     // 通知权限运行时申请的挂起结果（v0.8.36 后台生成）
     private var pendingNotifyPerm: MethodChannel.Result? = null
+    private var pendingStartupPerm: MethodChannel.Result? = null
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
@@ -195,6 +196,30 @@ class MainActivity : FlutterActivity() {
                             result.success(notificationsGranted())
                         }
                     }
+                    "requestStartupPermissions" -> {
+                        val wanted = mutableListOf<String>()
+                        if (Build.VERSION.SDK_INT >= 33) {
+                            wanted += Manifest.permission.POST_NOTIFICATIONS
+                            wanted += Manifest.permission.READ_MEDIA_IMAGES
+                        } else {
+                            wanted += Manifest.permission.READ_EXTERNAL_STORAGE
+                            if (Build.VERSION.SDK_INT <= 28) {
+                                wanted += Manifest.permission.WRITE_EXTERNAL_STORAGE
+                            }
+                        }
+                        val missing = wanted.filter {
+                            ContextCompat.checkSelfPermission(this, it) !=
+                                PackageManager.PERMISSION_GRANTED
+                        }
+                        if (missing.isEmpty()) {
+                            result.success(startupPermState())
+                        } else {
+                            pendingStartupPerm = result
+                            ActivityCompat.requestPermissions(
+                                this, missing.toTypedArray(), REQ_STARTUP
+                            )
+                        }
+                    }
                     "openNotificationSettings" -> {
                         result.success(openNotificationSettings())
                     }
@@ -223,6 +248,19 @@ class MainActivity : FlutterActivity() {
             }
         }
         return true
+    }
+
+    private fun startupPermState(): Map<String, Any> {
+        val mediaPerm = if (Build.VERSION.SDK_INT >= 33) {
+            Manifest.permission.READ_MEDIA_IMAGES
+        } else {
+            Manifest.permission.READ_EXTERNAL_STORAGE
+        }
+        return mapOf(
+            "notifications" to notificationsGranted(),
+            "media" to (ContextCompat.checkSelfPermission(this, mediaPerm) ==
+                PackageManager.PERMISSION_GRANTED)
+        )
     }
 
     private fun batteryWhitelisted(): Boolean {
@@ -474,6 +512,12 @@ class MainActivity : FlutterActivity() {
         requestCode: Int, permissions: Array<out String>, grantResults: IntArray
     ) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode == REQ_STARTUP) {
+            val r = pendingStartupPerm
+            pendingStartupPerm = null
+            r?.success(startupPermState())
+            return
+        }
         if (requestCode == REQ_NOTIFY) {
             val r = pendingNotifyPerm
             pendingNotifyPerm = null
@@ -496,5 +540,6 @@ class MainActivity : FlutterActivity() {
         private const val REQ_EXPORT = 4101
         private const val REQ_GALLERY = 4102
         private const val REQ_NOTIFY = 4103
+        private const val REQ_STARTUP = 4104
     }
 }
