@@ -3080,7 +3080,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
 
   Widget _bottomBar(Color tone) {
     // A 方案两行操作台：第一行高频功能平铺直达 + 更多菜单，
-    // 第二行提示词/生成/画廊；旧左下角展开按钮退场。
+    // 第二行提示词/生成/灵感图库/画廊；旧左下角展开按钮退场。
     final trayCount = ArtistTrayStore.instance.items.value.length;
     return Padding(
       padding: const EdgeInsets.fromLTRB(16, 4, 16, 12),
@@ -3109,10 +3109,6 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                   const SizedBox(width: 6),
                   Expanded(
                       child: _toolButton(
-                          Icons.explore_outlined, '灵感图库', _openExplore)),
-                  const SizedBox(width: 6),
-                  Expanded(
-                      child: _toolButton(
                           Icons.palette_outlined,
                           trayCount == 0 ? '画师托盘' : '托盘×$trayCount',
                           _openArtistTray,
@@ -3134,6 +3130,10 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                           _dockButton(Icons.tune, '提示词', _openPromptSheet)),
                   const SizedBox(width: 6),
                   Expanded(flex: 3, child: _generateButton(height: 48)),
+                  const SizedBox(width: 6),
+                  Expanded(
+                      child: _dockButton(
+                          Icons.explore_outlined, '灵感图库', _openExplore)),
                   const SizedBox(width: 6),
                   Expanded(
                       child: _dockButton(
