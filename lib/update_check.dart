@@ -7,7 +7,7 @@ import 'package:path_provider/path_provider.dart';
 import 'app_log.dart';
 
 /// 当前版本（与 pubspec.yaml 同步，发布时一起改）。
-const String kAppVersion = '0.8.51';
+const String kAppVersion = '0.8.53'; // 必须与 pubspec.yaml version 同步
 
 class ReleaseInfo {
   final String tag; // v0.8.52
@@ -24,6 +24,15 @@ class ReleaseInfo {
     required this.apkName,
     required this.apkSize,
   });
+}
+
+enum UpdateCheckStatus { updateAvailable, upToDate, noApkYet, failed }
+
+class UpdateCheckResult {
+  final UpdateCheckStatus status;
+  final ReleaseInfo? info;
+  final String? remoteTag;
+  const UpdateCheckResult(this.status, {this.info, this.remoteTag});
 }
 
 /// GitHub Release 更新检查 + APK 下载安装（v0.8.51）。
@@ -49,8 +58,12 @@ class UpdateChecker {
     return false;
   }
 
-  /// 查最新版；无新版/失败返回 null（失败原因记日志，不打扰用户）。
-  static Future<ReleaseInfo?> check() async {
+  /// 兼容旧调用：只取新版信息。
+  static Future<ReleaseInfo?> check() async => (await checkDetailed()).info;
+
+  /// 查最新版并区分状态：失败/新版附件未上传不能误报「已是最新版」，
+  /// 发布流程先发 Release 后补 APK 时尤其如此，调用方应稍后重试。
+  static Future<UpdateCheckResult> checkDetailed() async {
     final client = HttpClient()
       ..connectionTimeout = const Duration(seconds: 12);
     try {
@@ -60,7 +73,7 @@ class UpdateChecker {
       final resp = await req.close();
       if (resp.statusCode != 200) {
         AppLog.instance.warn('更新', '检查失败 HTTP ${resp.statusCode}');
-        return null;
+        return const UpdateCheckResult(UpdateCheckStatus.failed);
       }
       final body = await resp.transform(utf8.decoder).join();
       final json = jsonDecode(body) as Map<String, dynamic>;
@@ -68,7 +81,7 @@ class UpdateChecker {
       final version = tag.replaceFirst(RegExp(r'^v'), '');
       if (version.isEmpty || !isNewer(version, kAppVersion)) {
         AppLog.instance.info('更新', '已是最新版（远端 $tag，本地 v$kAppVersion）');
-        return null;
+        return UpdateCheckResult(UpdateCheckStatus.upToDate, remoteTag: tag);
       }
       final assets = (json['assets'] as List?) ?? const [];
       Map<String, dynamic>? apk;
@@ -79,20 +92,22 @@ class UpdateChecker {
         }
       }
       if (apk == null) {
-        AppLog.instance.warn('更新', '新版 $tag 无 APK 附件，跳过提示');
-        return null;
+        AppLog.instance.warn('更新', '新版 $tag APK 附件尚未上传，稍后重试');
+        return UpdateCheckResult(UpdateCheckStatus.noApkYet, remoteTag: tag);
       }
-      return ReleaseInfo(
+      return UpdateCheckResult(UpdateCheckStatus.updateAvailable,
+          remoteTag: tag,
+          info: ReleaseInfo(
         tag: tag,
         version: version,
         notes: ((json['body'] ?? '') as String).trim(),
         apkUrl: (apk['browser_download_url'] ?? '') as String,
         apkName: (apk['name'] ?? 'app-release-$tag.apk') as String,
         apkSize: (apk['size'] as num?)?.toInt() ?? 0,
-      );
+      ));
     } catch (e) {
       AppLog.instance.warn('更新', '检查异常：$e');
-      return null;
+      return const UpdateCheckResult(UpdateCheckStatus.failed);
     } finally {
       client.close(force: true);
     }

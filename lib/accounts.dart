@@ -337,7 +337,7 @@ class AccountSwitcher extends StatelessWidget {
           ),
           content: Text(
             '确定删除「${account.name}」（${account.masked}）吗？此操作不可撤销。',
-            style: const TextStyle(fontSize: 14, color: _kGray, height: 1.4),
+            style: const TextStyle(fontSize: 15, color: _kGray, height: 1.4),
           ),
           actions: [
             TextButton(
@@ -406,8 +406,8 @@ class AccountSwitcher extends StatelessWidget {
           child: Row(
             children: [
               Container(
-                width: 38,
-                height: 38,
+                width: 36,
+                height: 36,
                 alignment: Alignment.center,
                 decoration: BoxDecoration(
                   color: isActive ? _kBlue : _kBlueTint,
@@ -449,11 +449,12 @@ class AccountSwitcher extends StatelessWidget {
                         final err = status?.error != null &&
                             status?.sub == null;
                         return Text(
-                          '${account.masked} · ${status?.summary ?? '尚未查询'}',
+                          '${account.masked}\n${status?.summary ?? '尚未查询'}',
                           maxLines: 2,
                           overflow: TextOverflow.ellipsis,
                           style: TextStyle(
-                              fontSize: 11,
+                              fontSize: 12,
+                              height: 1.35,
                               color: err ? AppColors.red : _kGray),
                         );
                       },

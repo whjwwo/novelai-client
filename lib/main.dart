@@ -1216,30 +1216,55 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     }
   }
 
-  /// 启动自动检查更新：有新版弹窗，同一版本只提示一次。
-  Future<void> _maybeCheckUpdate() async {
-    if (!_settings.autoCheckUpdate) return;
-    await Future<void>.delayed(const Duration(milliseconds: 1600));
-    if (!mounted || _galleryVisible || _exploreVisible) return;
-    final info = await UpdateChecker.check();
-    if (!mounted || info == null) return;
-    if (info.version == _settings.lastUpdatePromptVersion) return;
-    _showUpdateDialog(info);
-  }
+  bool _updateDialogShowing = false;
 
-  /// 设置里手动检查：无新版也给反馈。
-  Future<void> _manualCheckUpdate() async {
-    _toast('正在检查更新…');
-    final info = await UpdateChecker.check();
-    if (!mounted) return;
-    if (info == null) {
-      _toast('已是最新版 v$kAppVersion');
+  /// 启动自动检查更新：有新版必弹（除非关自动检查或已忽略该版本）。
+  /// 失败/附件未上传/正在画廊灵感图库时延迟重试，不再一次错过整会话；
+  /// 点「稍后」不记抑制，下次启动还会提示，只有「忽略此版本」才记。
+  Future<void> _maybeCheckUpdate({int attempt = 0}) async {
+    if (!_settings.autoCheckUpdate || _updateDialogShowing) return;
+    await Future<void>.delayed(
+        Duration(milliseconds: attempt == 0 ? 1600 : 20000));
+    if (!mounted || !_settings.autoCheckUpdate) return;
+    if (_galleryVisible || _exploreVisible) {
+      if (attempt < 30) _maybeCheckUpdate(attempt: attempt + 1);
       return;
     }
-    _showUpdateDialog(info);
+    final result = await UpdateChecker.checkDetailed();
+    if (!mounted) return;
+    switch (result.status) {
+      case UpdateCheckStatus.updateAvailable:
+        final info = result.info!;
+        if (info.version == _settings.lastUpdatePromptVersion) return;
+        _showUpdateDialog(info);
+      case UpdateCheckStatus.upToDate:
+        return;
+      case UpdateCheckStatus.noApkYet:
+      case UpdateCheckStatus.failed:
+        if (attempt < 30) _maybeCheckUpdate(attempt: attempt + 1);
+    }
+  }
+
+  /// 设置里手动检查：任何结果都有明确反馈。
+  Future<void> _manualCheckUpdate() async {
+    _toast('正在检查更新…');
+    final result = await UpdateChecker.checkDetailed();
+    if (!mounted) return;
+    switch (result.status) {
+      case UpdateCheckStatus.updateAvailable:
+        _showUpdateDialog(result.info!);
+      case UpdateCheckStatus.upToDate:
+        _toast('已是最新版 v$kAppVersion');
+      case UpdateCheckStatus.noApkYet:
+        _toast('发现新版本 ${result.remoteTag}，安装包还在上传，稍后再试');
+      case UpdateCheckStatus.failed:
+        _toast('检查更新失败，请确认网络后重试');
+    }
   }
 
   void _showUpdateDialog(ReleaseInfo info) {
+    if (_updateDialogShowing) return;
+    _updateDialogShowing = true;
     final sizeMb = info.apkSize > 0
         ? ' · ${(info.apkSize / 1048576).toStringAsFixed(1)} MB'
         : '';
@@ -1258,7 +1283,11 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
               await SettingsStore.instance.save();
               if (context.mounted) Navigator.pop(context);
             },
-            child: const Text('稍后再说'),
+            child: const Text('忽略此版本'),
+          ),
+          TextButton(
+            onPressed: () => Navigator.pop(context),
+            child: const Text('稍后'),
           ),
           FilledButton(
             style: FilledButton.styleFrom(backgroundColor: kBlue),
@@ -1270,7 +1299,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
           ),
         ],
       ),
-    );
+    ).whenComplete(() => _updateDialogShowing = false);
   }
 
   Future<void> _downloadAndInstall(ReleaseInfo info) async {
@@ -7152,7 +7181,7 @@ class _SettingsPageState extends State<SettingsPage> with WidgetsBindingObserver
           child: Row(children: [
             Expanded(
               child: Column(
-                crossAxisAlignment: CrossAxisAlignment.end,
+                crossAxisAlignment: CrossAxisAlignment.start,
                 mainAxisAlignment: MainAxisAlignment.center,
                 children: [
                   Text(title,
@@ -7266,12 +7295,20 @@ class _SettingsPageState extends State<SettingsPage> with WidgetsBindingObserver
 
   Future<void> _manualCheckUpdate() async {
     showTopToast(context, '正在检查更新…');
-    final info = await UpdateChecker.check();
+    final result = await UpdateChecker.checkDetailed();
     if (!mounted) return;
-    if (info == null) {
-      showTopToast(context, '已是最新版 v$kAppVersion');
+    if (result.status != UpdateCheckStatus.updateAvailable) {
+      showTopToast(
+          context,
+          switch (result.status) {
+            UpdateCheckStatus.upToDate => '已是最新版 v$kAppVersion',
+            UpdateCheckStatus.noApkYet =>
+              '发现新版本 ${result.remoteTag}，安装包还在上传，稍后再试',
+            _ => '检查更新失败，请确认网络后重试',
+          });
       return;
     }
+    final info = result.info!;
     final sizeMb = info.apkSize > 0
         ? ' · ${(info.apkSize / 1048576).toStringAsFixed(1)} MB'
         : '';
@@ -7285,8 +7322,15 @@ class _SettingsPageState extends State<SettingsPage> with WidgetsBindingObserver
         ),
         actions: [
           TextButton(
+              onPressed: () async {
+                _settings.lastUpdatePromptVersion = info.version;
+                await SettingsStore.instance.save();
+                if (context.mounted) Navigator.pop(context);
+              },
+              child: const Text('忽略此版本')),
+          TextButton(
               onPressed: () => Navigator.pop(context),
-              child: const Text('稍后再说')),
+              child: const Text('稍后')),
           FilledButton(
             style: FilledButton.styleFrom(backgroundColor: kBlue),
             onPressed: () {
@@ -7640,9 +7684,9 @@ class _SettingsPageState extends State<SettingsPage> with WidgetsBindingObserver
   Widget _section(String title,
       {required List<Widget> children,
       EdgeInsetsGeometry innerPadding = EdgeInsets.zero}) {
-    return Column(crossAxisAlignment: CrossAxisAlignment.end, children: [
+    return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
       Padding(
-        padding: const EdgeInsets.fromLTRB(16, 22, 16, 7),
+        padding: const EdgeInsets.fromLTRB(4, 22, 16, 7),
         child: Text(title,
             style: const TextStyle(
                 fontSize: 12,
@@ -7704,7 +7748,7 @@ class _SettingsPageState extends State<SettingsPage> with WidgetsBindingObserver
         physics: const BouncingScrollPhysics(
             parent: AlwaysScrollableScrollPhysics()),
         cacheExtent: 600,
-        padding: const EdgeInsets.fromLTRB(16, 0, 16, 28),
+        padding: const EdgeInsets.fromLTRB(16, 0, 16, 44),
         children: [
           _section('NovelAI 账号',
               innerPadding: const EdgeInsets.fromLTRB(16, 14, 16, 14),
@@ -7748,7 +7792,7 @@ class _SettingsPageState extends State<SettingsPage> with WidgetsBindingObserver
                     style: TextStyle(fontSize: 12, color: kGray)),
               ]),
           _section('API 站点', children: [
-            _pad(Column(crossAxisAlignment: CrossAxisAlignment.end, children: [
+            _pad(Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
               const Text('请求发送到', style: TextStyle(fontSize: 15)),
               const SizedBox(height: 4),
               Text('当前：${ApiSite.label}（${ApiSite.base}）',
@@ -7814,7 +7858,7 @@ class _SettingsPageState extends State<SettingsPage> with WidgetsBindingObserver
           ]),
           _section('生成与显示', children: [
             _pad(
-                Column(crossAxisAlignment: CrossAxisAlignment.end, children: [
+                Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
               const Text('生成取消方式', style: TextStyle(fontSize: 15)),
               const SizedBox(height: 10),
               DragSegmented<CancelMode>(
@@ -7856,7 +7900,7 @@ class _SettingsPageState extends State<SettingsPage> with WidgetsBindingObserver
               },
             ),
             settingDivider,
-            _pad(Column(crossAxisAlignment: CrossAxisAlignment.end, children: [
+            _pad(Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
               const Text('圆点显示数量', style: TextStyle(fontSize: 15)),
               const SizedBox(height: 4),
               const Text('圆点窗口随当前图滑动，当前胶囊居中',
@@ -7926,7 +7970,7 @@ class _SettingsPageState extends State<SettingsPage> with WidgetsBindingObserver
             ),
             settingDivider,
             _pad(
-                Column(crossAxisAlignment: CrossAxisAlignment.end, children: [
+                Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
               const Text('默认尺寸', style: TextStyle(fontSize: 15)),
               const SizedBox(height: 10),
               LayoutBuilder(builder: (context, c) {
@@ -8097,7 +8141,7 @@ class _SettingsPageState extends State<SettingsPage> with WidgetsBindingObserver
           ]),
           _section('保存与导出', children: [
             _pad(
-                Column(crossAxisAlignment: CrossAxisAlignment.end, children: [
+                Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
               const Text('默认格式', style: TextStyle(fontSize: 15)),
               const SizedBox(height: 4),
               const Text('保存到相册与导出文件都按此格式；超分图转码不带元数据',
@@ -8204,7 +8248,7 @@ class _SettingsPageState extends State<SettingsPage> with WidgetsBindingObserver
             ),
             settingDivider,
             _pad(
-                Column(crossAxisAlignment: CrossAxisAlignment.end, children: [
+                Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
               const Text('Danbooru 中英对照表', style: TextStyle(fontSize: 15)),
               const SizedBox(height: 3),
               Text(
@@ -8249,7 +8293,7 @@ class _SettingsPageState extends State<SettingsPage> with WidgetsBindingObserver
             ])),
             settingDivider,
             _pad(
-                Column(crossAxisAlignment: CrossAxisAlignment.end, children: [
+                Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
               const Text('amenorira 中文标签库', style: TextStyle(fontSize: 15)),
               const SizedBox(height: 3),
               Text(
@@ -8317,7 +8361,7 @@ class _SettingsPageState extends State<SettingsPage> with WidgetsBindingObserver
             ])),
             settingDivider,
             _pad(
-                Column(crossAxisAlignment: CrossAxisAlignment.end, children: [
+                Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
               const Text('拼音数据（pinyin-data）', style: TextStyle(fontSize: 15)),
               const SizedBox(height: 3),
               Text(
@@ -8366,7 +8410,7 @@ class _SettingsPageState extends State<SettingsPage> with WidgetsBindingObserver
             ])),
             settingDivider,
             _pad(
-                Column(crossAxisAlignment: CrossAxisAlignment.end, children: [
+                Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
               const Text('ECDICT 英汉词典（替补）', style: TextStyle(fontSize: 15)),
               const SizedBox(height: 3),
               Text(
@@ -8425,7 +8469,7 @@ class _SettingsPageState extends State<SettingsPage> with WidgetsBindingObserver
             ),
             settingDivider,
             _pad(
-                Column(crossAxisAlignment: CrossAxisAlignment.end, children: [
+                Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
               const Text('NovelAI 法典（自行下载导入）', style: TextStyle(fontSize: 15)),
               const SizedBox(height: 3),
               Text(
@@ -8544,7 +8588,7 @@ class _SettingsPageState extends State<SettingsPage> with WidgetsBindingObserver
               children: [
                 SettingSwitchRow(
                   title: '启动时自动检查更新',
-                  subtitle: '有新版弹窗提示，同一版本只提示一次',
+                  subtitle: '有新版弹窗提示；点忽略此版本才不再提示该版',
                   value: _settings.autoCheckUpdate,
                   onChanged: (v) {
                     _settings.autoCheckUpdate = v;
@@ -8571,9 +8615,9 @@ class _SettingsPageState extends State<SettingsPage> with WidgetsBindingObserver
                   const MascotAboutCard(),
                   const SizedBox(height: 16),
                 ],
-                const ListTile(
+                ListTile(
                   contentPadding: EdgeInsets.zero,
-                  title: Text('水苍玉 v0.8.51'),
+                  title: const Text('水苍玉 v$kAppVersion'),
                   subtitle: Text(
                       '仓库：github.com/whjwwo/novelai-client\n数据源致谢：ffdkj Danbooru 中英对照表（MIT）、amenorira danbooru-tags-data-zh 中文标签库、mozillazg pinyin-data 拼音数据、skywind3000 ECDICT 英汉词典、AgIzT NovelAI-Tag 法典（用户自行下载）、Danbooru、Gelbooru'),
                 ),
