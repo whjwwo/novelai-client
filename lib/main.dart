@@ -7262,6 +7262,81 @@ class _SettingsPageState extends State<SettingsPage> with WidgetsBindingObserver
     showTopToast(context, msg);
   }
 
+  Future<void> _manualCheckUpdate() async {
+    showTopToast(context, '正在检查更新…');
+    final info = await UpdateChecker.check();
+    if (!mounted) return;
+    if (info == null) {
+      showTopToast(context, '已是最新版 v$kAppVersion');
+      return;
+    }
+    final sizeMb = info.apkSize > 0
+        ? ' · ${(info.apkSize / 1048576).toStringAsFixed(1)} MB'
+        : '';
+    showDialog<void>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: Text('发现新版本 ${info.tag}'),
+        content: SingleChildScrollView(
+          child: Text(
+              '当前 v$kAppVersion$sizeMb\n\n${info.notes.isEmpty ? '更新内容见 GitHub Release。' : info.notes}'),
+        ),
+        actions: [
+          TextButton(
+              onPressed: () => Navigator.pop(context),
+              child: const Text('稍后再说')),
+          FilledButton(
+            style: FilledButton.styleFrom(backgroundColor: kBlue),
+            onPressed: () {
+              Navigator.pop(context);
+              _downloadAndInstall(info);
+            },
+            child: const Text('下载更新'),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Future<void> _downloadAndInstall(ReleaseInfo info) async {
+    final progress = ValueNotifier<double>(0);
+    showDialog<void>(
+      context: context,
+      barrierDismissible: false,
+      builder: (context) => AlertDialog(
+        title: Text('正在下载 ${info.tag}'),
+        content: ValueListenableBuilder<double>(
+          valueListenable: progress,
+          builder: (_, v, __) =>
+              Column(mainAxisSize: MainAxisSize.min, children: [
+            LinearProgressIndicator(value: v > 0 ? v : null, color: kBlue),
+            const SizedBox(height: 12),
+            Text(v > 0 ? '${(v * 100).toStringAsFixed(0)}%' : '连接中…'),
+          ]),
+        ),
+      ),
+    );
+    try {
+      final apk = await UpdateChecker.download(info,
+          onProgress: (v) => progress.value = v);
+      if (!mounted) return;
+      Navigator.pop(context);
+      final r = await UpdateChecker.install(apk);
+      if (!mounted) return;
+      if (r == 'need_permission') {
+        showTopToast(context, '已打开安装权限设置，允许后回来再点「检查更新」即可安装');
+      } else if (r == 'error') {
+        showTopToast(context, '调起安装失败，可到 GitHub Release 手动下载');
+      }
+    } catch (e) {
+      if (!mounted) return;
+      Navigator.pop(context);
+      showTopToast(context, '下载失败：$e');
+    } finally {
+      progress.dispose();
+    }
+  }
+
   Future<void> _saveSettings() async {
     await SettingsStore.instance.save();
     widget.onSettingsChanged();
