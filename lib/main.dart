@@ -2104,6 +2104,8 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                         builder: (c, tone, _) => _topBar(tone),
                       ),
                     ),
+                  // 为悬浮的生成分辨率/种子胶囊预留条带，主图不再被顶部 UI 压住
+                  if (!_immersive) const SizedBox(height: 34),
                   Expanded(
                     child: LayoutBuilder(builder: (c, cons) {
                       _zoomViewport = cons.biggest;
@@ -9043,11 +9045,11 @@ class _GalleryPageState extends State<GalleryPage> {
         child: Column(children: [
           // 原型头部：大标题 + 计数副标题，右侧选择 + 关闭圆钮
           Padding(
-            padding: const EdgeInsets.fromLTRB(16, 8, 12, 4),
-            child: Row(crossAxisAlignment: CrossAxisAlignment.end, children: [
+            padding: const EdgeInsets.fromLTRB(16, 12, 12, 6),
+            child: Row(crossAxisAlignment: CrossAxisAlignment.center, children: [
               Expanded(
                 child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.end,
+                    crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Text(_selecting ? '已选 ${_selected.length} 张' : '画廊',
                           style: const TextStyle(
@@ -9055,7 +9057,7 @@ class _GalleryPageState extends State<GalleryPage> {
                               height: 1.15,
                               fontWeight: FontWeight.w700,
                               letterSpacing: -0.56)),
-                      const SizedBox(height: 3),
+                      const SizedBox(height: 5),
                       Text(
                           '共 ${widget.images.length} 张 · 已收藏 $_favCount 张 · 超分 $_srCount 张${widget.artistTestMode ? ' · 已测画师 ${widget.testedArtistCount} 位' : ''}',
                           style: const TextStyle(fontSize: 13, color: kGray)),
