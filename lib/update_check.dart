@@ -7,7 +7,7 @@ import 'package:path_provider/path_provider.dart';
 import 'app_log.dart';
 
 /// 当前版本（与 pubspec.yaml 同步，发布时一起改）。
-const String kAppVersion = '0.8.55'; // 必须与 pubspec.yaml version 同步
+const String kAppVersion = '0.8.56'; // 必须与 pubspec.yaml version 同步
 
 class ReleaseInfo {
   final String tag; // v0.8.52

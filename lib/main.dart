@@ -5877,7 +5877,10 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     var floatHidden = false;
     var floatBig = false;
     var dictSuggestions = <TagItem>[];
+    var dictCounts = <int, int>{}; // 词库全量分类计数
     var dictQuery = '';
+    var visibleCount = 40; // 补全分页：首屏 40，下滑每页 +40
+    var pageKey = '';
     var completionArmed = false; // 打开页面不弹补全，开始输入/修改后才显示
     var completionDismissed = false; // 点×关闭本次补全，继续输入重新出现
     var multiSelect = <String>{}; // 长按多选插入
@@ -5943,33 +5946,43 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
             final wantEcdict = EcdictManager.instance.downloaded;
             if (showCompletion &&
                 (wantFfdkj || wantAme || wantEcdict) &&
-                dictQuery != '$segment|${category ?? -1}|$src') {
-              dictQuery = '$segment|${category ?? -1}|$src';
-              Future.wait([
+                dictQuery != '$segment|$src') {
+              dictQuery = '$segment|$src';
+              final queryKey = dictQuery;
+              // 全量候选池：主源各取 800（按热度），分类本地过滤+下滑分页，
+              // 不再截断 32 条；计数走 COUNT 全量。
+              Future.wait<dynamic>([
                 if (wantAme)
-                  AmenoriraManager.instance
-                      .search(segment, category, limit: 20),
+                  AmenoriraManager.instance.search(segment, null, limit: 800),
                 if (wantFfdkj)
-                  DictManager.instance.search(segment, category, limit: 20),
-                // ECDICT 替补：标签结果优先，同名不覆盖；中文可反查英文词
-                if (wantEcdict && category == null)
-                  EcdictManager.instance.search(segment, limit: 5),
-                // 中文同音：转拼音再查（同音字容错）
+                  DictManager.instance.search(segment, null, limit: 800),
+                if (wantEcdict)
+                  EcdictManager.instance.search(segment, limit: 20),
                 if (wantAme && _homophonePinyin(segment) != null)
                   AmenoriraManager.instance
-                      .search(_homophonePinyin(segment)!, category, limit: 10),
-                // 双拼解码后按全拼查
+                      .search(_homophonePinyin(segment)!, null, limit: 200),
                 if (wantAme && decodeShuangpin(segment) != null)
                   AmenoriraManager.instance
-                      .search(decodeShuangpin(segment)!, category, limit: 10),
-              ]).then((lists) {
+                      .search(decodeShuangpin(segment)!, null, limit: 200),
+                if (wantAme)
+                  AmenoriraManager.instance.categoryCounts(segment),
+                if (!wantAme && wantFfdkj)
+                  DictManager.instance.categoryCounts(segment),
+              ]).then((results) {
+                if (dictQuery != queryKey) return; // 输入已变，丢弃旧结果
                 final merged = <String, TagItem>{};
-                for (final rows in lists) {
-                  for (final t in rows) {
-                    merged.putIfAbsent(t.en, () => t);
+                var counts = <int, int>{};
+                for (final r in results) {
+                  if (r is List<TagItem>) {
+                    for (final t in r) {
+                      merged.putIfAbsent(t.en, () => t);
+                    }
+                  } else if (r is Map<int, int>) {
+                    counts = r;
                   }
                 }
                 dictSuggestions = merged.values.toList();
+                dictCounts = counts;
                 if (sheetContext.mounted) setSheet(() {});
               }).catchError((Object e) {
                 AppLog.instance.warn('补全', '词库查询失败：$e');
@@ -5978,6 +5991,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
             if (!showCompletion) {
               dictQuery = '';
               dictSuggestions = [];
+              dictCounts = {};
             }
             final mergedAll = <String, TagItem>{};
             for (final t in liteAll) {
@@ -6000,23 +6014,34 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                 mergedAll.putIfAbsent(t.en, () => t);
               }
             }
-            final counts = <int, int>{};
+            // 分类计数：词库全量 COUNT 为准，候选池（含联想/法典）只补大不缩小
+            final counts = <int, int>{...dictCounts};
+            final poolCounts = <int, int>{};
             for (final t in mergedAll.values) {
-              counts[t.category] = (counts[t.category] ?? 0) + 1;
+              poolCounts[t.category] = (poolCounts[t.category] ?? 0) + 1;
             }
+            poolCounts.forEach((k, v) {
+              if (v > (counts[k] ?? 0)) counts[k] = v;
+            });
             final showCompletionLayer = showCompletion && mergedAll.isNotEmpty;
             final suggestions = showCompletion
                 ? rankSuggestions(
-                        mergedAll.values
-                            .where((t) =>
-                                category == null || t.category == category)
-                            .toList(),
-                        segment,
-                        writtenTags,
-                        writtenSet)
-                    .take(_settings.suggestionCount)
-                    .toList()
+                    mergedAll.values
+                        .where((t) =>
+                            category == null || t.category == category)
+                        .toList(),
+                    segment,
+                    writtenTags,
+                    writtenSet)
                 : const <TagItem>[];
+            // 输入/分类变化时分页重置回首屏
+            final curPageKey = '$segment|${category ?? -1}';
+            if (curPageKey != pageKey) {
+              pageKey = curPageKey;
+              visibleCount = 40;
+            }
+            final visibleSuggestions =
+                suggestions.take(visibleCount).toList();
 
             void insertTag(TagItem t) {
               final base = t.category == 1
@@ -6580,23 +6605,67 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                                                 height: 36.0 *
                                                     max(
                                                         1,
-                                                        min(suggestions.length,
-                                                            5)),
+                                                        min(
+                                                            visibleSuggestions
+                                                                .length,
+                                                            _settings
+                                                                .suggestionCount
+                                                                .clamp(4, 8))),
                                                 child: suggestions.isEmpty
                                                     ? const Center(
                                                         child: Text('该分类无匹配标签',
                                                             style: TextStyle(
                                                                 color: kGray,
                                                                 fontSize: 13)))
-                                                    : ListView.builder(
-                                                        physics:
-                                                            const ClampingScrollPhysics(),
-                                                        itemCount:
-                                                            suggestions.length,
-                                                        itemBuilder:
-                                                            (context, i) {
-                                                          final t =
-                                                              suggestions[i];
+                                                    : NotificationListener<
+                                                        ScrollNotification>(
+                                                        onNotification: (n) {
+                                                          // 下滑近底自动加载下一页
+                                                          if (n.metrics.pixels >
+                                                                  n.metrics
+                                                                          .maxScrollExtent -
+                                                                      180 &&
+                                                              visibleCount <
+                                                                  suggestions
+                                                                      .length) {
+                                                            setSheet(() =>
+                                                                visibleCount +=
+                                                                    40);
+                                                          }
+                                                          return false;
+                                                        },
+                                                        child: ListView.builder(
+                                                          physics:
+                                                              const ClampingScrollPhysics(),
+                                                          itemCount:
+                                                              visibleSuggestions
+                                                                      .length +
+                                                                  1,
+                                                          itemBuilder:
+                                                              (context, i) {
+                                                            if (i >=
+                                                                visibleSuggestions
+                                                                    .length) {
+                                                              return SizedBox(
+                                                                height: 30,
+                                                                child: Center(
+                                                                  child: Text(
+                                                                    visibleCount <
+                                                                            suggestions.length
+                                                                        ? '已显示 ${visibleSuggestions.length} / ${suggestions.length} · 下滑加载更多'
+                                                                        : '共 ${suggestions.length} 条',
+                                                                    style: const TextStyle(
+                                                                        fontSize:
+                                                                            11,
+                                                                        color:
+                                                                            kGray),
+                                                                  ),
+                                                                ),
+                                                              );
+                                                            }
+                                                            final t =
+                                                                visibleSuggestions[
+                                                                    i];
                                                           final isWritten =
                                                               writtenSet.contains(
                                                                   t.en.toLowerCase());
@@ -6706,7 +6775,8 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                                                               ),
                                                             ),
                                                           );
-                                                        },
+                                                          },
+                                                        ),
                                                       ),
                                               ),
                                             ]),
@@ -8317,9 +8387,9 @@ class _SettingsPageState extends State<SettingsPage> with WidgetsBindingObserver
             settingDivider,
             _pad(Column(children: [
               Row(children: [
-                const Text('建议条数', style: TextStyle(fontSize: 15)),
+                const Text('补全列表高度', style: TextStyle(fontSize: 15)),
                 const Spacer(),
-                Text('${_settings.suggestionCount} 条',
+                Text('${_settings.suggestionCount} 行',
                     style: const TextStyle(color: kBlue)),
               ]),
               Slider(

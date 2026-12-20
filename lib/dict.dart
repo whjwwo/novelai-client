@@ -184,24 +184,17 @@ class DictManager {
     }
   }
 
-  /// 查完整词库；未下载返回空。name 下划线转空格展示。
-  Future<List<TagItem>> search(String query, int? category,
-      {int limit = 30}) async {
-    final db = _db;
-    final q = query.trim().toLowerCase();
-    if (db == null || q.isEmpty) return const [];
+  (String, List<Object?>) _where(String q, int? category) {
     final like = q.replaceAll(' ', '_');
     final where = StringBuffer(
         "(name LIKE ? OR name LIKE ? OR cn_name LIKE ?)");
     final args = <Object?>['$like%', '%_$like%', '%$q%'];
-    // 拼音全拼/首字母（pinyin-data 索引就绪时）
     final isAscii = q.runes.every((r) => r < 128);
     if (_pinyinReady && isAscii && q.length >= 2) {
       final pq = q.replaceAll(' ', '').replaceAll('ü', 'v');
       where.write(
           ' OR py LIKE ? OR py LIKE ? OR pyi LIKE ? OR pyi LIKE ?');
       args.addAll(['$pq%', '% $pq%', '$pq%', '% $pq%']);
-      // 上面 OR 与前面的括号组同级，需整体加括号
       final w = '($where)';
       where.clear();
       where.write(w);
@@ -210,6 +203,32 @@ class DictManager {
       where.write(' AND category = ?');
       args.add(category);
     }
+    return (where.toString(), args);
+  }
+
+  /// 全量分类计数（补全顶部分类数字用）。
+  Future<Map<int, int>> categoryCounts(String query) async {
+    final db = _db;
+    final q = query.trim().toLowerCase();
+    if (db == null || q.isEmpty) return const {};
+    final (where, args) = _where(q, null);
+    final rows = await db.rawQuery(
+        'SELECT category, COUNT(*) AS c FROM tags WHERE $where GROUP BY category',
+        args);
+    return {
+      for (final r in rows)
+        ((r['category'] as num?)?.toInt() ?? 0):
+            ((r['c'] as num?)?.toInt() ?? 0)
+    };
+  }
+
+  /// 查完整词库；未下载返回空。name 下划线转空格展示。
+  Future<List<TagItem>> search(String query, int? category,
+      {int limit = 30}) async {
+    final db = _db;
+    final q = query.trim().toLowerCase();
+    if (db == null || q.isEmpty) return const [];
+    final (where, args) = _where(q, category);
     final rows = await db.rawQuery(
       'SELECT name, category, cn_name, post_count FROM tags '
       'WHERE $where ORDER BY post_count DESC LIMIT $limit',

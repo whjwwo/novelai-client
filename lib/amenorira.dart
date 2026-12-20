@@ -250,12 +250,7 @@ class AmenoriraManager {
     }
   }
 
-  /// 查词库；未下载返回空。英文前缀/词中、中文、别名（中日英）均可匹配。
-  Future<List<TagItem>> search(String query, int? category,
-      {int limit = 30}) async {
-    final db = _db;
-    final q = query.trim().toLowerCase();
-    if (db == null || q.isEmpty) return const [];
+  (String, List<Object?>) _where(String q, int? category) {
     final like = q.replaceAll(' ', '_');
     final where = StringBuffer(
         '(name LIKE ? OR name LIKE ? OR zh LIKE ? OR aliases LIKE ?)');
@@ -274,6 +269,32 @@ class AmenoriraManager {
       where.write(' AND category = ?');
       args.add(category);
     }
+    return (where.toString(), args);
+  }
+
+  /// 全量分类计数（补全顶部分类数字用，不受候选池上限影响）。
+  Future<Map<int, int>> categoryCounts(String query) async {
+    final db = _db;
+    final q = query.trim().toLowerCase();
+    if (db == null || q.isEmpty) return const {};
+    final (where, args) = _where(q, null);
+    final rows = await db.rawQuery(
+        'SELECT category, COUNT(*) AS c FROM tags WHERE $where GROUP BY category',
+        args);
+    return {
+      for (final r in rows)
+        ((r['category'] as num?)?.toInt() ?? 0):
+            ((r['c'] as num?)?.toInt() ?? 0)
+    };
+  }
+
+  /// 查词库；未下载返回空。英文前缀/词中、中文、别名（中日英）均可匹配。
+  Future<List<TagItem>> search(String query, int? category,
+      {int limit = 30}) async {
+    final db = _db;
+    final q = query.trim().toLowerCase();
+    if (db == null || q.isEmpty) return const [];
+    final (where, args) = _where(q, category);
     final rows = await db.rawQuery(
       'SELECT name, category, zh, count, notes FROM tags '
       'WHERE $where ORDER BY count DESC LIMIT $limit',
