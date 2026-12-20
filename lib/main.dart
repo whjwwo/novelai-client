@@ -9000,7 +9000,13 @@ class _GalleryPageState extends State<GalleryPage> {
                         fontWeight: FontWeight.w600)),
               ),
               GestureDetector(
-                onTap: () => widget.onClose?.call() ?? Navigator.pop(context),
+                onTap: () {
+                  if (widget.onClose != null) {
+                    widget.onClose!();
+                  } else {
+                    Navigator.pop(context);
+                  }
+                },
                 child: Container(
                   width: 38,
                   height: 38,

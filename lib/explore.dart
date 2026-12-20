@@ -1245,8 +1245,13 @@ class _ExplorePageState extends State<ExplorePage> {
       appBar: AppBar(
         leading: IconButton(
           tooltip: '返回',
-          onPressed: () =>
-              widget.onClose?.call() ?? Navigator.pop(context),
+          onPressed: () {
+            if (widget.onClose != null) {
+              widget.onClose!();
+            } else {
+              Navigator.pop(context);
+            }
+          },
           icon: const Icon(Icons.arrow_back_ios_new, size: 19),
         ),
         title: const Text('灵感图库',
