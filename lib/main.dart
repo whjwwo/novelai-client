@@ -67,7 +67,7 @@ void main() {
     PaintingBinding.instance.imageCache.maximumSizeBytes = 256 << 20;
     PaintingBinding.instance.imageCache.maximumSize = 600;
     await AppLog.instance.init();
-    AppLog.instance.info('启动', '水苍玉 v0.8.49 启动');
+    AppLog.instance.info('启动', '水苍玉 v0.8.50 启动');
     _startFrameMonitor();
     FlutterError.onError = (details) {
       AppLog.instance.error('异常',
@@ -414,7 +414,7 @@ class _ModelPickerPanelState extends State<_ModelPickerPanel> {
         child: Row(children: [
           Expanded(
             child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
+              crossAxisAlignment: CrossAxisAlignment.end,
               mainAxisAlignment: MainAxisAlignment.center,
               children: [
                 Text(m.label,
@@ -537,7 +537,7 @@ class _SizePickerPanelState extends State<_SizePickerPanel> {
             Padding(
               padding: const EdgeInsets.fromLTRB(10, 0, 10, 6),
               child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
+                  crossAxisAlignment: CrossAxisAlignment.end,
                   children: [
                     const Text('生成分辨率',
                         style: TextStyle(
@@ -2152,13 +2152,13 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
             if (!_immersive && _settings.showMascot && !_funcOpen)
               Positioned(
                 right: 6,
-                bottom: _exploreReturn != null ? 138 : 92,
+                bottom: _exploreReturn != null ? 192 : 146,
                 child: MascotCompanion(mood: _mascotMood),
               ),
             if (!_immersive && _exploreReturn != null && !_funcOpen)
               Positioned(
                 right: 16,
-                bottom: 96,
+                bottom: 150,
                 child: Frosted(
                   blur: 8,
                   color: const Color(0xE6FFFFFF),
@@ -3041,54 +3041,99 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
   }
 
   Widget _bottomBar(Color tone) {
+    // A 方案两行操作台：第一行高频功能平铺直达 + 更多菜单，
+    // 第二行提示词/生成/画廊；旧左下角展开按钮退场。
+    final trayCount = ArtistTrayStore.instance.items.value.length;
     return Padding(
       padding: const EdgeInsets.fromLTRB(16, 4, 16, 12),
-      child: Row(
-        children: [
-          GestureDetector(
-            onTap: () => setState(() => _funcOpen = !_funcOpen),
-            child: Frosted(
-              blur: 8,
-              color: _funcOpen
-                  ? kBlue.withOpacity(0.13)
-                  : AmbientTone.capsule(tone),
-              borderRadius: BorderRadius.circular(99),
-              shadows: AppShadow.md,
-              child: SizedBox(
-                width: 52,
-                height: 52,
-                child: Icon(_funcOpen ? Icons.close : Icons.auto_fix_high,
-                    color: kBlue, size: 22),
+      child: Frosted(
+        blur: 8,
+        color: AmbientTone.dock(tone),
+        borderRadius: BorderRadius.circular(20),
+        shadows: AppShadow.md,
+        child: Container(
+          padding: const EdgeInsets.all(6),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Row(
+                children: [
+                  Expanded(
+                      child: _toolButton(
+                          Icons.image_outlined,
+                          _img2img != null ? '图生图·用' : '图生图',
+                          _openImg2ImgPanel,
+                          active: _img2img != null)),
+                  const SizedBox(width: 6),
+                  Expanded(
+                      child: _toolButton(Icons.zoom_in, '超分',
+                          () => _openUpscale(_currentImage))),
+                  const SizedBox(width: 6),
+                  Expanded(
+                      child: _toolButton(
+                          Icons.explore_outlined, '灵感图库', _openExplore)),
+                  const SizedBox(width: 6),
+                  Expanded(
+                      child: _toolButton(
+                          Icons.palette_outlined,
+                          trayCount == 0 ? '画师托盘' : '托盘×$trayCount',
+                          _openArtistTray,
+                          active: trayCount > 0)),
+                  const SizedBox(width: 6),
+                  Expanded(
+                      child: _toolButton(
+                          _funcOpen ? Icons.close : Icons.more_horiz,
+                          '更多',
+                          () => setState(() => _funcOpen = !_funcOpen),
+                          active: _funcOpen)),
+                ],
               ),
-            ),
-          ),
-          const SizedBox(width: 10),
-          Expanded(
-            child: Frosted(
-              blur: 8,
-              color: AmbientTone.dock(tone),
-              borderRadius: BorderRadius.circular(20),
-              shadows: AppShadow.md,
-              child: Container(
-                padding: const EdgeInsets.all(6),
-                decoration: const BoxDecoration(),
-                child: Row(
-                  children: [
-                    Expanded(
-                        child:
-                            _dockButton(Icons.tune, '提示词', _openPromptSheet)),
-                    const SizedBox(width: 6),
-                    Expanded(flex: 3, child: _generateButton(height: 48)),
-                    const SizedBox(width: 6),
-                    Expanded(
-                        child: _dockButton(
-                            Icons.photo_library_outlined, '画廊', _openGallery)),
-                  ],
-                ),
+              const SizedBox(height: 6),
+              Row(
+                children: [
+                  Expanded(
+                      child:
+                          _dockButton(Icons.tune, '提示词', _openPromptSheet)),
+                  const SizedBox(width: 6),
+                  Expanded(flex: 3, child: _generateButton(height: 48)),
+                  const SizedBox(width: 6),
+                  Expanded(
+                      child: _dockButton(
+                          Icons.photo_library_outlined, '画廊', _openGallery)),
+                ],
               ),
-            ),
+            ],
           ),
-        ],
+        ),
+      ),
+    );
+  }
+
+  Widget _toolButton(IconData icon, String label, VoidCallback onTap,
+      {bool active = false}) {
+    return GestureDetector(
+      onTap: onTap,
+      child: Container(
+        height: 44,
+        decoration: BoxDecoration(
+          color: active ? kBlue.withOpacity(0.13) : AppColors.fill,
+          borderRadius: BorderRadius.circular(13),
+        ),
+        child: Column(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            Icon(icon, size: 18, color: active ? kBlue : AppColors.ink2),
+            const SizedBox(height: 2),
+            Text(label,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                    fontSize: 11,
+                    fontWeight: FontWeight.w600,
+                    letterSpacing: 0.2,
+                    color: active ? kBlue : kInk)),
+          ],
+        ),
       ),
     );
   }
@@ -3122,26 +3167,12 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
   Widget _funcOverlay() {
     final items = <(IconData, String, VoidCallback)>[
       (
-        Icons.image_outlined,
-        _img2img != null ? '图生图 · 使用中' : '图生图',
-        _openImg2ImgPanel
-      ),
-      (Icons.zoom_in, '超分放大', () => _openUpscale(_currentImage)),
-      (
         Icons.person_search_outlined,
         _activeRefCount > 0 ? '精确参考 ×$_activeRefCount' : '精确参考',
         _openPrecisePanel
       ),
       (Icons.brush_outlined, '局部重绘', () => _openInpaint(_currentImage)),
-      (Icons.explore_outlined, '灵感图库', _openExplore),
       (Icons.bookmark_outline, '提示词预设', _openPresets),
-      (
-        Icons.palette_outlined,
-        ArtistTrayStore.instance.items.value.isEmpty
-            ? '画师托盘'
-            : '画师托盘 ×${ArtistTrayStore.instance.items.value.length}',
-        _openArtistTray
-      ),
     ];
     return Positioned.fill(
       child: GestureDetector(
@@ -3150,12 +3181,12 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
           color: const Color(0x211D1D1F),
           child: SafeArea(
             child: Align(
-              alignment: Alignment.bottomLeft,
+              alignment: Alignment.bottomRight,
               child: Padding(
-                padding: const EdgeInsets.only(left: 16, bottom: 86),
+                padding: const EdgeInsets.only(right: 16, bottom: 136),
                 child: Column(
                   mainAxisSize: MainAxisSize.min,
-                  crossAxisAlignment: CrossAxisAlignment.start,
+                  crossAxisAlignment: CrossAxisAlignment.end,
                   children: [
                     for (var i = 0; i < items.length; i++)
                       TweenAnimationBuilder<double>(
@@ -3168,7 +3199,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                               offset: Offset(0, 24 * (1 - v)),
                               child: Transform.scale(
                                   scale: 0.76 + 0.24 * v,
-                                  alignment: Alignment.bottomLeft,
+                                  alignment: Alignment.bottomRight,
                                   child: child)),
                         ),
                         child: Padding(
@@ -3809,7 +3840,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
       required double displayValue,
       required ValueChanged<double> onChanged,
     }) {
-      return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      return Column(crossAxisAlignment: CrossAxisAlignment.end, children: [
         Row(children: [
           Text(label,
               style: const TextStyle(
@@ -3844,7 +3875,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
         color: kCard,
         borderRadius: BorderRadius.circular(16),
       ),
-      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      child: Column(crossAxisAlignment: CrossAxisAlignment.end, children: [
         // 头行：缩略图 + 编号/状态 + 小开关 + 删除
         Row(children: [
           ClipRRect(
@@ -3855,7 +3886,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
           const SizedBox(width: 12),
           Expanded(
             child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
+              crossAxisAlignment: CrossAxisAlignment.end,
               children: [
                 Text('参考图 ${i + 1}',
                     style: const TextStyle(
@@ -4712,7 +4743,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
   }
 
   Widget _quotaBar(String label, double percent) {
-    return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+    return Column(crossAxisAlignment: CrossAxisAlignment.end, children: [
       Row(children: [
         Text(label,
             style: const TextStyle(
@@ -6775,7 +6806,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     }
 
     Widget sliderRow(String label, String value, Widget slider) {
-      return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      return Column(crossAxisAlignment: CrossAxisAlignment.end, children: [
         Row(children: [
           Text(label, style: labelStyle),
           const Spacer(),
@@ -7004,7 +7035,7 @@ class _SettingsPageState extends State<SettingsPage> with WidgetsBindingObserver
           child: Row(children: [
             Expanded(
               child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
+                crossAxisAlignment: CrossAxisAlignment.end,
                 mainAxisAlignment: MainAxisAlignment.center,
                 children: [
                   Text(title,
@@ -7417,7 +7448,7 @@ class _SettingsPageState extends State<SettingsPage> with WidgetsBindingObserver
   Widget _section(String title,
       {required List<Widget> children,
       EdgeInsetsGeometry innerPadding = EdgeInsets.zero}) {
-    return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+    return Column(crossAxisAlignment: CrossAxisAlignment.end, children: [
       Padding(
         padding: const EdgeInsets.fromLTRB(16, 22, 16, 7),
         child: Text(title,
@@ -7525,7 +7556,7 @@ class _SettingsPageState extends State<SettingsPage> with WidgetsBindingObserver
                     style: TextStyle(fontSize: 12, color: kGray)),
               ]),
           _section('API 站点', children: [
-            _pad(Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            _pad(Column(crossAxisAlignment: CrossAxisAlignment.end, children: [
               const Text('请求发送到', style: TextStyle(fontSize: 15)),
               const SizedBox(height: 4),
               Text('当前：${ApiSite.label}（${ApiSite.base}）',
@@ -7591,7 +7622,7 @@ class _SettingsPageState extends State<SettingsPage> with WidgetsBindingObserver
           ]),
           _section('生成与显示', children: [
             _pad(
-                Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                Column(crossAxisAlignment: CrossAxisAlignment.end, children: [
               const Text('生成取消方式', style: TextStyle(fontSize: 15)),
               const SizedBox(height: 10),
               DragSegmented<CancelMode>(
@@ -7633,7 +7664,7 @@ class _SettingsPageState extends State<SettingsPage> with WidgetsBindingObserver
               },
             ),
             settingDivider,
-            _pad(Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            _pad(Column(crossAxisAlignment: CrossAxisAlignment.end, children: [
               const Text('圆点显示数量', style: TextStyle(fontSize: 15)),
               const SizedBox(height: 4),
               const Text('圆点窗口随当前图滑动，当前胶囊居中',
@@ -7703,7 +7734,7 @@ class _SettingsPageState extends State<SettingsPage> with WidgetsBindingObserver
             ),
             settingDivider,
             _pad(
-                Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                Column(crossAxisAlignment: CrossAxisAlignment.end, children: [
               const Text('默认尺寸', style: TextStyle(fontSize: 15)),
               const SizedBox(height: 10),
               LayoutBuilder(builder: (context, c) {
@@ -7859,7 +7890,7 @@ class _SettingsPageState extends State<SettingsPage> with WidgetsBindingObserver
           ]),
           _section('保存与导出', children: [
             _pad(
-                Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                Column(crossAxisAlignment: CrossAxisAlignment.end, children: [
               const Text('默认格式', style: TextStyle(fontSize: 15)),
               const SizedBox(height: 4),
               const Text('保存到相册与导出文件都按此格式；超分图转码不带元数据',
@@ -7966,7 +7997,7 @@ class _SettingsPageState extends State<SettingsPage> with WidgetsBindingObserver
             ),
             settingDivider,
             _pad(
-                Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                Column(crossAxisAlignment: CrossAxisAlignment.end, children: [
               const Text('Danbooru 中英对照表', style: TextStyle(fontSize: 15)),
               const SizedBox(height: 3),
               Text(
@@ -8011,7 +8042,7 @@ class _SettingsPageState extends State<SettingsPage> with WidgetsBindingObserver
             ])),
             settingDivider,
             _pad(
-                Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                Column(crossAxisAlignment: CrossAxisAlignment.end, children: [
               const Text('amenorira 中文标签库', style: TextStyle(fontSize: 15)),
               const SizedBox(height: 3),
               Text(
@@ -8079,7 +8110,7 @@ class _SettingsPageState extends State<SettingsPage> with WidgetsBindingObserver
             ])),
             settingDivider,
             _pad(
-                Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                Column(crossAxisAlignment: CrossAxisAlignment.end, children: [
               const Text('拼音数据（pinyin-data）', style: TextStyle(fontSize: 15)),
               const SizedBox(height: 3),
               Text(
@@ -8128,7 +8159,7 @@ class _SettingsPageState extends State<SettingsPage> with WidgetsBindingObserver
             ])),
             settingDivider,
             _pad(
-                Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                Column(crossAxisAlignment: CrossAxisAlignment.end, children: [
               const Text('ECDICT 英汉词典（替补）', style: TextStyle(fontSize: 15)),
               const SizedBox(height: 3),
               Text(
@@ -8187,7 +8218,7 @@ class _SettingsPageState extends State<SettingsPage> with WidgetsBindingObserver
             ),
             settingDivider,
             _pad(
-                Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                Column(crossAxisAlignment: CrossAxisAlignment.end, children: [
               const Text('NovelAI 法典（自行下载导入）', style: TextStyle(fontSize: 15)),
               const SizedBox(height: 3),
               Text(
@@ -8310,7 +8341,7 @@ class _SettingsPageState extends State<SettingsPage> with WidgetsBindingObserver
                 ],
                 const ListTile(
                   contentPadding: EdgeInsets.zero,
-                  title: Text('水苍玉 v0.8.49'),
+                  title: Text('水苍玉 v0.8.50'),
                   subtitle: Text(
                       '仓库：github.com/whjwwo/novelai-client\n数据源致谢：ffdkj Danbooru 中英对照表（MIT）、amenorira danbooru-tags-data-zh 中文标签库、mozillazg pinyin-data 拼音数据、skywind3000 ECDICT 英汉词典、AgIzT NovelAI-Tag 法典（用户自行下载）、Danbooru、Gelbooru'),
                 ),
@@ -8468,7 +8499,7 @@ class _GalleryPageState extends State<GalleryPage> {
       controller: _scroll,
       physics: const AlwaysScrollableScrollPhysics(),
       padding: const EdgeInsets.fromLTRB(16, 10, 16, 22),
-      child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      child: Row(crossAxisAlignment: CrossAxisAlignment.end, children: [
         Expanded(child: _galleryColumn(cols[0])),
         const SizedBox(width: 10),
         Expanded(child: _galleryColumn(cols[1])),
@@ -8530,7 +8561,7 @@ class _GalleryPageState extends State<GalleryPage> {
                 left: 8,
                 bottom: 8,
                 child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
+                  crossAxisAlignment: CrossAxisAlignment.end,
                   mainAxisSize: MainAxisSize.min,
                   children: [
                     if (img.kind != '文生图' || img.refCount > 0) ...[
@@ -8781,10 +8812,10 @@ class _GalleryPageState extends State<GalleryPage> {
           // 原型头部：大标题 + 计数副标题，右侧选择 + 关闭圆钮
           Padding(
             padding: const EdgeInsets.fromLTRB(16, 8, 12, 4),
-            child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            child: Row(crossAxisAlignment: CrossAxisAlignment.end, children: [
               Expanded(
                 child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
+                    crossAxisAlignment: CrossAxisAlignment.end,
                     children: [
                       Text(_selecting ? '已选 ${_selected.length} 张' : '画廊',
                           style: const TextStyle(
@@ -9364,7 +9395,7 @@ class _ImageDetailPageState extends State<ImageDetailPage> {
   /// 可长按选择的提示词块：长按拖选复制片段，右上角一键复制整段。
   Widget _copyablePrompt(String label, String text,
       {bool collapsed = false, Color labelColor = kGray}) {
-    return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+    return Column(crossAxisAlignment: CrossAxisAlignment.end, children: [
       Row(children: [
         Text(label,
             style: TextStyle(
@@ -9430,7 +9461,7 @@ class _ImageDetailPageState extends State<ImageDetailPage> {
               style: TextStyle(fontSize: 13, color: kGray));
         } else {
           body = Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
+              crossAxisAlignment: CrossAxisAlignment.end,
               children: [
                 const Text('擦除后显示（自定义元数据）· 长按可选择复制',
                     style: TextStyle(
@@ -9454,7 +9485,7 @@ class _ImageDetailPageState extends State<ImageDetailPage> {
                 ],
               ]);
         }
-        return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        return Column(crossAxisAlignment: CrossAxisAlignment.end, children: [
           body,
           const SizedBox(height: 4),
           GestureDetector(
@@ -9602,7 +9633,7 @@ class _ImageDetailPageState extends State<ImageDetailPage> {
               boxShadow: AppShadow.md,
             ),
             child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
+                crossAxisAlignment: CrossAxisAlignment.end,
                 mainAxisSize: MainAxisSize.min,
                 children: [
                   Row(children: [
