@@ -35,6 +35,7 @@ import 'compare.dart';
 import 'save_export.dart';
 import 'dict.dart';
 import 'amenorira.dart';
+import 'completion_plus.dart';
 import 'ecdict.dart';
 import 'pinyin_data.dart';
 import 'display_mode.dart';
@@ -1113,6 +1114,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
       await PinyinDataManager.instance.init();
       await DictManager.instance.init();
       await AmenoriraManager.instance.init();
+      CompletionHistory.instance.init();
       await EcdictManager.instance.init();
       // 拼音索引后台构建/复核，不阻塞界面
       DictManager.instance.ensurePinyinIndex();
@@ -5878,6 +5880,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     var dictQuery = '';
     var completionArmed = false; // 打开页面不弹补全，开始输入/修改后才显示
     var completionDismissed = false; // 点×关闭本次补全，继续输入重新出现
+    var multiSelect = <String>{}; // 长按多选插入
 
     HighlightController controllerFor(int t) => t == 0
         ? _prompt
@@ -5908,7 +5911,19 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
             final cursor = sel.isValid ? sel.baseOffset : text.length;
             final before = text.substring(0, cursor.clamp(0, text.length));
             final segStart = before.lastIndexOf(',') + 1;
-            final segment = before.substring(segStart).trim();
+            final rawSegment = before.substring(segStart).trim();
+            final shell = parseWeightShell(rawSegment);
+            final segment = shell.$1; // 权重外壳内层，补全只查内层
+            // 已写标签与上下文（联想/历史/意图用）
+            final writtenTags = text
+                .split(',')
+                .map((e) => parseWeightShell(e.trim()).$1
+                    .replaceFirst('artist:', '')
+                    .trim()
+                    .toLowerCase())
+                .where((e) => e.isNotEmpty && e != segment.toLowerCase())
+                .toList();
+            final writtenSet = writtenTags.toSet();
             // 固定标签/画师测试模式下抑制补全，避免框选时误触发遮挡
             final modeSuppress = _fixedMode || _artistTestMode;
             final showCompletion = _settings.completionEnabled &&
@@ -5939,6 +5954,14 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                 // ECDICT 替补：标签结果优先，同名不覆盖；中文可反查英文词
                 if (wantEcdict && category == null)
                   EcdictManager.instance.search(segment, limit: 5),
+                // 中文同音：转拼音再查（同音字容错）
+                if (wantAme && _homophonePinyin(segment) != null)
+                  AmenoriraManager.instance
+                      .search(_homophonePinyin(segment)!, category, limit: 10),
+                // 双拼解码后按全拼查
+                if (wantAme && decodeShuangpin(segment) != null)
+                  AmenoriraManager.instance
+                      .search(decodeShuangpin(segment)!, category, limit: 10),
               ]).then((lists) {
                 final merged = <String, TagItem>{};
                 for (final rows in lists) {
@@ -5968,22 +5991,39 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                 mergedAll.putIfAbsent('法典:${t.cn}', () => t);
               }
             }
+            if (showCompletion) {
+              for (final t in associationSuggestions(
+                  writtenTags, segment, writtenSet)) {
+                mergedAll.putIfAbsent(t.en, () => t);
+              }
+              for (final t in fuzzyLiteSearch(segment)) {
+                mergedAll.putIfAbsent(t.en, () => t);
+              }
+            }
             final counts = <int, int>{};
             for (final t in mergedAll.values) {
               counts[t.category] = (counts[t.category] ?? 0) + 1;
             }
             final showCompletionLayer = showCompletion && mergedAll.isNotEmpty;
             final suggestions = showCompletion
-                ? mergedAll.values
-                    .where((t) => category == null || t.category == category)
+                ? rankSuggestions(
+                        mergedAll.values
+                            .where((t) =>
+                                category == null || t.category == category)
+                            .toList(),
+                        segment,
+                        writtenTags,
+                        writtenSet)
                     .take(_settings.suggestionCount)
                     .toList()
                 : const <TagItem>[];
 
             void insertTag(TagItem t) {
-              final insert = t.category == 1
+              final base = t.category == 1
                   ? 'artist:${t.en}'
                   : t.en; // 不自动加空格，粘连只检测提示、手动修复
+              // 保留权重外壳：1.2::旧:: 换词后仍是 1.2::新::
+              final insert = '${shell.$2}$base${shell.$3}';
               final after = text.substring(cursor.clamp(0, text.length));
               final head = before.substring(0, segStart);
               final newText = '$head $insert, $after'.replaceAll('  ', ' ');
@@ -5992,7 +6032,31 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                 selection: TextSelection.collapsed(
                     offset: head.length + insert.length + 3),
               );
+              CompletionHistory.instance.record(t.en, writtenTags);
               setSheet(() => category = null);
+              _saveIndex();
+            }
+
+            void insertMulti() {
+              if (multiSelect.isEmpty) return;
+              final picked = suggestions
+                  .where((t) => multiSelect.contains(t.en))
+                  .toList();
+              final parts = picked
+                  .map((t) => t.category == 1 ? 'artist:${t.en}' : t.en)
+                  .join(', ');
+              final after = text.substring(cursor.clamp(0, text.length));
+              final head = before.substring(0, segStart);
+              final newText = '$head $parts, $after'.replaceAll('  ', ' ');
+              controller.value = TextEditingValue(
+                text: newText,
+                selection: TextSelection.collapsed(
+                    offset: head.length + parts.length + 3),
+              );
+              for (final t in picked) {
+                CompletionHistory.instance.record(t.en, writtenTags);
+              }
+              setSheet(() => multiSelect = {});
               _saveIndex();
             }
 
@@ -6533,12 +6597,31 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                                                             (context, i) {
                                                           final t =
                                                               suggestions[i];
+                                                          final isWritten =
+                                                              writtenSet.contains(
+                                                                  t.en.toLowerCase());
+                                                          final isPicked =
+                                                              multiSelect
+                                                                  .contains(t.en);
                                                           return InkWell(
-                                                            onTap: () =>
-                                                                insertTag(t),
+                                                            onTap: () {
+                                                              if (multiSelect
+                                                                  .isNotEmpty) {
+                                                                setSheet(() {
+                                                                  isPicked
+                                                                      ? multiSelect.remove(t.en)
+                                                                      : multiSelect.add(t.en);
+                                                                });
+                                                              } else {
+                                                                insertTag(t);
+                                                              }
+                                                            },
                                                             onLongPress: () =>
-                                                                _showTagInfo(
-                                                                    context, t),
+                                                                setSheet(() {
+                                                              isPicked
+                                                                  ? multiSelect.remove(t.en)
+                                                                  : multiSelect.add(t.en);
+                                                            }),
                                                             child: SizedBox(
                                                               height: 36,
                                                               child: Padding(
@@ -6610,9 +6693,13 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                                                                               BorderRadius.circular(99),
                                                                         ),
                                                                         child: Text(
-                                                                            t.source.isNotEmpty
-                                                                                ? t.source
-                                                                                : '精简',
+                                                                            isWritten
+                                                                                ? '已写'
+                                                                                : (isPicked
+                                                                                    ? '已选'
+                                                                                    : (t.source.isNotEmpty
+                                                                                        ? t.source
+                                                                                        : '精简')),
                                                                             style: const TextStyle(fontSize: 10, fontWeight: FontWeight.w700, color: kGray)),
                                                                       ),
                                                                     ]),
@@ -6623,6 +6710,16 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                                                       ),
                                               ),
                                             ]),
+                                            if (multiSelect.isNotEmpty)
+                                              Positioned(
+                                                bottom: 4,
+                                                right: 8,
+                                                child: FilledButton(
+                                                  onPressed: insertMulti,
+                                                  child: Text(
+                                                      '插入已选 ${multiSelect.length} 个'),
+                                                ),
+                                              ),
                                             Positioned(
                                               top: 0,
                                               right: 0,
@@ -6815,6 +6912,21 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
         );
       },
     ).whenComplete(_saveIndex);
+  }
+
+  /// 中文同音容错：把输入汉字转全拼再查拼音索引（同音字也能命中）。
+  String? _homophonePinyin(String segment) {
+    final py = PinyinDataManager.instance;
+    if (!py.downloaded) return null;
+    if (!RegExp(r'[\u4e00-\u9fff]').hasMatch(segment)) return null;
+    final buf = StringBuffer();
+    for (final ch in segment.split('')) {
+      final r = py.readings[ch];
+      if (r == null) return null;
+      buf.write(r.split(',').first);
+    }
+    final out = buf.toString();
+    return out.length >= 2 ? out : null;
   }
 
   /// 补全行长按：标签详情；无中文译名时 ECDICT 替补释义（标注来源）。
