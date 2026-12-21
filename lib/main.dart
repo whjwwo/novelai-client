@@ -71,8 +71,8 @@ void main() {
     WidgetsFlutterBinding.ensureInitialized();
     // 图片缓存扩容：灵感图库瀑布流+详情大图并存时默认 100MB 易被挤出，
     // 切浏览器回来关闭详情要整列重解码。扩到 256MB/600 张保留解码结果。
-    PaintingBinding.instance.imageCache.maximumSizeBytes = 256 << 20;
-    PaintingBinding.instance.imageCache.maximumSize = 600;
+    PaintingBinding.instance.imageCache.maximumSizeBytes = 160 << 20;
+    PaintingBinding.instance.imageCache.maximumSize = 320;
     await AppLog.instance.init();
     ThumbCache.instance.init();
     AppLog.instance.info('启动', '水苍玉 v0.8.51 启动');

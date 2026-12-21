@@ -260,7 +260,7 @@ class _BooruCard extends StatelessWidget {
               borderRadius: BorderRadius.circular(14),
               child: AspectRatio(
                 aspectRatio: p.aspect.clamp(0.4, 2.2),
-                child: BooruImage(post: p, cacheWidth: 400),
+                child: BooruImage(post: p, cacheWidth: 340),
               ),
             ),
             Positioned(
@@ -340,6 +340,36 @@ class _BooruCard extends StatelessWidget {
   }
 }
 
+
+/// 窗口化瀑布流：只构建 [start,end) 卡片，start 之前用等高占位
+/// 顶住滚动高度，刷再久常驻卡片数恒定（≤160），不越刷越卡。
+class _MasonryWindow {
+  final List<List<BooruPost>> cols;
+  final List<double> topHeights;
+  const _MasonryWindow(this.cols, this.topHeights);
+}
+
+_MasonryWindow masonryWindow(List<BooruPost> posts, int start, int end,
+    double colWidth, bool artistRow) {
+  final cols = <List<BooruPost>>[[], []];
+  final heights = [0.0, 0.0];
+  final top = [0.0, 0.0];
+  final n = end > posts.length ? posts.length : (end < 0 ? 0 : end);
+  for (var idx = 0; idx < n; idx++) {
+    final post = posts[idx];
+    final i = heights[0] <= heights[1] ? 0 : 1;
+    final aspect = post.aspect == 0 ? 0.77 : (post.aspect < 0.4 ? 0.4 : post.aspect > 2.2 ? 2.2 : post.aspect);
+    final h = colWidth / aspect + 10 + (artistRow && post.artistTags.isNotEmpty ? 24 : 0);
+    heights[i] += h;
+    if (idx < start) {
+      top[i] += h;
+    } else {
+      cols[i].add(post);
+    }
+  }
+  return _MasonryWindow(cols, top);
+}
+
 /// 灵感图库会话快照：画师速测回生图界面后，凭它回到原作品位置
 /// （来源/搜索/分级/排序/列表/滚动/详情下标全保留）。
 class ExploreSession {
@@ -417,6 +447,7 @@ class _ExplorePageState extends State<ExplorePage> {
   // 分页渲染：列表越刷越长时只构建前段卡片，滚近底部再扩，
   // 避免全量 Column 构建+网络图同时解码的长帧（进出/滚动卡顿主因）
   int _renderCount = 40;
+  int _renderStart = 0;
 
   String _source = 'danbooru';
   String _ratingMax = 'g';
@@ -544,6 +575,7 @@ class _ExplorePageState extends State<ExplorePage> {
       _posts = List.of(sess.posts);
       _favOnly = sess.favOnly;
       _renderCount = sess.posts.length < 120 ? 120 : sess.posts.length;
+      _renderStart = (_renderCount > 160 ? _renderCount - 160 : 0);
       _queryBySource.addAll(sess.queryBySource);
       _search.text = _queryBySource[_source] ?? '';
     }
@@ -572,8 +604,15 @@ class _ExplorePageState extends State<ExplorePage> {
           _scroll.position.maxScrollExtent - 1400) {
         final total = _favOnly ? _favorites.length : _posts.length;
         if (_renderCount < total) {
-          setState(() => _renderCount += 40);
+          setState(() {
+            _renderCount += 40;
+            if (_renderCount - _renderStart > 160) _renderStart += 40;
+          });
         }
+      }
+      if (_renderStart > 0 &&
+          _scroll.position.pixels < _scroll.position.maxScrollExtent * 0.25) {
+        setState(() => _renderStart = (_renderStart > 40 ? _renderStart - 40 : 0));
       }
       if (_scroll.position.pixels > _scroll.position.maxScrollExtent - 600 &&
           !_loadingMore &&
@@ -1299,6 +1338,8 @@ class _ExplorePageState extends State<ExplorePage> {
       _error = null;
       _page = 1;
       _offlineEnd = false;
+      _renderCount = 40;
+      _renderStart = 0;
     });
     try {
       final posts = await _fetch(1);
@@ -1878,17 +1919,11 @@ class _ExplorePageState extends State<ExplorePage> {
               onAction: () => _manualSync(_source))
           : _emptyState(Icons.search_off, '没有结果', '换个 tag，或放宽分级再试试');
     }
-    // 两列瀑布流（按预估高度分配），只渲染前 _renderCount 张
-    final render = shown.length > _renderCount
-        ? shown.sublist(0, _renderCount)
-        : shown;
-    final cols = <List<BooruPost>>[[], []];
-    final heights = [0.0, 0.0];
-    for (final p in render) {
-      final i = heights[0] <= heights[1] ? 0 : 1;
-      cols[i].add(p);
-      heights[i] += p.aspect == 0 ? 1.3 : 1 / p.aspect;
-    }
+    // 窗口化瀑布流：只构建最近 160 张，之前等高占位回收
+    final colWidth = (MediaQuery.of(context).size.width - 42) / 2;
+    final win = masonryWindow(
+        shown, _renderStart > shown.length ? shown.length : _renderStart, _renderCount, colWidth, true);
+    final cols = win.cols;
     return RefreshIndicator(
       color: _kBlue,
       onRefresh: _refresh,
@@ -1899,9 +1934,17 @@ class _ExplorePageState extends State<ExplorePage> {
         child: Column(children: [
           if (_offlineCache && !_favOnly) _offlineCacheBanner(),
           Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            Expanded(child: _column(cols[0], shown)),
+            Expanded(
+                child: Column(children: [
+              SizedBox(height: win.topHeights[0]),
+              _column(cols[0], shown),
+            ])),
             const SizedBox(width: 10),
-            Expanded(child: _column(cols[1], shown)),
+            Expanded(
+                child: Column(children: [
+              SizedBox(height: win.topHeights[1]),
+              _column(cols[1], shown),
+            ])),
           ]),
           if (_loadingMore)
             Padding(
@@ -3292,6 +3335,7 @@ class _ArtistWorksPageState extends State<_ArtistWorksPage> {
   bool _offlineCache = false; // 网络失败改看离线缓存
   String? _error;
   int _renderCount = 40;
+  int _renderStart = 0;
   Timer? _ratingTimer;
 
   bool get _dan => widget.source == 'danbooru';
@@ -3313,13 +3357,19 @@ class _ArtistWorksPageState extends State<_ArtistWorksPage> {
       final pos = _scroll.position;
       if (pos.pixels > pos.maxScrollExtent - 1400 &&
           _renderCount < _posts.length) {
-        setState(() => _renderCount += 40);
+        setState(() {
+          _renderCount += 40;
+          if (_renderCount - _renderStart > 160) _renderStart += 40;
+        });
       }
       if (pos.pixels > pos.maxScrollExtent - 600 &&
           !_loadingMore &&
           !_loading &&
           !_endReached) {
         _loadMore();
+      }
+      if (_renderStart > 0 && pos.pixels < pos.maxScrollExtent * 0.25) {
+        setState(() => _renderStart = (_renderStart > 40 ? _renderStart - 40 : 0));
       }
     });
     final restore = widget.restorePosts;
@@ -3328,6 +3378,7 @@ class _ArtistWorksPageState extends State<_ArtistWorksPage> {
       _page = widget.restorePage;
       _loading = false;
       _renderCount = restore.length < 120 ? 120 : restore.length;
+      _renderStart = (_renderCount > 160 ? _renderCount - 160 : 0);
       if (widget.restoreDetailIndex >= 0) {
         WidgetsBinding.instance.addPostFrameCallback((_) {
           if (mounted) {
@@ -3400,6 +3451,7 @@ class _ArtistWorksPageState extends State<_ArtistWorksPage> {
       _page = 1;
       _endReached = false;
       _renderCount = 40;
+      _renderStart = 0;
     });
     try {
       final posts = await _fetch(1);
@@ -3742,15 +3794,10 @@ class _ArtistWorksPageState extends State<_ArtistWorksPage> {
         ),
       );
     }
-    final render =
-        _posts.length > _renderCount ? _posts.sublist(0, _renderCount) : _posts;
-    final cols = <List<BooruPost>>[[], []];
-    final heights = [0.0, 0.0];
-    for (final p in render) {
-      final i = heights[0] <= heights[1] ? 0 : 1;
-      cols[i].add(p);
-      heights[i] += p.aspect == 0 ? 1.3 : 1 / p.aspect;
-    }
+    final colWidth = (MediaQuery.of(context).size.width - 42) / 2;
+    final win = masonryWindow(_posts,
+        _renderStart > _posts.length ? _posts.length : _renderStart, _renderCount, colWidth, false);
+    final cols = win.cols;
     return RefreshIndicator(
       color: _kBlue,
       onRefresh: _refresh,
@@ -3761,9 +3808,17 @@ class _ArtistWorksPageState extends State<_ArtistWorksPage> {
         child: Column(children: [
           if (_offlineCache) _offlineCacheBanner(),
           Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            Expanded(child: _column(cols[0])),
+            Expanded(
+                child: Column(children: [
+              SizedBox(height: win.topHeights[0]),
+              _column(cols[0]),
+            ])),
             const SizedBox(width: 10),
-            Expanded(child: _column(cols[1])),
+            Expanded(
+                child: Column(children: [
+              SizedBox(height: win.topHeights[1]),
+              _column(cols[1]),
+            ])),
           ]),
           if (_loadingMore)
             Padding(
