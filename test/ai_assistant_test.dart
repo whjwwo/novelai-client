@@ -141,6 +141,44 @@ void main() {
     expect(back.thinking, 'high');
   });
 
+  test('内置两条规则原文', () {
+    final rules = builtinAiRules();
+    expect(rules.length, 2);
+    expect(rules.every((r) => r.builtin && r.enabled), isTrue);
+    expect(rules[0].content, contains('NovelAI 4.5/V5 Prompt Specification'));
+    expect(rules[1].content, contains('事实与状态账本'));
+  });
+
+  test('规则往返与启用状态', () {
+    final r = AiRule(
+        id: 'x', name: '我的规则', content: '内容', enabled: false);
+    final back = AiRule.fromJson(r.toJson());
+    expect(back.name, '我的规则');
+    expect(back.enabled, isFalse);
+    expect(back.builtin, isFalse);
+  });
+
+  test('nl 宏处理', () {
+    const text = 'A{{#nl}}带nl{{/nl}}B{{^nl}}不带{{/nl}}C';
+    expect(applyNlMacros(text, useNl: true), 'A带nlBC');
+    expect(applyNlMacros(text, useNl: false), 'AB不带C');
+  });
+
+  test('系统提示词拼启用规则、全关回退精简核心', () {
+    final rules = [
+      AiRule(id: '1', name: '开着的', content: '规则甲内容'),
+      AiRule(id: '2', name: '关着的', content: '规则乙内容', enabled: false),
+    ];
+    final prompt = aiSystemPrompt(useNl: true, rules: rules);
+    expect(prompt, contains('规则甲内容'));
+    expect(prompt, isNot(contains('规则乙内容')));
+    expect(prompt, contains('"prompts"'));
+    final fallback = aiSystemPrompt(useNl: true, rules: [
+      AiRule(id: '3', name: '关', content: 'x', enabled: false),
+    ]);
+    expect(fallback, aiCoreSystemPrompt(useNl: true));
+  });
+
   test('对话往返保留草稿与错误标记', () {
     final conv = AiConversation(id: '9', title: 'T', draft: '没发完', messages: [
       AiMessage(role: 'assistant', text: '坏了', error: true),

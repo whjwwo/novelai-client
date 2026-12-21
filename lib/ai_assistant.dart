@@ -7,6 +7,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:path_provider/path_provider.dart';
 
+import 'ai_rules_builtin.dart';
 import 'app_log.dart';
 import 'app_settings.dart';
 import 'characters.dart';
@@ -23,6 +24,11 @@ import 'theme.dart';
 /// 内置提示词）：顶栏模型/思考/token 胶囊、钉住展开条、本窗口提示词
 /// 清单与导出、下一组/随机灵感快捷动作、清空上下文保留卡片、接口预设
 /// 切换、流式阶段显示。
+/// v0.8.69 提示词规则管理页：两套规则原文内置（ai_rules_builtin.dart），
+/// 可查看/启用停用/编辑/新增/复制/删除/恢复原文，持久化在
+/// ai_assistant.json 的 rules 字段（旧数据无此字段时种子内置两条，
+/// 之后以用户保存为准，删光也不回退重种）。启用的规则全文拼进
+/// 系统提示词；一条都没启用时回退到下面的精简核心。
 
 String _s(Object? v) => v is String ? v : (v == null ? '' : '$v');
 double _d(Object? v, double fallback) {
@@ -520,7 +526,52 @@ String humanizeAiError(Object e) {
   return s.length > 300 ? '${s.substring(0, 300)}…' : s;
 }
 
-String aiSystemPrompt({required bool useNl}) => '''
+/// 系统提示词：有启用的规则时，规则全文（处理 nl 宏后）拼在前面，
+/// 后面跟本 App 的输出合同；一条规则都没启用时回退精简核心，
+/// 保证关掉规则助手照样能出卡片。
+String aiSystemPrompt({required bool useNl, List<AiRule> rules = const []}) {
+  final enabled = [
+    for (final r in rules)
+      if (r.enabled && r.content.trim().isNotEmpty) r
+  ];
+  if (enabled.isEmpty) return aiCoreSystemPrompt(useNl: useNl);
+  final buf = StringBuffer()
+    ..writeln('你是水苍玉的 NovelAI 提示词助手。用户用中文描述想要的画面，'
+        '你严格按下面用户启用的提示词规则产出可直接生图的提示词。')
+    ..writeln('规则里提到的 Base Prompt / Character Prompt 分工、'
+        '思维链顺序、权重与体型锁等都必须执行；规则与下面输出合同冲突时，'
+        '内容听规则、格式听输出合同。');
+  for (final r in enabled) {
+    buf
+      ..writeln()
+      ..writeln('===== 规则：${r.name} =====')
+      ..writeln(applyNlMacros(r.content.trim(), useNl: useNl));
+  }
+  buf
+    ..writeln()
+    ..writeln('===== 输出合同（本 App 固定，覆盖规则里的输出格式）=====')
+    ..writeln(useNl
+        ? 'Base 与每位角色各带一段英文自然语言（baseNl / nl），与 tag 不冲突。'
+        : '本次只要 tag，baseNl 与 nl 给空串。')
+    ..writeln('多角色时给每位角色位置 x/y（0–1，左上为 0,0，单人居中 0.5,0.5），'
+        '左右站位与构图描述一致。')
+    ..writeln('用户让你改上一组/当前提示词时，只改他点名的部分，'
+        '其余身份锁与结构原样保留，输出完整新卡片（不要只给差异）。')
+    ..writeln('只输出一个 JSON 对象，不要代码围栏外的任何文字：')
+    ..writeln('{"reply":"给用户的中文简短说明（选了什么构图/表情/为什么）",'
+        '"prompts":[{"title":"这组的名字","baseTag":"Base 英文 tag 串",'
+        '"baseNl":"${useNl ? 'Base 英文自然语言' : ''}",'
+        '"negative":"负面 tag 串","characters":[{"name":"角色名",'
+        '"tag":"角色英文 tag 串","nl":"${useNl ? '角色英文自然语言' : ''}",'
+        '"uc":"该角色负面，可空","x":0.5,"y":0.5}]}]}')
+    ..writeln('用户只闲聊或问问题时 prompts 给空数组，reply 正常回答。'
+        '用户要多组就给多组（默认 1 组，要几组给几组，最多 4 组）。'
+        '不要在 tag 里加画师名和质量词，除非用户明确要求。');
+  return buf.toString();
+}
+
+/// 精简核心：两套规则的可执行提炼，一条规则都没启用时的回退。
+String aiCoreSystemPrompt({required bool useNl}) => '''
 你是水苍玉的 NovelAI 提示词助手。用户用中文描述想要的画面，你按下面两套规则产出可直接生图的提示词：NAI 规范改进版（规则 1–32）与思维链改进版。
 
 先在心里过一遍：事实与状态账本（角色永久事实/临时状态/单帧表情分开，临时状态不无故恢复默认）；角色清点（谁在场、原创还是同人、体型档位逐部位）；构图与镜头（景别含核心接触点、视角与视线一致）；强度档位（表情栈随强度只升不降）。每个判断一次定死，不自问自答、不预写 tag 串。想完再输出。
@@ -766,6 +817,82 @@ class AiAssistantClient {
   }
 }
 
+/// 一条提示词规则。builtin=true 的两条是 Xie 的两套原文内置，
+/// 编辑后以用户版本为准，可在管理页恢复原文。
+class AiRule {
+  String id;
+  String name;
+  String content;
+  bool enabled;
+  bool builtin;
+  int updatedAt;
+  AiRule({
+    required this.id,
+    required this.name,
+    required this.content,
+    this.enabled = true,
+    this.builtin = false,
+    int? updatedAt,
+  }) : updatedAt = updatedAt ?? DateTime.now().millisecondsSinceEpoch;
+  Map<String, dynamic> toJson() => {
+        'id': id,
+        'name': name,
+        'content': content,
+        'enabled': enabled,
+        'builtin': builtin,
+        'updatedAt': updatedAt,
+      };
+  factory AiRule.fromJson(Map<dynamic, dynamic> j) => AiRule(
+        id: _s(j['id']),
+        name: _s(j['name']).isEmpty ? '未命名规则' : _s(j['name']),
+        content: _s(j['content']),
+        enabled: j['enabled'] != false,
+        builtin: j['builtin'] == true,
+        updatedAt: j['updatedAt'] is num ? (j['updatedAt'] as num).toInt() : 0,
+      );
+  AiRule copy() => AiRule(
+        id: id,
+        name: name,
+        content: content,
+        enabled: enabled,
+        builtin: builtin,
+        updatedAt: updatedAt,
+      );
+}
+
+/// 内置两条规则（原文逐字）。id 固定，恢复原文/判重都靠它。
+List<AiRule> builtinAiRules() => [
+      AiRule(
+        id: 'builtin-nai-spec',
+        name: kBuiltinRuleSpecName,
+        content: kBuiltinRuleSpec,
+        builtin: true,
+      ),
+      AiRule(
+        id: 'builtin-nai-chain',
+        name: kBuiltinRuleChainName,
+        content: kBuiltinRuleChain,
+        builtin: true,
+      ),
+    ];
+
+/// 处理规则原文里的 nl 宏：{{#nl}}…{{/nl}} 只在附带自然语言时保留，
+/// {{^nl}}…{{/nl}} 相反。原文是给 SillyTavern 插件的模板，
+/// 不处理的话宏标记会原样发给模型。
+String applyNlMacros(String text, {required bool useNl}) {
+  var out = text;
+  final keep = RegExp(r'\{\{#nl\}\}([\s\S]*?)\{\{/nl\}\}');
+  final drop = RegExp(r'\{\{\^nl\}\}([\s\S]*?)\{\{/nl\}\}');
+  // 迭代到稳定，容忍宏嵌套。
+  for (var i = 0; i < 8; i++) {
+    final before = out;
+    out = out.replaceAllMapped(keep, (m) => useNl ? m.group(1)! : '');
+    out = out.replaceAllMapped(drop, (m) => useNl ? '' : m.group(1)!);
+    if (out == before) break;
+  }
+  return out;
+}
+
 /// 接口预设（学哈基米「切换接口预设/模型」）：一组 Base/模型/思考档，
 /// 密钥按预设 id 单独进安全存储，不落 JSON。
 class AiPreset {
@@ -806,6 +933,10 @@ class AiChatStore {
   final _secure = const FlutterSecureStorage();
   List<AiConversation> conversations = [];
   List<AiPreset> presets = [];
+
+  /// 提示词规则（管理页维护）。旧数据没有 rules 字段时种子内置两条；
+  /// 一旦保存过就以保存为准（删光也不重种，设置不回退）。
+  List<AiRule> rules = builtinAiRules();
   String activeId = '';
   Future<void> _saveChain = Future.value();
 
@@ -837,6 +968,15 @@ class AiChatStore {
                 in (data['presets'] is List ? data['presets'] as List : const []))
               if (p is Map && _s(p['id']).isNotEmpty) AiPreset.fromJson(p)
           ];
+          // rules 字段存在（哪怕空数组）就以保存为准；不存在才是
+          // 旧版本数据，种子内置两条。
+          if (data.containsKey('rules')) {
+            rules = [
+              for (final r
+                  in (data['rules'] is List ? data['rules'] as List : const []))
+                if (r is Map && _s(r['id']).isNotEmpty) AiRule.fromJson(r)
+            ];
+          }
         }
       }
     } catch (e) {
@@ -889,6 +1029,7 @@ class AiChatStore {
             jsonEncode({
               'activeId': activeId,
               'presets': [for (final p in presets) p.toJson()],
+              'rules': [for (final r in rules) r.toJson()],
               'conversations': [for (final c in conversations) c.toJson()],
             }),
             flush: true);
@@ -921,6 +1062,393 @@ class AiChatStore {
 }
 
 typedef AiApplyCallback = void Function(AiPromptCard card, bool generate);
+
+/// 提示词规则管理页：查看/启用停用/编辑/新增/复制/删除/恢复原文。
+/// 改动直接写回 store 并持久化，返回时助手页刷新 token 胶囊。
+class AiRulesPage extends StatefulWidget {
+  final AiChatStore store;
+  const AiRulesPage({super.key, required this.store});
+  @override
+  State<AiRulesPage> createState() => _AiRulesPageState();
+}
+
+class _AiRulesPageState extends State<AiRulesPage> {
+  final _search = TextEditingController();
+
+  AiChatStore get _store => widget.store;
+  int get _enabledCount => _store.rules.where((r) => r.enabled).length;
+
+  void _persist() {
+    _store.save();
+    if (mounted) setState(() {});
+  }
+
+  Future<void> _editRule(AiRule? rule) async {
+    final isNew = rule == null;
+    final nameC = TextEditingController(text: rule?.name ?? '');
+    final contentC = TextEditingController(text: rule?.content ?? '');
+    var enabled = rule?.enabled ?? true;
+    final saved = await Navigator.push<bool>(
+      context,
+      MaterialPageRoute(
+        builder: (ctx) => StatefulBuilder(
+          builder: (ctx, setPage) => Scaffold(
+            backgroundColor: AppColors.bg,
+            appBar: AppBar(
+              backgroundColor: AppColors.bg,
+              foregroundColor: AppColors.ink,
+              elevation: 0,
+              title: Text(isNew ? '新增规则' : '查看 / 编辑规则'),
+              actions: [
+                TextButton(
+                  onPressed: () {
+                    if (nameC.text.trim().isEmpty ||
+                        contentC.text.trim().isEmpty) {
+                      ScaffoldMessenger.of(ctx).showSnackBar(
+                          const SnackBar(content: Text('名字和内容都不能为空')));
+                      return;
+                    }
+                    Navigator.pop(ctx, true);
+                  },
+                  child: const Text('保存'),
+                ),
+              ],
+            ),
+            body: SafeArea(
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(16, 8, 16, 16),
+                child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      TextField(
+                        controller: nameC,
+                        decoration: const InputDecoration(
+                            labelText: '规则名字', border: OutlineInputBorder()),
+                      ),
+                      SwitchListTile(
+                        contentPadding: EdgeInsets.zero,
+                        title: const Text('启用这条规则'),
+                        subtitle: const Text('启用后每轮对话都会把全文发给模型'),
+                        value: enabled,
+                        onChanged: (v) => setPage(() => enabled = v),
+                      ),
+                      Row(children: [
+                        Text(
+                            '${contentC.text.length} 字 · 约 ${tokenLabel(estimateTokens(contentC.text))}',
+                            style: TextStyle(
+                                fontSize: 12, color: AppColors.ink3)),
+                        const Spacer(),
+                        TextButton.icon(
+                          icon: const Icon(Icons.content_paste_outlined,
+                              size: 16),
+                          label: const Text('粘贴替换'),
+                          onPressed: () async {
+                            final data =
+                                await Clipboard.getData(Clipboard.kTextPlain);
+                            final text = data?.text ?? '';
+                            if (text.trim().isEmpty) return;
+                            setPage(() => contentC.text = text);
+                          },
+                        ),
+                        TextButton.icon(
+                          icon: const Icon(Icons.copy_outlined, size: 16),
+                          label: const Text('复制全文'),
+                          onPressed: () => Clipboard.setData(
+                              ClipboardData(text: contentC.text)),
+                        ),
+                      ]),
+                      Expanded(
+                        child: TextField(
+                          controller: contentC,
+                          expands: true,
+                          maxLines: null,
+                          minLines: null,
+                          textAlignVertical: TextAlignVertical.top,
+                          style:
+                              const TextStyle(fontSize: 13, height: 1.5),
+                          decoration: const InputDecoration(
+                            hintText: '规则全文……支持 {{#nl}}…{{/nl}} 宏，'
+                                '附带自然语言时保留、关掉时剔除',
+                            border: OutlineInputBorder(),
+                            alignLabelWithHint: true,
+                          ),
+                          onChanged: (_) => setPage(() {}),
+                        ),
+                      ),
+                    ]),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    if (saved != true) return;
+    if (isNew) {
+      _store.rules = [
+        ..._store.rules,
+        AiRule(
+          id: 'rule-${DateTime.now().microsecondsSinceEpoch}',
+          name: nameC.text.trim(),
+          content: contentC.text,
+          enabled: enabled,
+        ),
+      ];
+    } else {
+      rule.name = nameC.text.trim();
+      rule.content = contentC.text;
+      rule.enabled = enabled;
+      rule.updatedAt = DateTime.now().millisecondsSinceEpoch;
+    }
+    _persist();
+  }
+
+  Future<void> _confirmDelete(AiRule rule) async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('删除这条规则？'),
+        content: Text(rule.builtin
+            ? '「${rule.name}」是内置规则，删掉后可在本页底部恢复内置规则。'
+            : '「${rule.name}」会被删掉，不能恢复。'),
+        actions: [
+          TextButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: const Text('取消')),
+          FilledButton(
+            style: FilledButton.styleFrom(backgroundColor: AppColors.red),
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('删除'),
+          ),
+        ],
+      ),
+    );
+    if (ok != true) return;
+    _store.rules = [for (final r in _store.rules) if (r.id != rule.id) r];
+    _persist();
+  }
+
+  /// 恢复内置：缺失的补回、被改过的还原原文（保留启用状态）。
+  void _restoreBuiltins() {
+    final builtins = builtinAiRules();
+    final byId = {for (final r in _store.rules) r.id: r};
+    _store.rules = [
+      for (final b in builtins)
+        if (byId.containsKey(b.id))
+          (byId[b.id]!
+            ..name = b.name
+            ..content = b.content
+            ..builtin = true
+            ..updatedAt = DateTime.now().millisecondsSinceEpoch)
+        else
+          b,
+      for (final r in _store.rules)
+        if (!builtins.any((b) => b.id == r.id)) r,
+    ];
+    _persist();
+    ScaffoldMessenger.of(context)
+        .showSnackBar(const SnackBar(content: Text('内置规则已恢复原文')));
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final q = _search.text.trim();
+    final list = [
+      for (final r in _store.rules)
+        if (q.isEmpty || r.name.contains(q) || r.content.contains(q)) r
+    ];
+    final enabledTokens = _store.rules
+        .where((r) => r.enabled)
+        .fold(0, (sum, r) => sum + estimateTokens(r.content));
+    return Scaffold(
+      backgroundColor: AppColors.bg,
+      appBar: AppBar(
+        backgroundColor: AppColors.bg,
+        foregroundColor: AppColors.ink,
+        elevation: 0,
+        title: const Text('提示词规则'),
+        actions: [
+          IconButton(
+            icon: const Icon(Icons.add),
+            tooltip: '新增规则',
+            onPressed: () => _editRule(null),
+          ),
+        ],
+      ),
+      body: Column(children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
+          child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  '已启用 $_enabledCount / ${_store.rules.length} 条 · '
+                  '每轮约多发 ${tokenLabel(enabledTokens)}',
+                  style: TextStyle(
+                      fontSize: 13,
+                      fontWeight: FontWeight.w600,
+                      color: AppColors.ink),
+                ),
+                const SizedBox(height: 4),
+                Text(
+                  '启用的规则全文会拼进系统提示词发给模型。两条内置规则是你的'
+                  ' NAI 规范+思维链原文，全开每轮 token 消耗大，'
+                  '额度紧时可以只开一条或全关（全关自动用精简核心）。',
+                  style: TextStyle(fontSize: 12, color: AppColors.ink2),
+                ),
+                const SizedBox(height: 10),
+                TextField(
+                  controller: _search,
+                  decoration: const InputDecoration(
+                      hintText: '搜索规则',
+                      prefixIcon: Icon(Icons.search, size: 18),
+                      isDense: true,
+                      border: OutlineInputBorder()),
+                  onChanged: (_) => setState(() {}),
+                ),
+              ]),
+        ),
+        Expanded(
+          child: list.isEmpty
+              ? Center(
+                  child: Text(
+                      _store.rules.isEmpty
+                          ? '还没有规则，点右上角新增，或恢复内置规则'
+                          : '没有匹配的规则',
+                      style: TextStyle(color: AppColors.ink2)))
+              : ListView.builder(
+                  padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+                  itemCount: list.length,
+                  itemBuilder: (ctx, i) {
+                    final r = list[i];
+                    final preview =
+                        r.content.trim().replaceAll(RegExp(r'\s+'), ' ');
+                    return Container(
+                      margin: const EdgeInsets.only(bottom: 10),
+                      decoration: BoxDecoration(
+                        color: AppColors.cardSolid,
+                        borderRadius: BorderRadius.circular(16),
+                        border: Border.all(color: AppColors.line),
+                      ),
+                      child: ListTile(
+                        contentPadding:
+                            const EdgeInsets.fromLTRB(14, 6, 6, 6),
+                        title: Row(children: [
+                          Flexible(
+                            child: Text(r.name,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(
+                                    fontWeight: FontWeight.w600)),
+                          ),
+                          if (r.builtin)
+                            Container(
+                              margin: const EdgeInsets.only(left: 6),
+                              padding: const EdgeInsets.symmetric(
+                                  horizontal: 6, vertical: 1),
+                              decoration: BoxDecoration(
+                                color: AppColors.blue.withOpacity(0.12),
+                                borderRadius: BorderRadius.circular(999),
+                              ),
+                              child: Text('内置',
+                                  style: TextStyle(
+                                      fontSize: 11, color: AppColors.blue)),
+                            ),
+                        ]),
+                        subtitle: Text(
+                          '${r.content.length} 字 · 约 '
+                          '${tokenLabel(estimateTokens(r.content))}\n$preview',
+                          maxLines: 3,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                        trailing: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Switch(
+                                value: r.enabled,
+                                activeThumbColor: AppColors.blue,
+                                onChanged: (v) {
+                                  r.enabled = v;
+                                  r.updatedAt =
+                                      DateTime.now().millisecondsSinceEpoch;
+                                  _persist();
+                                },
+                              ),
+                              PopupMenuButton<String>(
+                                icon: const Icon(Icons.more_horiz),
+                                onSelected: (v) async {
+                                  if (v == 'edit') {
+                                    _editRule(r);
+                                  } else if (v == 'copy') {
+                                    await Clipboard.setData(
+                                        ClipboardData(text: r.content));
+                                    if (mounted) {
+                                      ScaffoldMessenger.of(context)
+                                          .showSnackBar(const SnackBar(
+                                              content: Text('规则全文已复制')));
+                                    }
+                                  } else if (v == 'duplicate') {
+                                    _store.rules = [
+                                      ..._store.rules,
+                                      AiRule(
+                                        id: 'rule-${DateTime.now().microsecondsSinceEpoch}',
+                                        name: '${r.name}（副本）',
+                                        content: r.content,
+                                        enabled: false,
+                                      ),
+                                    ];
+                                    _persist();
+                                  } else if (v == 'delete') {
+                                    _confirmDelete(r);
+                                  }
+                                },
+                                itemBuilder: (_) => const [
+                                  PopupMenuItem(
+                                      value: 'edit', child: Text('查看 / 编辑')),
+                                  PopupMenuItem(
+                                      value: 'copy', child: Text('复制全文')),
+                                  PopupMenuItem(
+                                      value: 'duplicate',
+                                      child: Text('复制为新规则')),
+                                  PopupMenuItem(
+                                      value: 'delete', child: Text('删除')),
+                                ],
+                              ),
+                            ]),
+                        onTap: () => _editRule(r),
+                      ),
+                    );
+                  },
+                ),
+        ),
+        SafeArea(
+          top: false,
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+            child: Row(children: [
+              Expanded(
+                child: OutlinedButton.icon(
+                  icon: const Icon(Icons.restore_outlined, size: 18),
+                  label: const Text('恢复内置规则原文'),
+                  onPressed: _restoreBuiltins,
+                ),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: FilledButton.icon(
+                  style: FilledButton.styleFrom(
+                      backgroundColor: AppColors.blue),
+                  icon: const Icon(Icons.add, size: 18),
+                  label: const Text('新增规则'),
+                  onPressed: () => _editRule(null),
+                ),
+              ),
+            ]),
+          ),
+        ),
+      ]),
+    );
+  }
+}
 
 class AiAssistantPage extends StatefulWidget {
   final AiApplyCallback onApply;
@@ -1054,7 +1582,7 @@ class _AiAssistantPageState extends State<AiAssistantPage> {
         messages: [
           {
             'role': 'system',
-            'content': aiSystemPrompt(useNl: _settings.aiUseNl)
+            'content': aiSystemPrompt(useNl: _settings.aiUseNl, rules: _store.rules)
           },
           if (conv.pinned.trim().isNotEmpty)
             {'role': 'system', 'content': '用户钉住的长期设定（每轮都遵守）：\n${conv.pinned}'},
@@ -1126,6 +1654,14 @@ class _AiAssistantPageState extends State<AiAssistantPage> {
 
   void _stop() => _client.cancel();
 
+  Future<void> _openRules() async {
+    await Navigator.push<void>(
+      context,
+      MaterialPageRoute(builder: (_) => AiRulesPage(store: _store)),
+    );
+    if (mounted) setState(() {});
+  }
+
   /// 清空上下文：卡片与记录保留，之后的历史从分界处重新算。
   void _clearContext() {
     final conv = _store.active;
@@ -1145,7 +1681,7 @@ class _AiAssistantPageState extends State<AiAssistantPage> {
   ({int system, int pinned, int home, int history, int draft, int total})
       get _tokenBreakdown {
     final conv = _store.active;
-    final system = estimateTokens(aiSystemPrompt(useNl: _settings.aiUseNl));
+    final system = estimateTokens(aiSystemPrompt(useNl: _settings.aiUseNl, rules: _store.rules));
     final pinned = estimateTokens(conv.pinned);
     final home = estimateTokens(widget.homeContext);
     final history = aiHistoryMessages(conv)
@@ -1186,7 +1722,7 @@ class _AiAssistantPageState extends State<AiAssistantPage> {
                     fontWeight: FontWeight.w700,
                     color: AppColors.ink)),
             const SizedBox(height: 10),
-            row('系统规则（NAI 规范+思维链）', b.system),
+            row('系统规则（启用 ${_store.rules.where((r) => r.enabled).length} 条）', b.system),
             row('钉住设定', b.pinned),
             row('主页当前提示词', b.home),
             row('对话历史（最近 20 条）', b.history),
@@ -2194,6 +2730,10 @@ class _AiAssistantPageState extends State<AiAssistantPage> {
                       _openConfig),
                   _capsule(tokenLabel(_tokenBreakdown.total),
                       _openTokenDetail),
+                  _capsule(
+                      '规则 ${_store.rules.where((r) => r.enabled).length}'
+                      '/${_store.rules.length}',
+                      _openRules),
                 ]),
               ),
           ],
@@ -2217,6 +2757,10 @@ class _AiAssistantPageState extends State<AiAssistantPage> {
               icon: const Icon(Icons.forum_outlined),
               tooltip: '对话列表',
               onPressed: _loading ? null : _openConversations),
+          IconButton(
+              icon: const Icon(Icons.menu_book_outlined),
+              tooltip: '提示词规则',
+              onPressed: _loading ? null : _openRules),
           IconButton(
               icon: const Icon(Icons.settings_outlined),
               tooltip: '接口与模型',
