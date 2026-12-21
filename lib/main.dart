@@ -6094,6 +6094,19 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
             }
             final visibleSuggestions =
                 suggestions.take(visibleCount).toList();
+            // 短标签单行紧凑（标签+翻译同行），长标签两行完整显示翻译
+            bool isCompactTag(TagItem t) =>
+                !_settings.showCnName ||
+                t.cn.isEmpty ||
+                (t.en.length <= 20 && t.cn.length <= 9);
+            double tagRowHeight(TagItem t) => isCompactTag(t) ? 34 : 54;
+            final viewportRows = max(
+                1,
+                min(visibleSuggestions.length,
+                    _settings.suggestionCount.clamp(4, 8)));
+            final completionListHeight = visibleSuggestions
+                .take(viewportRows)
+                .fold<double>(0, (sum, t) => sum + tagRowHeight(t));
 
             void insertTag(TagItem t) {
               final base = t.category == 1
@@ -6656,15 +6669,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                                               SizedBox(
                                                 height: suggestions.isEmpty
                                                     ? 132
-                                                    : 36.0 *
-                                                        max(
-                                                        1,
-                                                        min(
-                                                            visibleSuggestions
-                                                                .length,
-                                                            _settings
-                                                                .suggestionCount
-                                                                .clamp(4, 8))),
+                                                    : completionListHeight,
                                                 child: suggestions.isEmpty
                                                     ? _completionEmptyGuide(
                                                         segment,
@@ -6746,86 +6751,38 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                                                                   : multiSelect.add(t.en);
                                                             }),
                                                             child: SizedBox(
-                                                              height: 36,
+                                                              height: tagRowHeight(t),
                                                               child: Padding(
-                                                                padding: const EdgeInsets
-                                                                    .symmetric(
-                                                                    horizontal:
-                                                                        8),
-                                                                child: Row(
-                                                                    children: [
-                                                                      Container(
-                                                                        width:
-                                                                            7,
-                                                                        height:
-                                                                            7,
-                                                                        decoration:
-                                                                            BoxDecoration(
-                                                                          color:
-                                                                              _catColor(t.category),
-                                                                          shape:
-                                                                              BoxShape.circle,
-                                                                        ),
-                                                                      ),
-                                                                      const SizedBox(
-                                                                          width:
-                                                                              8),
-                                                                      Text(t.en,
-                                                                          style: TextStyle(
-                                                                              fontSize: 12.5,
-                                                                              fontWeight: FontWeight.w600,
-                                                                              letterSpacing: -0.25,
-                                                                              color: kInk)),
-                                                                      const SizedBox(
-                                                                          width:
-                                                                              8),
-                                                                      if (_settings
-                                                                          .showCnName)
-                                                                        Expanded(
-                                                                          child: Text(
-                                                                              t.cn,
-                                                                              overflow: TextOverflow.ellipsis,
-                                                                              style: TextStyle(fontSize: 12, color: kGray)),
-                                                                        ),
-                                                                      if (!_settings
-                                                                          .showCnName)
+                                                                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                                                                child: Column(
+                                                                  mainAxisAlignment: MainAxisAlignment.center,
+                                                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                                                  children: [
+                                                                    Row(children: [
+                                                                      Container(width: 7, height: 7, decoration: BoxDecoration(color: _catColor(t.category), shape: BoxShape.circle)),
+                                                                      const SizedBox(width: 8),
+                                                                      Flexible(child: Text(t.en, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600, letterSpacing: -0.25, color: kInk))),
+                                                                      if (isCompactTag(t) && _settings.showCnName && t.cn.isNotEmpty) ...[
+                                                                        const SizedBox(width: 8),
+                                                                        Expanded(child: Text(t.cn, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 11.5, color: kGray))),
+                                                                      ] else
                                                                         const Spacer(),
-                                                                      if (_settings
-                                                                          .showHeat)
-                                                                        Text(
-                                                                            t.count >= 1000
-                                                                                ? '${(t.count / 1000).round()}k'
-                                                                                : '${t.count}',
-                                                                            style:
-                                                                                TextStyle(fontSize: 10.5, color: AppColors.ink3)),
-                                                                      const SizedBox(
-                                                                          width:
-                                                                              6),
-                                                                      Container(
-                                                                        padding: const EdgeInsets
-                                                                            .symmetric(
-                                                                            horizontal:
-                                                                                6,
-                                                                            vertical:
-                                                                                2),
-                                                                        decoration:
-                                                                            BoxDecoration(
-                                                                          color:
-                                                                              AppColors.fill,
-                                                                          borderRadius:
-                                                                              BorderRadius.circular(99),
+                                                                      if (_settings.showHeat) Text(t.count >= 1000 ? '${(t.count / 1000).round()}k' : '${t.count}', style: TextStyle(fontSize: 10.5, color: AppColors.ink3)),
+                                                                      const SizedBox(width: 6),
+                                                                      if (isWritten || isPicked)
+                                                                        Container(
+                                                                          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                                                                          decoration: BoxDecoration(color: AppColors.fill, borderRadius: BorderRadius.circular(99)),
+                                                                          child: Text(isWritten ? '已写' : '已选', style: TextStyle(fontSize: 10, fontWeight: FontWeight.w700, color: kGray)),
                                                                         ),
-                                                                        child: Text(
-                                                                            isWritten
-                                                                                ? '已写'
-                                                                                : (isPicked
-                                                                                    ? '已选'
-                                                                                    : (t.source.isNotEmpty
-                                                                                        ? t.source
-                                                                                        : '精简')),
-                                                                            style: TextStyle(fontSize: 10, fontWeight: FontWeight.w700, color: kGray)),
-                                                                      ),
                                                                     ]),
+                                                                    if (!isCompactTag(t) && _settings.showCnName && t.cn.isNotEmpty)
+                                                                      Padding(
+                                                                        padding: const EdgeInsets.only(left: 15, top: 2),
+                                                                        child: Text(t.cn, maxLines: 2, overflow: TextOverflow.visible, softWrap: true, style: TextStyle(fontSize: 11.5, height: 1.15, color: kGray)),
+                                                                      ),
+                                                                  ],
+                                                                ),
                                                               ),
                                                             ),
                                                           );
