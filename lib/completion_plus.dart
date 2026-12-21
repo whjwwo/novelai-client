@@ -66,6 +66,13 @@ class CompletionHistory {
     } catch (_) {}
   }
 
+  /// 最近/常用词（空结果引导用），按使用次数降序。
+  List<String> recentTags({int limit = 12}) {
+    final sorted = _use.entries.toList()
+      ..sort((a, b) => b.value.compareTo(a.value));
+    return sorted.take(limit).map((e) => e.key).toList();
+  }
+
   double score(String tag, List<String> contextTags) {
     final t = tag.toLowerCase();
     var s = log(1 + (_use[t] ?? 0)) * 2.2;

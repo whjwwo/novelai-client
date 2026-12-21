@@ -21,16 +21,19 @@ import 'tags.dart';
 
 import 'theme.dart';
 
-const Color _kBlue = AppColors.blue;
-const Color _kBlueDark = AppColors.blueDeep;
-const Color _kInk = AppColors.ink;
-const Color _kGray = AppColors.ink2;
-const Color _kBg = AppColors.bg;
-const Color _kCard = AppColors.fillSolid;
+Color _kBlue = AppColors.blue;
+Color _kBlueDark = AppColors.blueDeep;
+Color _kInk = AppColors.ink;
+Color _kGray = AppColors.ink2;
+Color _kBg = AppColors.bg;
+Color _kCard = AppColors.fillSolid;
 
 
-/// 灵感图库图片：请求头按站点分离（见 booruImageHeaders），
-/// 失败自动降级 preview→sample→file，并分站点记录失败域名。
+/// 灵感图库图片：优先读离线缓存文件（双站目录分离，见
+/// BooruOfflineCache），未命中按站点请求头下载落盘后显示；
+/// 失败自动降级 preview→sample→file（详情反之），并记录失败域名。
+/// 详情时若只有低档位缓存（如列表看过的 preview），先显示它、
+/// 后台下载高档位成功再无缝替换，离线/弱网不白屏等。
 class BooruImage extends StatefulWidget {
   final BooruPost post;
   final bool detail;
@@ -52,7 +55,11 @@ class BooruImage extends StatefulWidget {
 }
 
 class _BooruImageState extends State<BooruImage> {
-  int _idx = 0;
+  File? _file;
+  String? _fileUrl;
+  bool _exhausted = false;
+  int _gen = 0;
+  final Set<String> _bad = {};
   static final Set<String> _logged = {};
 
   List<String> get _candidates {
@@ -68,66 +75,153 @@ class _BooruImageState extends State<BooruImage> {
   }
 
   @override
+  void initState() {
+    super.initState();
+    _resolve();
+  }
+
+  @override
   void didUpdateWidget(BooruImage old) {
     super.didUpdateWidget(old);
     if (old.post.id != widget.post.id ||
-        old.post.source != widget.post.source) {
-      _idx = 0;
+        old.post.source != widget.post.source ||
+        old.detail != widget.detail) {
+      _file = null;
+      _fileUrl = null;
+      _exhausted = false;
+      _bad.clear();
+      _resolve();
+    }
+  }
+
+  void _logFail(String url, int idx, int total, Object error) {
+    final host = Uri.tryParse(url)?.host ?? '?';
+    final key = '${widget.post.source}:${widget.post.id}:$host:$idx';
+    if (_logged.add(key)) {
+      AppLog.instance.warn('灵感图库',
+          '${widget.post.source} 图片加载失败 #$host 档位${idx + 1}/$total ${error.runtimeType}');
+    }
+  }
+
+  Future<void> _resolve() async {
+    final gen = ++_gen;
+    final source = widget.post.source;
+    final urls = _candidates.where((u) => !_bad.contains(u)).toList();
+    if (urls.isEmpty) {
+      if (mounted) setState(() => _exhausted = true);
+      return;
+    }
+    // 1) 先查全部档位缓存：最高档位命中直接用；
+    //    低档位命中先显示，再后台补高档位。
+    var bestCachedIdx = -1;
+    File? bestCached;
+    for (var i = 0; i < urls.length; i++) {
+      final f = await BooruOfflineCache.cachedImage(source, urls[i]);
+      if (gen != _gen || !mounted) return;
+      if (f != null) {
+        bestCachedIdx = i;
+        bestCached = f;
+        break;
+      }
+    }
+    if (bestCached != null) {
+      setState(() {
+        _file = bestCached;
+        _fileUrl = urls[bestCachedIdx];
+        _exhausted = false;
+      });
+      if (bestCachedIdx == 0 || !widget.detail) return;
+    }
+    // 2) 下载比已显示缓存更高画质的档位（无缓存时从首选档位起），
+    //    失败逐档降级；全失败且无缓存才显示破图。
+    int rank(String u) =>
+        u == widget.post.fileUrl ? 3 : u == widget.post.sampleUrl ? 2 : 1;
+    final cachedRank = bestCachedIdx < 0 ? 0 : rank(urls[bestCachedIdx]);
+    final tryUpTo = bestCachedIdx < 0 ? urls.length : bestCachedIdx;
+    for (var i = 0; i < tryUpTo; i++) {
+      if (bestCached != null && rank(urls[i]) <= cachedRank) continue;
+      try {
+        final f = await BooruOfflineCache.imageFile(source, urls[i]);
+        if (gen != _gen || !mounted) return;
+        setState(() {
+          _file = f;
+          _fileUrl = urls[i];
+          _exhausted = false;
+        });
+        return;
+      } catch (e) {
+        if (gen != _gen || !mounted) return;
+        _logFail(urls[i], i, urls.length, e);
+      }
+    }
+    if (bestCached == null && mounted && gen == _gen) {
+      setState(() => _exhausted = true);
     }
   }
 
   @override
   Widget build(BuildContext context) {
-    final urls = _candidates;
-    if (urls.isEmpty || _idx >= urls.length) {
+    final f = _file;
+    if (f == null) {
       return Container(
         color: _kCard,
         alignment: Alignment.center,
-        child: const Icon(Icons.broken_image_outlined, color: _kGray),
+        child: _exhausted
+            ? Icon(Icons.broken_image_outlined, color: _kGray)
+            : widget.detail
+                ? CircularProgressIndicator(
+                    color: _kBlue, strokeWidth: 2.5)
+                : null,
       );
     }
-    final url = urls[_idx];
-    return Image.network(
-      url,
+    final url = _fileUrl ?? '';
+    return Image.file(
+      f,
       key: ValueKey('${widget.post.source}:$url'),
       fit: widget.fit,
       width: widget.width,
       height: widget.height,
       cacheWidth: widget.cacheWidth,
       gaplessPlayback: true,
-      headers: booruImageHeaders(widget.post.source),
-      loadingBuilder: (context, child, progress) => progress == null
-          ? child
-          : Container(
-              color: _kCard,
-              alignment: Alignment.center,
-              child: widget.detail
-                  ? const CircularProgressIndicator(
-                      color: _kBlue, strokeWidth: 2.5)
-                  : null,
-            ),
       errorBuilder: (context, error, stack) {
-        final host = Uri.tryParse(url)?.host ?? '?';
-        final key = '${widget.post.source}:${widget.post.id}:$host:$_idx';
-        if (_logged.add(key)) {
-          AppLog.instance.warn('灵感图库',
-              '${widget.post.source} 图片加载失败 #$host 档位${_idx + 1}/${urls.length} ${error.runtimeType}');
-        }
-        if (_idx + 1 < urls.length) {
+        // 坏缓存（截断/格式不支持）：删掉并换下一档位，
+        // 不在同一文件上死循环。
+        _logFail(url, _candidates.indexOf(url), _candidates.length, error);
+        if (_bad.add(url)) {
+          BooruOfflineCache.evictImage(widget.post.source, url);
           WidgetsBinding.instance.addPostFrameCallback((_) {
-            if (mounted) setState(() => _idx++);
+            if (!mounted) return;
+            setState(() {
+              _file = null;
+              _fileUrl = null;
+            });
+            _resolve();
           });
-          return Container(color: _kCard);
         }
-        return Container(
-          color: _kCard,
-          alignment: Alignment.center,
-          child: const Icon(Icons.broken_image_outlined, color: _kGray),
-        );
+        return Container(color: _kCard);
       },
     );
   }
 }
+
+/// 离线缓存提示条（图库/画师页共用）：网络失败改看缓存时显示。
+Widget _offlineCacheBanner() => Container(
+      width: double.infinity,
+      margin: const EdgeInsets.only(bottom: 10),
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+      decoration: BoxDecoration(
+        color: _kCard,
+        borderRadius: BorderRadius.circular(12),
+      ),
+      child: Row(children: [
+        Icon(Icons.cloud_off_outlined, size: 15, color: _kGray),
+        SizedBox(width: 7),
+        Expanded(
+          child: Text('网络不可用，正在看已缓存内容 · 下拉可重试',
+              style: TextStyle(fontSize: 12, color: _kGray)),
+        ),
+      ]),
+    );
 
 /// 瀑布流卡片（图库列表与画师专属页共用）：图 + 收藏爱心 + 分级胶囊，
 /// 有画师名时图下显示可点画师名，进画师专属页。
@@ -226,18 +320,18 @@ class _BooruCard extends StatelessWidget {
             child: Padding(
               padding: const EdgeInsets.fromLTRB(2, 5, 2, 1),
               child: Row(children: [
-                const Icon(Icons.palette_outlined, size: 13, color: _kBlue),
+                Icon(Icons.palette_outlined, size: 13, color: _kBlue),
                 const SizedBox(width: 4),
                 Expanded(
                   child: Text(artistName!,
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(
+                      style: TextStyle(
                           fontSize: 12,
                           fontWeight: FontWeight.w600,
                           color: _kBlueDark)),
                 ),
-                const Icon(Icons.chevron_right, size: 14, color: _kGray),
+                Icon(Icons.chevron_right, size: 14, color: _kGray),
               ]),
             ),
           ),
@@ -333,6 +427,8 @@ class _ExplorePageState extends State<ExplorePage> {
   bool _loading = false;
   bool _loadingMore = false;
   String? _error;
+  bool _offlineCache = false; // 网络失败改看离线缓存
+  bool _offlineEnd = false; // 离线缓存已翻完，不再触发加载
   bool _favOnly = false;
   List<TagItem> _suggestions = [];
   bool _suggDismissed = false; // 点×关闭本次补全，继续输入重新出现
@@ -819,7 +915,7 @@ class _ExplorePageState extends State<ExplorePage> {
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Text(logged ? _accountName(_source) : '未登录',
-                  style: const TextStyle(
+                  style: TextStyle(
                       fontSize: 12.5,
                       fontWeight: FontWeight.w600,
                       color: _kInk,
@@ -828,7 +924,7 @@ class _ExplorePageState extends State<ExplorePage> {
                   logged
                       ? '收藏 ${_favCount(_source)} · ${_syncText(_source).split(' · ').first}'
                       : '点此登录',
-                  style: const TextStyle(
+                  style: TextStyle(
                       fontSize: 10, color: _kGray, height: 1.1)),
             ],
           ),
@@ -888,7 +984,7 @@ class _ExplorePageState extends State<ExplorePage> {
                         mainAxisSize: MainAxisSize.min,
                         children: [
                           Row(children: [
-                            const Text('图库账户',
+                            Text('图库账户',
                                 style: TextStyle(
                                     fontSize: 17,
                                     fontWeight: FontWeight.w700,
@@ -899,10 +995,10 @@ class _ExplorePageState extends State<ExplorePage> {
                               child: Container(
                                 width: 30,
                                 height: 30,
-                                decoration: const BoxDecoration(
+                                decoration: BoxDecoration(
                                     color: AppColors.fillSolid,
                                     shape: BoxShape.circle),
-                                child: const Icon(Icons.close,
+                                child: Icon(Icons.close,
                                     size: 16, color: _kGray),
                               ),
                             ),
@@ -932,7 +1028,7 @@ class _ExplorePageState extends State<ExplorePage> {
                                         logged
                                             ? _accountName(tab)
                                             : '$siteName 未登录',
-                                        style: const TextStyle(
+                                        style: TextStyle(
                                             fontSize: 16,
                                             fontWeight: FontWeight.w600,
                                             color: _kInk)),
@@ -943,7 +1039,7 @@ class _ExplorePageState extends State<ExplorePage> {
                                             : (tab == 'danbooru'
                                                 ? '匿名可浏览，登录后收藏云同步'
                                                 : 'Gelbooru 浏览与收藏都需登录'),
-                                        style: const TextStyle(
+                                        style: TextStyle(
                                             fontSize: 12, color: _kGray)),
                                   ]),
                             ),
@@ -955,7 +1051,7 @@ class _ExplorePageState extends State<ExplorePage> {
                                   color: _kBlue.withOpacity(0.10),
                                   borderRadius: BorderRadius.circular(99),
                                 ),
-                                child: const Text('已登录',
+                                child: Text('已登录',
                                     style: TextStyle(
                                         fontSize: 11,
                                         fontWeight: FontWeight.w600,
@@ -981,7 +1077,7 @@ class _ExplorePageState extends State<ExplorePage> {
                                 const SizedBox(width: 8),
                                 Expanded(
                                   child: Text(_syncText(tab),
-                                      style: const TextStyle(
+                                      style: TextStyle(
                                           fontSize: 12.5, color: _kInk)),
                                 ),
                                 TextButton(
@@ -1069,7 +1165,7 @@ class _ExplorePageState extends State<ExplorePage> {
                                 tab == 'danbooru'
                                     ? '获取 Key：登录 danbooru.donmai.us → 头像菜单 Profile → API Key → 新建并复制。'
                                     : '获取 Key：登录 gelbooru.com → My Account → Options → API Access Credentials，User ID 与 Key 一起复制。',
-                                style: const TextStyle(
+                                style: TextStyle(
                                     fontSize: 11.5,
                                     height: 1.5,
                                     color: _kGray)),
@@ -1100,7 +1196,7 @@ class _ExplorePageState extends State<ExplorePage> {
                             ),
                           ],
                           const SizedBox(height: 10),
-                          const Text('API Key 只保存在本机安全存储，界面仅显示尾 4 位，日志不记录。',
+                          Text('API Key 只保存在本机安全存储，界面仅显示尾 4 位，日志不记录。',
                               style: TextStyle(fontSize: 11, color: _kGray)),
                         ]),
                   ),
@@ -1122,7 +1218,7 @@ class _ExplorePageState extends State<ExplorePage> {
       decoration: InputDecoration(
         labelText: label,
         hintText: hint,
-        hintStyle: const TextStyle(fontSize: 12, color: AppColors.ink3),
+        hintStyle: TextStyle(fontSize: 12, color: AppColors.ink3),
         filled: true,
         fillColor: AppColors.fill,
         contentPadding:
@@ -1141,17 +1237,52 @@ class _ExplorePageState extends State<ExplorePage> {
     showTopToast(context, msg);
   }
 
-  Future<List<BooruPost>> _fetch(int page) {
-    return _api.fetchPosts(
-      source: _source,
-      query: _source == 'danbooru' ? _applyDanLimit(_search.text, notify: false) : _tokens(_search.text).join(' '),
-      page: page,
-      ratingMax: _ratingMax,
-      sort: _sort,
-      login: _danLogin,
+  String get _effectiveQuery => _source == 'danbooru'
+      ? _applyDanLimit(_search.text, notify: false)
+      : _tokens(_search.text).join(' ');
+
+  // 离线缓存键在 _fetch 内组装：查询/分级/排序/页码（不含凭据）
+
+  /// 网络优先：成功落盘缓存（含标签）；失败改读同查询缓存，
+  /// 默认浏览无精确命中时兜底该站最近一页。离线翻页 cacheOnly
+  /// 只读缓存，不再反复等网络超时（下拉刷新才重试网络）。
+  Future<List<BooruPost>> _fetch(int page, {bool cacheOnly = false}) async {
+    // 捕获调用时参数：请求途中切站/改搜索，不能把帖子存进另一站缓存
+    final source = _source;
+    final query = _effectiveQuery;
+    final key = 'posts|$query|$_ratingMax|$_sort|$page';
+    if (cacheOnly) {
+      final cached = await BooruOfflineCache.loadPosts(source, key);
+      if (cached == null) throw Exception('离线缓存已翻完');
+      return cached;
+    }
+    try {
+      final posts = await _api.fetchPosts(
+        source: source,
+        query: query,
+        page: page,
+        ratingMax: _ratingMax,
+        sort: _sort,
+        login: _danLogin,
       apiKey: _source == 'danbooru' ? _danKey : _gelKey,
-      userId: _gelUserId,
-    );
+        userId: _gelUserId,
+      );
+      _offlineCache = false;
+      BooruOfflineCache.savePosts(source, key, posts,
+          latest: page == 1 && query.isEmpty);
+      return posts;
+    } catch (e) {
+      if ('$e'.contains('需要登录')) rethrow;
+      var cached = await BooruOfflineCache.loadPosts(source, key);
+      if (cached == null && page == 1 && query.isEmpty) {
+        cached = await BooruOfflineCache.loadLatestPosts(source);
+      }
+      if (cached == null) rethrow;
+      _offlineCache = true;
+      AppLog.instance.warn(
+          '灵感图库', '$source 网络失败，改看离线缓存 ${cached.length} 张（第 $page 页）');
+      return cached;
+    }
   }
 
   Future<void> _refresh() async {
@@ -1167,6 +1298,7 @@ class _ExplorePageState extends State<ExplorePage> {
       _loading = true;
       _error = null;
       _page = 1;
+      _offlineEnd = false;
     });
     try {
       final posts = await _fetch(1);
@@ -1187,20 +1319,26 @@ class _ExplorePageState extends State<ExplorePage> {
   }
 
   Future<void> _loadMore() async {
-    if (_loading || _posts.isEmpty) return;
+    if (_loading || _loadingMore || _posts.isEmpty || _offlineEnd) return;
     setState(() => _loadingMore = true);
     try {
-      final more = await _fetch(_page + 1);
+      final more = await _fetch(_page + 1, cacheOnly: _offlineCache);
       if (mounted) {
         setState(() {
           _page++;
           final seen = _posts.map((p) => p.id).toSet();
           _posts.addAll(more.where((p) => !seen.contains(p.id)));
           _loadingMore = false;
+          if (_offlineCache && more.isEmpty) _offlineEnd = true;
         });
       }
     } catch (_) {
-      if (mounted) setState(() => _loadingMore = false);
+      if (mounted) {
+        setState(() {
+          _loadingMore = false;
+          if (_offlineCache) _offlineEnd = true;
+        });
+      }
     }
   }
 
@@ -1330,9 +1468,9 @@ class _ExplorePageState extends State<ExplorePage> {
             controller: _search,
             decoration: InputDecoration(
               hintText: _source == 'danbooru' ? '搜索 tag（免费账户最多 2 个）' : '搜索 tag（可多个，空格分隔）',
-              prefixIcon: const Icon(Icons.search, color: _kGray),
+              prefixIcon: Icon(Icons.search, color: _kGray),
               suffixIcon: IconButton(
-                icon: const Icon(Icons.arrow_forward, color: _kBlue),
+                icon: Icon(Icons.arrow_forward, color: _kBlue),
                 onPressed: () {
                   if (_source == 'danbooru') {
                     _search.text = _applyDanLimit(_search.text);
@@ -1444,7 +1582,7 @@ class _ExplorePageState extends State<ExplorePage> {
                               ? FontWeight.w600
                               : FontWeight.w500,
                           color: _sort == 'random' ? _kBlue : _kInk)),
-                  const Icon(Icons.expand_more, size: 14, color: _kGray),
+                  Icon(Icons.expand_more, size: 14, color: _kGray),
                 ]),
               ),
             ),
@@ -1469,13 +1607,13 @@ class _ExplorePageState extends State<ExplorePage> {
                       _favOnly
                           ? '我的收藏 ${_favCount(_source)} 张 · ${_syncText(_source)}'
                           : '${_pendingCount(_source)} 条收藏待同步',
-                      style: const TextStyle(fontSize: 12.5, color: _kInk)),
+                      style: TextStyle(fontSize: 12.5, color: _kInk)),
                 ),
                 if (_loggedInFor(_source))
                   GestureDetector(
                     onTap: _syncing ? null : () => _manualSync(_source),
                     child: Text(_syncing ? '同步中…' : '同步',
-                        style: const TextStyle(
+                        style: TextStyle(
                             fontSize: 12.5,
                             fontWeight: FontWeight.w600,
                             color: _kBlue)),
@@ -1483,7 +1621,7 @@ class _ExplorePageState extends State<ExplorePage> {
                 else
                   GestureDetector(
                     onTap: _openAccountPanel,
-                    child: const Text('登录同步',
+                    child: Text('登录同步',
                         style: TextStyle(
                             fontSize: 12.5,
                             fontWeight: FontWeight.w600,
@@ -1547,16 +1685,16 @@ class _ExplorePageState extends State<ExplorePage> {
                     child: Row(children: [
                       Expanded(
                           child: Text(t.en,
-                              style: const TextStyle(
+                              style: TextStyle(
                                   fontSize: 12.5,
                                   fontWeight: FontWeight.w600,
                                   letterSpacing: -0.25,
                                   color: _kInk))),
                       Text(t.cn,
-                          style: const TextStyle(fontSize: 12, color: _kGray)),
+                          style: TextStyle(fontSize: 12, color: _kGray)),
                       const SizedBox(width: 8),
                       Text(categoryName(t.category),
-                          style: const TextStyle(
+                          style: TextStyle(
                               fontSize: 10,
                               fontWeight: FontWeight.w700,
                               color: _kGray)),
@@ -1580,7 +1718,7 @@ class _ExplorePageState extends State<ExplorePage> {
                       color: AppColors.fill,
                       shape: BoxShape.circle,
                     ),
-                    child: const Icon(Icons.close, size: 13, color: _kGray),
+                    child: Icon(Icons.close, size: 13, color: _kGray),
                   ),
                 ),
               ),
@@ -1620,7 +1758,7 @@ class _ExplorePageState extends State<ExplorePage> {
               isDan
                   ? '免费账户限 2 个标签，rating:/order: 不占名额，-tag 排除占名额'
                   : '可多标签组合，-tag 排除，rating:/sort: 元标签可用',
-              style: const TextStyle(fontSize: 11, color: _kGray),
+              style: TextStyle(fontSize: 11, color: _kGray),
             ),
           ),
         ]),
@@ -1648,12 +1786,12 @@ class _ExplorePageState extends State<ExplorePage> {
                   ),
                   child: Row(mainAxisSize: MainAxisSize.min, children: [
                     Text(t,
-                        style: const TextStyle(
+                        style: TextStyle(
                             fontSize: 11.5,
                             fontWeight: FontWeight.w600,
                             color: _kInk)),
                     const SizedBox(width: 3),
-                    const Icon(Icons.close, size: 12, color: _kGray),
+                    Icon(Icons.close, size: 12, color: _kGray),
                   ]),
                 ),
               ),
@@ -1679,13 +1817,13 @@ class _ExplorePageState extends State<ExplorePage> {
           ),
           const SizedBox(height: 14),
           Text(title,
-              style: const TextStyle(
+              style: TextStyle(
                   fontSize: 16, fontWeight: FontWeight.w600, color: _kInk)),
           const SizedBox(height: 6),
           Text(sub,
               textAlign: TextAlign.center,
               style:
-                  const TextStyle(fontSize: 12.5, color: _kGray, height: 1.6)),
+                  TextStyle(fontSize: 12.5, color: _kGray, height: 1.6)),
           if (action != null) ...[
             const SizedBox(height: 16),
             FilledButton(
@@ -1711,7 +1849,7 @@ class _ExplorePageState extends State<ExplorePage> {
           action: '去登录', onAction: _openAccountPanel);
     }
     if (_loading) {
-      return const Center(
+      return Center(
         child: Column(mainAxisSize: MainAxisSize.min, children: [
           CircularProgressIndicator(color: _kBlue),
           SizedBox(height: 12),
@@ -1759,15 +1897,22 @@ class _ExplorePageState extends State<ExplorePage> {
         physics: const AlwaysScrollableScrollPhysics(),
         padding: const EdgeInsets.fromLTRB(16, 6, 16, 22),
         child: Column(children: [
+          if (_offlineCache && !_favOnly) _offlineCacheBanner(),
           Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
             Expanded(child: _column(cols[0], shown)),
             const SizedBox(width: 10),
             Expanded(child: _column(cols[1], shown)),
           ]),
           if (_loadingMore)
-            const Padding(
-              padding: EdgeInsets.all(16),
+            Padding(
+              padding: const EdgeInsets.all(16),
               child: CircularProgressIndicator(color: _kBlue),
+            )
+          else if (_offlineCache && _offlineEnd && !_favOnly)
+            Padding(
+              padding: const EdgeInsets.all(14),
+              child: Text('已翻完离线缓存',
+                  style: TextStyle(fontSize: 12, color: _kGray)),
             ),
         ]),
       ),
@@ -1993,14 +2138,14 @@ class _ExplorePageState extends State<ExplorePage> {
                   borderRadius: BorderRadius.circular(99))),
           const SizedBox(height: 8),
           if (artists.isEmpty)
-            const ListTile(
+            ListTile(
               leading: Icon(Icons.person_search_outlined, color: _kGray),
               title: Text('未识别到画师标签'),
               subtitle: Text('Gelbooru 标签分类未返回画师，可稍后重试'),
             ),
           for (final a in artists) ...[
             ListTile(
-              leading: const Icon(Icons.bolt_outlined, color: _kBlue),
+              leading: Icon(Icons.bolt_outlined, color: _kBlue),
               title: Text(_testedCount(a) > 0
                   ? '测这个画师：$a（已测 ×${_testedCount(a)}）'
                   : '测这个画师：$a'),
@@ -2013,7 +2158,7 @@ class _ExplorePageState extends State<ExplorePage> {
               },
             ),
             ListTile(
-              leading: const Icon(Icons.palette_outlined, color: _kInk),
+              leading: Icon(Icons.palette_outlined, color: _kInk),
               title: Text('加入画师托盘：$a'),
               onTap: () {
                 Navigator.pop(ctx);
@@ -2022,7 +2167,7 @@ class _ExplorePageState extends State<ExplorePage> {
             ),
             ListTile(
               leading:
-                  const Icon(Icons.collections_outlined, color: _kInk),
+                  Icon(Icons.collections_outlined, color: _kInk),
               title: Text('查看画师全部作品：$a'),
               subtitle: const Text('打开画师专属页，浏览他发布的所有作品'),
               onTap: () {
@@ -2196,9 +2341,9 @@ class _BooruDetailPageState extends State<_BooruDetailPage> {
               Text('#${p.id}',
                   style: const TextStyle(
                       fontSize: 15, fontWeight: FontWeight.w600)),
-              const SizedBox(width: 8),
+              SizedBox(width: 8),
               Text('${i + 1} / ${widget.posts.length}',
-                  style: const TextStyle(fontSize: 12, color: _kGray)),
+                  style: TextStyle(fontSize: 12, color: _kGray)),
             ]);
           },
         ),
@@ -2225,7 +2370,7 @@ class _BooruDetailPageState extends State<_BooruDetailPage> {
             },
           ),
           PopupMenuButton<String>(
-            icon: const Icon(Icons.more_horiz, color: _kInk),
+            icon: Icon(Icons.more_horiz, color: _kInk),
             shape: RoundedRectangleBorder(
                 borderRadius: BorderRadius.circular(16)),
             onSelected: (v) {
@@ -2237,7 +2382,7 @@ class _BooruDetailPageState extends State<_BooruDetailPage> {
               }
               if (v == 'save') _saveToGallery(p);
             },
-            itemBuilder: (_) => const [
+            itemBuilder: (_) => [
               PopupMenuItem(
                   value: 'open',
                   child: Row(children: [
@@ -2561,7 +2706,7 @@ class _DetailBodyState extends State<_DetailBody> {
                   borderRadius: BorderRadius.circular(99))),
           const SizedBox(height: 8),
           ListTile(
-            leading: const Icon(Icons.open_in_new, color: _kBlue),
+            leading: Icon(Icons.open_in_new, color: _kBlue),
             title: const Text('在浏览器打开原作'),
             onTap: () {
               Navigator.pop(ctx);
@@ -2569,7 +2714,7 @@ class _DetailBodyState extends State<_DetailBody> {
             },
           ),
           ListTile(
-            leading: const Icon(Icons.download_outlined, color: _kInk),
+            leading: Icon(Icons.download_outlined, color: _kInk),
             title: const Text('保存原图到相册'),
             onTap: () {
               Navigator.pop(ctx);
@@ -2577,7 +2722,7 @@ class _DetailBodyState extends State<_DetailBody> {
             },
           ),
           ListTile(
-            leading: const Icon(Icons.link, color: _kInk),
+            leading: Icon(Icons.link, color: _kInk),
             title: const Text('复制作品链接'),
             onTap: () {
               Navigator.pop(ctx);
@@ -2704,7 +2849,7 @@ class _DetailBodyState extends State<_DetailBody> {
                               borderRadius: BorderRadius.circular(99),
                               boxShadow: AppShadow.md,
                             ),
-                            child: const Text('还原',
+                            child: Text('还原',
                                 style: TextStyle(
                                     fontSize: 12.5,
                                     fontWeight: FontWeight.w600,
@@ -2718,7 +2863,7 @@ class _DetailBodyState extends State<_DetailBody> {
             );
           }),
         const SizedBox(height: 6),
-        const Center(
+        Center(
           child: Text('双击 / 捏合缩放 · 长按菜单 · 左右滑切换作品',
               style: TextStyle(fontSize: 11, color: AppColors.ink3)),
         ),
@@ -2761,7 +2906,7 @@ class _DetailBodyState extends State<_DetailBody> {
               minimumSize: const Size(46, 46),
               shape: RoundedRectangleBorder(
                   borderRadius: BorderRadius.circular(15),
-                  side: const BorderSide(color: AppColors.line)),
+                  side: BorderSide(color: AppColors.line)),
             ),
             tooltip: '复制作品链接',
             onPressed: () {
@@ -2803,7 +2948,7 @@ class _DetailBodyState extends State<_DetailBody> {
                     minimumSize: const Size(46, 46),
                     shape: RoundedRectangleBorder(
                         borderRadius: BorderRadius.circular(15),
-                        side: const BorderSide(color: AppColors.line)),
+                        side: BorderSide(color: AppColors.line)),
                   ),
                   tooltip: '加入画师托盘',
                   onPressed: () => widget.onAddToTray(a),
@@ -2817,7 +2962,7 @@ class _DetailBodyState extends State<_DetailBody> {
                     minimumSize: const Size(46, 46),
                     shape: RoundedRectangleBorder(
                         borderRadius: BorderRadius.circular(15),
-                        side: const BorderSide(color: AppColors.line)),
+                        side: BorderSide(color: AppColors.line)),
                   ),
                   tooltip: '查看画师全部作品',
                   onPressed: () => widget.onOpenArtist(a),
@@ -2838,7 +2983,7 @@ class _DetailBodyState extends State<_DetailBody> {
           child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                const Row(children: [
+                Row(children: [
                   Text('标签',
                       style: TextStyle(
                           fontSize: 14.5,
@@ -2908,7 +3053,7 @@ class _DetailBodyState extends State<_DetailBody> {
               widget.onSaveToGallery)),
         ]),
         if (_busy)
-          const Padding(
+          Padding(
             padding: EdgeInsets.only(top: 14),
             child: Center(
                 child: CircularProgressIndicator(color: _kBlue)),
@@ -2948,7 +3093,7 @@ class _DetailBodyState extends State<_DetailBody> {
       child: Row(mainAxisSize: MainAxisSize.min, children: [
         Icon(icon, size: 13, color: _kGray),
         const SizedBox(width: 4),
-        Text(text, style: const TextStyle(fontSize: 11.5, color: _kInk)),
+        Text(text, style: TextStyle(fontSize: 11.5, color: _kInk)),
       ]),
     );
   }
@@ -3029,11 +3174,11 @@ class _DetailBodyState extends State<_DetailBody> {
           ),
           const SizedBox(width: 7),
           Text(title,
-              style: const TextStyle(
+              style: TextStyle(
                   fontSize: 13.5, fontWeight: FontWeight.w600, color: _kInk)),
           const SizedBox(width: 6),
           Text('${tags.length}',
-              style: const TextStyle(fontSize: 11.5, color: _kGray)),
+              style: TextStyle(fontSize: 11.5, color: _kGray)),
         ]),
         const SizedBox(height: 8),
         Wrap(
@@ -3061,7 +3206,7 @@ class _DetailBodyState extends State<_DetailBody> {
                   ),
                   child: Text(
                     (_cn[t]?.isNotEmpty ?? false) ? '$t · ${_cn[t]}' : t,
-                    style: const TextStyle(fontSize: 12.5, color: _kInk),
+                    style: TextStyle(fontSize: 12.5, color: _kInk),
                   ),
                 ),
               ),
@@ -3144,6 +3289,7 @@ class _ArtistWorksPageState extends State<_ArtistWorksPage> {
   bool _loading = true;
   bool _loadingMore = false;
   bool _endReached = false;
+  bool _offlineCache = false; // 网络失败改看离线缓存
   String? _error;
   int _renderCount = 40;
   Timer? _ratingTimer;
@@ -3207,7 +3353,22 @@ class _ArtistWorksPageState extends State<_ArtistWorksPage> {
     if (mounted) showTopToast(context, msg);
   }
 
-  Future<List<BooruPost>> _fetch(int page) => _api.fetchPosts(
+  // 离线缓存键与主图库同规则（不含凭据），双站目录分离
+  String _cacheKey(int page) =>
+      'artist|$_query|$_ratingMax|$_sort|$page';
+
+  /// 网络优先落盘；失败改读该画师同条件缓存；离线翻页只读缓存。
+  Future<List<BooruPost>> _fetch(int page,
+      {bool cacheOnly = false}) async {
+    final key = _cacheKey(page);
+    if (cacheOnly) {
+      final cached =
+          await BooruOfflineCache.loadPosts(widget.source, key);
+      if (cached == null) throw Exception('离线缓存已翻完');
+      return cached;
+    }
+    try {
+      final posts = await _api.fetchPosts(
         source: widget.source,
         query: _query,
         page: page,
@@ -3217,6 +3378,20 @@ class _ArtistWorksPageState extends State<_ArtistWorksPage> {
         apiKey: _dan ? widget.danKey : widget.gelKey,
         userId: widget.gelUserId,
       );
+      _offlineCache = false;
+      BooruOfflineCache.savePosts(widget.source, key, posts);
+      return posts;
+    } catch (e) {
+      if ('$e'.contains('需要登录')) rethrow;
+      final cached =
+          await BooruOfflineCache.loadPosts(widget.source, key);
+      if (cached == null) rethrow;
+      _offlineCache = true;
+      AppLog.instance.warn('灵感图库',
+          '${widget.source} 画师页网络失败，改看离线缓存 ${cached.length} 张（第 $page 页）');
+      return cached;
+    }
+  }
 
   Future<void> _refresh() async {
     setState(() {
@@ -3232,7 +3407,7 @@ class _ArtistWorksPageState extends State<_ArtistWorksPage> {
       setState(() {
         _posts = posts;
         _loading = false;
-        _endReached = posts.length < 40;
+        _endReached = !_offlineCache && posts.length < 40;
       });
       AppLog.instance.info('灵感图库',
           '画师页 ${widget.artist} @${widget.source} 首屏 ${posts.length} 张');
@@ -3250,14 +3425,14 @@ class _ArtistWorksPageState extends State<_ArtistWorksPage> {
     if (_loading || _posts.isEmpty) return;
     setState(() => _loadingMore = true);
     try {
-      final more = await _fetch(_page + 1);
+      final more = await _fetch(_page + 1, cacheOnly: _offlineCache);
       if (!mounted) return;
       setState(() {
         _page++;
         final seen = _posts.map((p) => p.id).toSet();
         _posts.addAll(more.where((p) => !seen.contains(p.id)));
         _loadingMore = false;
-        _endReached = more.length < 40;
+        _endReached = more.isEmpty || (!_offlineCache && more.length < 40);
       });
     } catch (_) {
       if (mounted) {
@@ -3391,7 +3566,7 @@ class _ArtistWorksPageState extends State<_ArtistWorksPage> {
                   Text(widget.artist,
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(
+                      style: TextStyle(
                           fontSize: 17,
                           fontWeight: FontWeight.w700,
                           color: _kInk)),
@@ -3432,7 +3607,7 @@ class _ArtistWorksPageState extends State<_ArtistWorksPage> {
               minimumSize: const Size(44, 44),
               shape: RoundedRectangleBorder(
                   borderRadius: BorderRadius.circular(14),
-                  side: const BorderSide(color: AppColors.line)),
+                  side: BorderSide(color: AppColors.line)),
             ),
             tooltip: '加入画师托盘',
             onPressed: _posts.isEmpty
@@ -3506,7 +3681,7 @@ class _ArtistWorksPageState extends State<_ArtistWorksPage> {
               border: Border.all(color: AppColors.line),
             ),
             child: Row(mainAxisSize: MainAxisSize.min, children: [
-              const Icon(Icons.swap_vert, size: 14, color: _kGray),
+              Icon(Icons.swap_vert, size: 14, color: _kGray),
               const SizedBox(width: 3),
               Text(
                   _sort == 'new'
@@ -3514,8 +3689,8 @@ class _ArtistWorksPageState extends State<_ArtistWorksPage> {
                       : _sort == 'score'
                           ? '评分'
                           : '收藏数',
-                  style: const TextStyle(fontSize: 12.5, color: _kInk)),
-              const Icon(Icons.expand_more, size: 14, color: _kGray),
+                  style: TextStyle(fontSize: 12.5, color: _kInk)),
+              Icon(Icons.expand_more, size: 14, color: _kGray),
             ]),
           ),
         ),
@@ -3525,7 +3700,7 @@ class _ArtistWorksPageState extends State<_ArtistWorksPage> {
 
   Widget _body() {
     if (_loading) {
-      return const Center(
+      return Center(
         child: Column(mainAxisSize: MainAxisSize.min, children: [
           CircularProgressIndicator(color: _kBlue),
           SizedBox(height: 12),
@@ -3539,11 +3714,11 @@ class _ArtistWorksPageState extends State<_ArtistWorksPage> {
         child: Padding(
           padding: const EdgeInsets.all(32),
           child: Column(mainAxisSize: MainAxisSize.min, children: [
-            const Icon(Icons.cloud_off_outlined, size: 30, color: _kGray),
+            Icon(Icons.cloud_off_outlined, size: 30, color: _kGray),
             const SizedBox(height: 12),
             Text(_error!,
                 textAlign: TextAlign.center,
-                style: const TextStyle(fontSize: 13, color: _kGray)),
+                style: TextStyle(fontSize: 13, color: _kGray)),
             const SizedBox(height: 16),
             FilledButton(
               style: FilledButton.styleFrom(
@@ -3558,7 +3733,7 @@ class _ArtistWorksPageState extends State<_ArtistWorksPage> {
       );
     }
     if (_posts.isEmpty) {
-      return const Center(
+      return Center(
         child: Padding(
           padding: EdgeInsets.all(32),
           child: Text('这个分级下没有作品\n放宽分级再试试',
@@ -3584,18 +3759,19 @@ class _ArtistWorksPageState extends State<_ArtistWorksPage> {
         physics: const AlwaysScrollableScrollPhysics(),
         padding: const EdgeInsets.fromLTRB(16, 2, 16, 22),
         child: Column(children: [
+          if (_offlineCache) _offlineCacheBanner(),
           Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
             Expanded(child: _column(cols[0])),
             const SizedBox(width: 10),
             Expanded(child: _column(cols[1])),
           ]),
           if (_loadingMore)
-            const Padding(
+            Padding(
               padding: EdgeInsets.all(16),
               child: CircularProgressIndicator(color: _kBlue),
             )
           else if (_endReached && _posts.isNotEmpty)
-            const Padding(
+            Padding(
               padding: EdgeInsets.all(14),
               child: Text('已加载全部作品',
                   style: TextStyle(fontSize: 12, color: _kGray)),
@@ -3644,7 +3820,7 @@ class _ArtistWorksPageState extends State<_ArtistWorksPage> {
                   fontSize: 17, fontWeight: FontWeight.w700)),
           Text(
               '${_dan ? 'Danbooru' : 'Gelbooru'} 画师作品${_tested > 0 ? ' · 已测 ×$_tested' : ''}',
-              style: const TextStyle(fontSize: 11.5, color: _kGray)),
+              style: TextStyle(fontSize: 11.5, color: _kGray)),
         ]),
       ),
       body: Column(children: [

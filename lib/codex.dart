@@ -121,7 +121,7 @@ class CodexManager {
         throw Exception('下载失败 HTTP ${resp.statusCode}');
       }
       final text = await resp.transform(utf8.decoder).join();
-      return importFromJsonString(text);
+      return await importFromJsonString(text);
     } finally {
       client.close();
     }

@@ -1,13 +1,17 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:crypto/crypto.dart';
 import 'package:flutter/services.dart';
 import 'package:path_provider/path_provider.dart';
 
 import 'app_log.dart';
 
-/// 当前版本（与 pubspec.yaml 同步，发布时一起改）。
-const String kAppVersion = '0.8.56'; // 必须与 pubspec.yaml version 同步
+/// 当前版本，单源：CI 构建时从 pubspec.yaml / git tag 注入
+/// `--dart-define=APP_VERSION=x.y.z`，本地与未注入构建用下面的默认值。
+/// 改版本只改 pubspec.yaml 并同步这里的 defaultValue，不要在别处再写死版本号。
+const String kAppVersion =
+    String.fromEnvironment('APP_VERSION', defaultValue: '0.8.57');
 
 class ReleaseInfo {
   final String tag; // v0.8.52
@@ -17,6 +21,10 @@ class ReleaseInfo {
   final String apkName;
   final int apkSize;
   final bool prerelease;
+
+  /// GitHub asset 的 digest 字段，形如 `sha256:<64 位十六进制>`。
+  /// 老 Release 可能没有该字段，为 null 时跳过哈希校验（仅按大小复用）。
+  final String? apkDigest;
   const ReleaseInfo({
     required this.tag,
     required this.version,
@@ -25,6 +33,7 @@ class ReleaseInfo {
     required this.apkName,
     required this.apkSize,
     this.prerelease = false,
+    this.apkDigest,
   });
 }
 
@@ -128,6 +137,9 @@ class UpdateChecker {
         apkName: (apk['name'] ?? 'app-release-$tag.apk') as String,
         apkSize: (apk['size'] as num?)?.toInt() ?? 0,
         prerelease: json['prerelease'] == true,
+        apkDigest: (apk['digest'] as String?)?.trim().isNotEmpty == true
+            ? (apk['digest'] as String).trim()
+            : null,
       ));
     } catch (e) {
       AppLog.instance.warn('更新', '检查异常：$e');
@@ -137,8 +149,40 @@ class UpdateChecker {
     }
   }
 
+  /// 从 apkDigest（`sha256:<hex>`）取出期望哈希；无字段/格式不对返回 null。
+  static String? _expectedSha256(ReleaseInfo info) {
+    final digest = info.apkDigest?.trim().toLowerCase();
+    if (digest == null || !digest.startsWith('sha256:')) return null;
+    final hex = digest.substring('sha256:'.length);
+    return RegExp(r'^[0-9a-f]{64}$').hasMatch(hex) ? hex : null;
+  }
+
+  /// 流式计算文件 SHA-256（不整包读进内存，APK 几十 MB 也没压力）。
+  static Future<String> _sha256OfFile(File file) async =>
+      (await sha256.bind(file.openRead()).first).toString();
+
+  /// 校验文件哈希与 Release digest 是否一致。
+  /// 无可用 digest 时返回 true（老 Release 无法校验，只靠大小判断）；
+  /// 不匹配返回 false，由调用方删文件并决定抛错还是重下。
+  static Future<bool> _digestMatches(File file, ReleaseInfo info) async {
+    final expected = _expectedSha256(info);
+    if (expected == null) {
+      AppLog.instance.warn('更新', '${info.apkName} 无 SHA-256 digest，跳过哈希校验');
+      return true;
+    }
+    final actual = await _sha256OfFile(file);
+    if (actual == expected) {
+      AppLog.instance.info('更新', '${info.apkName} SHA-256 校验通过');
+      return true;
+    }
+    AppLog.instance.warn(
+        '更新', '${info.apkName} SHA-256 不匹配（期望 $expected，实际 $actual）');
+    return false;
+  }
+
   /// 下载 APK 到外部文件目录 updates/（FileProvider 可共享），带进度回调。
-  /// 已有完整文件直接复用（授权安装权限后回来不用重下）。
+  /// 已有完整文件先校验哈希再复用（授权安装权限后回来不用重下）；
+  /// 复用文件哈希不对则删掉重下，刚下载的文件哈希不对则删掉并抛错。
   static Future<File> download(
     ReleaseInfo info, {
     void Function(double progress)? onProgress,
@@ -151,8 +195,12 @@ class UpdateChecker {
     if (await file.exists() &&
         info.apkSize > 0 &&
         await file.length() == info.apkSize) {
-      onProgress?.call(1);
-      return file;
+      if (await _digestMatches(file, info)) {
+        onProgress?.call(1);
+        return file;
+      }
+      // 本地残留文件已损坏/被替换：删掉走正常下载，不让用户白点一次。
+      await file.delete().catchError((_) => file);
     }
     final client = HttpClient()
       ..connectionTimeout = const Duration(seconds: 20);
@@ -173,6 +221,11 @@ class UpdateChecker {
       }
       await sink.close();
       AppLog.instance.info('更新', 'APK 下载完成 ${info.apkName} $received 字节');
+      if (!await _digestMatches(file, info)) {
+        await file.delete().catchError((_) => file);
+        throw StateError('APK 校验失败：下载文件与 GitHub Release 的 '
+            'SHA-256 不一致，已删除损坏文件，请重新下载');
+      }
       return file;
     } finally {
       client.close(force: true);

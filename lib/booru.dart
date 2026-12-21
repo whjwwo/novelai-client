@@ -157,6 +157,335 @@ String normalizeBooruUrl(dynamic v, String source) {
   return u;
 }
 
+/// 灵感图库离线缓存：已看过的图片与帖子列表（含标签）落盘，
+/// 弱网/离线可继续翻。双站机制完全分离：Danbooru / Gelbooru
+/// 各自独立缓存目录、独立容量、各自请求头，互不读写。
+/// 目录：<cache>/booru_cache/<source>/images|posts/
+/// 图片按 URL 哈希命名；每站上限 300MB，超限按修改时间 LRU
+/// 清理到 270MB（读缓存时刷新修改时间）。帖子缓存键由上层组装
+/// （查询/分级/排序/页码，不含任何凭据）。
+class BooruOfflineCache {
+  static const int maxBytesPerSource = 300 * 1024 * 1024;
+  static const int _targetBytesPerSource = 270 * 1024 * 1024;
+  static const int _maxPostFiles = 300;
+
+  static final Map<String, Future<Directory>> _dirs = {};
+  static final Map<String, Future<File>> _inFlight = {};
+  static final Map<String, DateTime> _lastTouch = {};
+  static final Map<String, DateTime> _lastPrune = {};
+  static final Set<String> _pruning = {};
+  static final Set<String> _pruneChecked = {};
+
+  static void _checkSource(String source) {
+    if (source != 'danbooru' && source != 'gelbooru') {
+      throw ArgumentError('未知站点: $source');
+    }
+  }
+
+  /// FNV-1a 双路 32 位哈希（无新依赖），拼 URL 长度防碰撞。
+  static String _hash(String s) {
+    var h1 = 0x811c9dc5;
+    var h2 = 0x01000193 ^ 0x9e3779b9;
+    for (final b in utf8.encode(s)) {
+      h1 = ((h1 ^ b) * 0x01000193) & 0xFFFFFFFF;
+      h2 = ((h2 ^ (b + 0x9d)) * 0x85ebca6b) & 0xFFFFFFFF;
+      h2 ^= h2 >> 13;
+      h2 &= 0xFFFFFFFF;
+    }
+    return '${h1.toRadixString(16).padLeft(8, '0')}'
+        '${h2.toRadixString(16).padLeft(8, '0')}-${s.length}';
+  }
+
+  static Future<Directory> _dir(String source, String sub) {
+    _checkSource(source);
+    return _dirs.putIfAbsent('$source/$sub', () async {
+      final base = await getApplicationCacheDirectory();
+      final d = Directory('${base.path}/booru_cache/$source/$sub');
+      await d.create(recursive: true);
+      // 每站每会话首次访问时查一次容量，清掉上次遗留的超限部分
+      if (_pruneChecked.add(source)) {
+        prune(source, force: true);
+      }
+      return d;
+    });
+  }
+
+  static String _extOf(String url) {
+    final path = Uri.tryParse(url)?.path.toLowerCase() ?? '';
+    for (final e in ['.jpg', '.jpeg', '.png', '.webp', '.gif', '.avif']) {
+      if (path.endsWith(e)) return e;
+    }
+    return '.img';
+  }
+
+  static Future<File> _imageFile(String source, String url) async {
+    final d = await _dir(source, 'images');
+    return File('${d.path}/${_hash(url)}${_extOf(url)}');
+  }
+
+  /// 命中缓存返回文件（并节流刷新修改时间供 LRU），未命中返回 null。
+  static Future<File?> cachedImage(String source, String url) async {
+    if (url.isEmpty) return null;
+    try {
+      final f = await _imageFile(source, url);
+      if (!await f.exists() || await f.length() == 0) return null;
+      final now = DateTime.now();
+      final last = _lastTouch[f.path];
+      if (last == null || now.difference(last).inMinutes >= 10) {
+        _lastTouch[f.path] = now;
+        try {
+          await f.setLastModified(now);
+        } catch (_) {}
+      }
+      return f;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// 优先读缓存文件，未命中按站点请求头下载落盘后返回。
+  /// 同一 URL 并发请求合并为一次下载。失败抛异常由上层降级档位。
+  static Future<File> imageFile(String source, String url) {
+    _checkSource(source);
+    final hit = cachedImage(source, url);
+    return hit.then((f) {
+      if (f != null) return f;
+      final key = '$source|$url';
+      return _inFlight.putIfAbsent(key, () async {
+        try {
+          return await _download(source, url);
+        } finally {
+          _inFlight.remove(key);
+        }
+      });
+    });
+  }
+
+  static Future<File> _download(String source, String url) async {
+    final target = await _imageFile(source, url);
+    // 并发合并之外再查一次，别的路径可能刚写好
+    if (await target.exists() && await target.length() > 0) return target;
+    final client = HttpClient()
+      ..connectionTimeout = const Duration(seconds: 10);
+    try {
+      final uri = Uri.parse(url);
+      final req = await client.getUrl(uri);
+      booruImageHeaders(source).forEach(req.headers.set);
+      final resp = await req.close().timeout(const Duration(seconds: 20));
+      if (resp.statusCode != 200) {
+        await resp.drain<void>().catchError((_) {});
+        AppLog.instance
+            .error('灵感图库', '图片下载失败 HTTP ${resp.statusCode} ${uri.host}');
+        throw Exception('图片下载失败 HTTP ${resp.statusCode}');
+      }
+      final type = resp.headers.contentType?.mimeType ?? '';
+      if (type.startsWith('text/')) {
+        // 防盗链/验证页返回 HTML，不是图片，不落盘
+        await resp.drain<void>().catchError((_) {});
+        throw Exception('图片下载失败：返回了非图片内容');
+      }
+      final tmp =
+          File('${target.path}.tmp-${DateTime.now().microsecondsSinceEpoch}');
+      final sink = tmp.openWrite();
+      var bytes = 0;
+      try {
+        await for (final chunk in resp.timeout(const Duration(seconds: 30))) {
+          bytes += chunk.length;
+          sink.add(chunk);
+        }
+        await sink.flush();
+        await sink.close();
+      } catch (e) {
+        try {
+          await sink.close();
+        } catch (_) {}
+        try {
+          await tmp.delete();
+        } catch (_) {}
+        rethrow;
+      }
+      if (bytes == 0) {
+        try {
+          await tmp.delete();
+        } catch (_) {}
+        throw Exception('图片下载失败：空响应');
+      }
+      try {
+        await tmp.rename(target.path);
+      } catch (_) {
+        // 目标已被别的写入占先，用现成的
+        try {
+          await tmp.delete();
+        } catch (_) {}
+        if (!await target.exists()) rethrow;
+      }
+      _lastTouch[target.path] = DateTime.now();
+      prune(source);
+      return target;
+    } finally {
+      client.close();
+    }
+  }
+
+  /// 解码失败等坏缓存：删掉，下次重新下载。
+  static Future<void> evictImage(String source, String url) async {
+    try {
+      final f = await _imageFile(source, url);
+      _lastTouch.remove(f.path);
+      if (await f.exists()) await f.delete();
+    } catch (_) {}
+  }
+
+  // ---- 帖子列表缓存（含标签分组，离线详情/画师名可用） ----
+
+  static Future<File> _postFile(String source, String key) async {
+    final d = await _dir(source, 'posts');
+    return File('${d.path}/${_hash(key)}.json');
+  }
+
+  /// 保存一页帖子；[latest] 时同时记为该站最近一页，
+  /// 离线且无精确命中时供默认浏览兜底。失败静默，不阻塞浏览。
+  static Future<void> savePosts(
+      String source, String key, List<BooruPost> posts,
+      {bool latest = false}) async {
+    try {
+      final payload = jsonEncode({
+        'savedAt': DateTime.now().toIso8601String(),
+        'key': key,
+        'posts': posts.map((p) => p.toJson()).toList(),
+      });
+      final f = await _postFile(source, key);
+      final tmp = File('${f.path}.tmp');
+      await tmp.writeAsString(payload);
+      await tmp.rename(f.path);
+      if (latest) {
+        final d = await _dir(source, 'posts');
+        final lf = File('${d.path}/latest.json');
+        final ltmp = File('${lf.path}.tmp');
+        await ltmp.writeAsString(payload);
+        await ltmp.rename(lf.path);
+      }
+    } catch (_) {}
+  }
+
+  static Future<List<BooruPost>?> _readPosts(File f, String source) async {
+    try {
+      if (!await f.exists()) return null;
+      final j = jsonDecode(await f.readAsString());
+      if (j is! Map || j['posts'] is! List) return null;
+      final posts = (j['posts'] as List)
+          .whereType<Map<String, dynamic>>()
+          .map(BooruPost.fromJson)
+          // 双站分离守卫：只认本目录站点的帖子
+          .where((p) => p.source == source)
+          .toList();
+      try {
+        await f.setLastModified(DateTime.now());
+      } catch (_) {}
+      return posts;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  static Future<List<BooruPost>?> loadPosts(String source, String key) async {
+    try {
+      return await _readPosts(await _postFile(source, key), source);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  static Future<List<BooruPost>?> loadLatestPosts(String source) async {
+    try {
+      final d = await _dir(source, 'posts');
+      return await _readPosts(File('${d.path}/latest.json'), source);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// 容量清理：每站图片+帖子合计超 300MB 时，按修改时间从旧到新
+  /// 删图片（帖子 JSON 很小，只在文件数超限时删旧的，latest 保留），
+  /// 删到 270MB 为止。节流：同站 60 秒内只查一次（force 除外）。
+  static Future<void> prune(String source, {bool force = false}) async {
+    _checkSource(source);
+    final now = DateTime.now();
+    final last = _lastPrune[source];
+    if (!force && last != null && now.difference(last).inSeconds < 60) {
+      return;
+    }
+    if (!_pruning.add(source)) return;
+    _lastPrune[source] = now;
+    try {
+      final images = await _dir(source, 'images');
+      final postsDir = await _dir(source, 'posts');
+      final imgFiles = <(File, int, DateTime)>[];
+      var total = 0;
+      await for (final e in images.list()) {
+        if (e is! File) continue;
+        try {
+          final st = await e.stat();
+          if (e.path.contains('.tmp-')) {
+            if (now.difference(st.modified).inHours >= 1) {
+              await e.delete().catchError((_) => e);
+            }
+            continue;
+          }
+          imgFiles.add((e, st.size, st.modified));
+          total += st.size;
+        } catch (_) {}
+      }
+      final postFiles = <(File, int, DateTime)>[];
+      await for (final e in postsDir.list()) {
+        if (e is! File || e.path.endsWith('.tmp')) continue;
+        try {
+          final st = await e.stat();
+          postFiles.add((e, st.size, st.modified));
+          total += st.size;
+        } catch (_) {}
+      }
+      if (postFiles.length > _maxPostFiles) {
+        final sorted = postFiles
+            .where((e) => !e.$1.path.endsWith('/latest.json'))
+            .toList()
+          ..sort((a, b) => a.$3.compareTo(b.$3));
+        var excess = postFiles.length - _maxPostFiles;
+        for (final e in sorted) {
+          if (excess <= 0) break;
+          try {
+            await e.$1.delete();
+            total -= e.$2;
+            excess--;
+          } catch (_) {}
+        }
+      }
+      if (total <= maxBytesPerSource) return;
+      imgFiles.sort((a, b) => a.$3.compareTo(b.$3)); // 最旧先删
+      var removed = 0;
+      var freed = 0;
+      for (final e in imgFiles) {
+        if (total <= _targetBytesPerSource) break;
+        try {
+          await e.$1.delete();
+          _lastTouch.remove(e.$1.path);
+          total -= e.$2;
+          freed += e.$2;
+          removed++;
+        } catch (_) {}
+      }
+      if (removed > 0) {
+        AppLog.instance.info('灵感图库',
+            '$source 离线缓存超限清理 $removed 张，释放 ${(freed / 1048576).toStringAsFixed(1)}MB，剩 ${(total / 1048576).toStringAsFixed(1)}MB');
+      }
+    } catch (_) {
+      // 清理失败不影响浏览，下次再查
+    } finally {
+      _pruning.remove(source);
+    }
+  }
+}
+
 class BooruApi {
   static const String _ua = 'NovelAI-Client-Flutter/0.2';
 
@@ -228,7 +557,8 @@ class BooruApi {
         if (sort != 'random') rethrow;
         // 随机降级：随机页码抽取（页码过大 Danbooru 返回 410，控制在 800 内）
         AppLog.instance.warn('灵感图库', 'Danbooru 随机请求失败，降级随机页码');
-        final fallbackTags = tags.where((t) => !t.startsWith('random:')).toList();
+        final fallbackTags =
+            tags.where((t) => !t.startsWith('random:')).toList();
         data = await _getJson(Uri.https('danbooru.donmai.us', '/posts.json', {
           'limit': '40',
           'page': '${1 + DateTime.now().microsecondsSinceEpoch % 800}',
@@ -244,7 +574,8 @@ class BooruApi {
           .map((j) => BooruPost(
                 source: 'danbooru',
                 id: (j['id'] as num).toInt(),
-                previewUrl: normalizeBooruUrl(j['preview_file_url'], 'danbooru'),
+                previewUrl:
+                    normalizeBooruUrl(j['preview_file_url'], 'danbooru'),
                 sampleUrl: normalizeBooruUrl(
                     j['large_file_url'] ?? j['file_url'], 'danbooru'),
                 fileUrl: normalizeBooruUrl(j['file_url'], 'danbooru'),
@@ -377,7 +708,7 @@ class BooruApi {
               rating: (j['rating'] ?? 'g') as String,
               score: (j['score'] as num?)?.toInt() ?? 0,
               favCount: (j['fav_count'] as num?)?.toInt() ?? 0,
-                createdAt: (j['created_at'] ?? '') as String,
+              createdAt: (j['created_at'] ?? '') as String,
               artistTags: _splitTags(j['tag_string_artist']),
               copyrightTags: _splitTags(j['tag_string_copyright']),
               characterTags: _splitTags(j['tag_string_character']),
@@ -446,8 +777,7 @@ class BooruApi {
       }
       for (final id in chunk.where((id) => !byId.containsKey(id))) {
         try {
-          final data =
-              await _getJson(Uri.https('gelbooru.com', '/index.php', {
+          final data = await _getJson(Uri.https('gelbooru.com', '/index.php', {
             'page': 'dapi',
             's': 'post',
             'q': 'index',
@@ -475,28 +805,13 @@ class BooruApi {
     return result;
   }
 
+  /// 下载图片字节（存相册/图生图用）：走离线缓存，
+  /// 已缓存直接读盘，未缓存下载落盘后读回，离线也能用看过的图。
   Future<Uint8List> downloadImage(String url) async {
-    final client = HttpClient();
-    try {
-      final uri = Uri.parse(url);
-      final req = await client.getUrl(uri);
-      booruImageHeaders(
-              uri.host.contains('donmai') ? 'danbooru' : 'gelbooru')
-          .forEach(req.headers.set);
-      final resp = await req.close().timeout(const Duration(seconds: 60));
-      if (resp.statusCode != 200) {
-        AppLog.instance.error(
-            '灵感图库', '图片下载失败 HTTP ${resp.statusCode} ${uri.host}');
-        throw Exception('图片下载失败 HTTP ${resp.statusCode}');
-      }
-      final builder = BytesBuilder();
-      await for (final chunk in resp) {
-        builder.add(chunk);
-      }
-      return builder.takeBytes();
-    } finally {
-      client.close();
-    }
+    final source =
+        Uri.parse(url).host.contains('donmai') ? 'danbooru' : 'gelbooru';
+    final f = await BooruOfflineCache.imageFile(source, url);
+    return f.readAsBytes();
   }
 
   /// 收藏云同步。成功返回 true；失败抛异常由上层排队。
@@ -635,8 +950,8 @@ class BooruApi {
           names.sublist(i, i + 100 > names.length ? names.length : i + 100),
       ];
       for (var i = 0; i < chunks.length; i += 4) {
-        final batch = chunks.sublist(
-            i, i + 4 > chunks.length ? chunks.length : i + 4);
+        final batch =
+            chunks.sublist(i, i + 4 > chunks.length ? chunks.length : i + 4);
         await Future.wait(batch.map((chunk) async {
           try {
             final uri = Uri.parse(

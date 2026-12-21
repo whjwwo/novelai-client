@@ -44,15 +44,20 @@ import 'refs.dart';
 import 'stats.dart';
 import 'tags.dart';
 import 'update_check.dart';
+import 'thumb_cache.dart';
 
 import 'theme.dart';
 
-const Color kBlue = AppColors.blue;
-const Color kBlueDark = AppColors.blueDeep;
-const Color kInk = AppColors.ink;
-const Color kGray = AppColors.ink2;
-const Color kBg = AppColors.bg;
-const Color kCard = AppColors.fillSolid;
+part 'settings_page.dart';
+part 'gallery_page.dart';
+part 'image_detail_page.dart';
+
+Color get kBlue => AppColors.blue;
+Color get kBlueDark => AppColors.blueDeep;
+Color get kInk => AppColors.ink;
+Color get kGray => AppColors.ink2;
+Color get kBg => AppColors.bg;
+Color get kCard => AppColors.fillSolid;
 
 /// 堆栈截断：保留前 14 行足够定位，又不把日志撑爆。
 String _shortStack(StackTrace? stack) {
@@ -69,6 +74,7 @@ void main() {
     PaintingBinding.instance.imageCache.maximumSizeBytes = 256 << 20;
     PaintingBinding.instance.imageCache.maximumSize = 600;
     await AppLog.instance.init();
+    ThumbCache.instance.init();
     AppLog.instance.info('启动', '水苍玉 v0.8.51 启动');
     _startFrameMonitor();
     FlutterError.onError = (details) {
@@ -121,14 +127,48 @@ void _startFrameMonitor() {
   });
 }
 
-class NovelAiApp extends StatelessWidget {
+class NovelAiApp extends StatefulWidget {
   const NovelAiApp({super.key});
   @override
+  State<NovelAiApp> createState() => _NovelAiAppState();
+}
+
+class _NovelAiAppState extends State<NovelAiApp>
+    with WidgetsBindingObserver {
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    themeModeNotifier.addListener(_rebuild);
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    themeModeNotifier.removeListener(_rebuild);
+    super.dispose();
+  }
+
+  void _rebuild() {
+    if (mounted) setState(() {});
+  }
+
+  @override
+  void didChangePlatformBrightness() => _rebuild();
+
+  @override
   Widget build(BuildContext context) {
+    final mode = themeModeNotifier.value;
+    final brightness = switch (mode) {
+      1 => Brightness.light,
+      2 => Brightness.dark,
+      _ => MediaQuery.platformBrightnessOf(context),
+    };
+    AppColors.applyBrightness(brightness);
     return MaterialApp(
       title: '水苍玉',
       debugShowCheckedModeBanner: false,
-      theme: buildAppTheme(),
+      theme: buildAppTheme(brightness: brightness),
       home: const _SplashGate(),
     );
   }
@@ -359,7 +399,7 @@ class _ModelPickerPanelState extends State<_ModelPickerPanel> {
         child: Padding(
           padding: const EdgeInsets.fromLTRB(6, 8, 6, 6),
           child: Column(mainAxisSize: MainAxisSize.min, children: [
-            const Padding(
+            Padding(
               padding: EdgeInsets.fromLTRB(10, 0, 10, 6),
               child: Row(children: [
                 Text('模型',
@@ -377,7 +417,7 @@ class _ModelPickerPanelState extends State<_ModelPickerPanel> {
               child: Column(mainAxisSize: MainAxisSize.min, children: [
                 for (var i = 0; i < kModels.length; i++) ...[
                   if (i > 0)
-                    const Padding(
+                    Padding(
                       padding: EdgeInsets.only(left: 12),
                       child: Divider(
                           height: 0.5,
@@ -433,7 +473,7 @@ class _ModelPickerPanelState extends State<_ModelPickerPanel> {
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style:
-                        const TextStyle(fontSize: 11.5, color: AppColors.ink2)),
+                        TextStyle(fontSize: 11.5, color: AppColors.ink2)),
               ],
             ),
           ),
@@ -448,7 +488,7 @@ class _ModelPickerPanelState extends State<_ModelPickerPanel> {
               child: Container(
                 width: 21,
                 height: 21,
-                decoration: const BoxDecoration(
+                decoration: BoxDecoration(
                     color: AppColors.blue, shape: BoxShape.circle),
                 child: const Icon(Icons.check_rounded,
                     size: 14, color: Colors.white),
@@ -546,7 +586,7 @@ class _SizePickerPanelState extends State<_SizePickerPanel> {
               child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    const Text('生成分辨率',
+                    Text('生成分辨率',
                         style: TextStyle(
                             fontSize: 12,
                             fontWeight: FontWeight.w600,
@@ -560,7 +600,7 @@ class _SizePickerPanelState extends State<_SizePickerPanel> {
                                   widget.imageHeight == widget.height)
                               ? '当前图 ${widget.imageWidth}×${widget.imageHeight} · 与生成设置一致'
                               : '当前图 ${widget.imageWidth}×${widget.imageHeight} · 生成设置 ${widget.width}×${widget.height}',
-                      style: const TextStyle(
+                      style: TextStyle(
                           fontSize: 10.5,
                           color: AppColors.ink3,
                           fontFeatures: [FontFeature.tabularFigures()]),
@@ -574,7 +614,7 @@ class _SizePickerPanelState extends State<_SizePickerPanel> {
               child: Column(mainAxisSize: MainAxisSize.min, children: [
                 for (var i = 0; i < kSizeOptions.length; i++) ...[
                   if (i > 0)
-                    const Padding(
+                    Padding(
                       padding: EdgeInsets.only(left: 44),
                       child: Divider(
                           height: 0.5,
@@ -646,7 +686,7 @@ class _SizePickerPanelState extends State<_SizePickerPanel> {
                       color: highlighted ? AppColors.blueDeep : AppColors.ink)),
               const SizedBox(width: 8),
               Text(s.dims,
-                  style: const TextStyle(
+                  style: TextStyle(
                       fontSize: 12.5,
                       color: AppColors.ink2,
                       fontFeatures: [FontFeature.tabularFigures()])),
@@ -660,7 +700,7 @@ class _SizePickerPanelState extends State<_SizePickerPanel> {
                 color: AppColors.fill,
                 borderRadius: BorderRadius.circular(99),
               ),
-              child: const Text('当前图',
+              child: Text('当前图',
                   style: TextStyle(fontSize: 9.5, color: AppColors.ink2)),
             ),
             const SizedBox(width: 5),
@@ -680,7 +720,7 @@ class _SizePickerPanelState extends State<_SizePickerPanel> {
               child: Container(
                 width: 21,
                 height: 21,
-                decoration: const BoxDecoration(
+                decoration: BoxDecoration(
                     color: AppColors.blue, shape: BoxShape.circle),
                 child: const Icon(Icons.check_rounded,
                     size: 14, color: Colors.white),
@@ -1253,6 +1293,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
   }
 
   /// 设置里手动检查：任何结果都有明确反馈。
+  // ignore: unused_element
   Future<void> _manualCheckUpdate() async {
     _toast('正在检查更新…');
     final result = await UpdateChecker.checkDetailed(preview: _settings.previewUpdate);
@@ -1342,7 +1383,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     } catch (e) {
       if (!mounted) return;
       Navigator.pop(context);
-      _toast('下载失败：$e');
+      _toastError('更新下载失败：${friendlyError(e)}');
     } finally {
       progress.dispose();
     }
@@ -1471,6 +1512,14 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
   void _toast(String msg, {String? badge}) {
     if (!mounted) return;
     showTopToast(context, msg, badge: badge);
+  }
+
+  /// 错误分级：用户可见失败统一中文原因 + 重试按钮（静默只留日志）。
+  void _toastError(String msg, {VoidCallback? onRetry}) {
+    if (!mounted) return;
+    AppLog.instance.warn('错误提示', msg);
+    showTopToast(context, msg,
+        actionLabel: onRetry == null ? null : '重试', onAction: onRetry);
   }
 
   bool get _inQuota =>
@@ -1767,8 +1816,11 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
         genFailure = '$e';
         if (!_batchCancel) _mascotFlash(done: false);
         if (!_batchCancel && mounted) {
-          _toast(
-              batch > 1 ? '第 $i 张失败，已完成 $completed/$batch 张，已自动停止：$e' : '$e');
+          _toastError(
+              batch > 1
+                  ? '第 $i 张失败，已完成 $completed/$batch 张，已自动停止：${friendlyError(e)}'
+                  : '生成失败：${friendlyError(e)}',
+              onRetry: () => _generate(batch: batch));
         }
         break;
       }
@@ -1944,7 +1996,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
               const Text('批量生成（顺序单图）',
                   style: TextStyle(fontSize: 17, fontWeight: FontWeight.w600)),
               const SizedBox(height: 6),
-              const Text('一张一张顺序请求，每张间隔至少 2 秒，绝不并发',
+              Text('一张一张顺序请求，每张间隔至少 2 秒，绝不并发',
                   style: TextStyle(color: kGray, fontSize: 13)),
               const SizedBox(height: 16),
               Wrap(spacing: 8, children: [
@@ -1983,7 +2035,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                   ),
                 ),
                 Text('$count 张',
-                    style: const TextStyle(
+                    style: TextStyle(
                         color: kBlue, fontWeight: FontWeight.w600)),
               ]),
               const SizedBox(height: 8),
@@ -1993,7 +2045,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                   _inQuota && _activeRefCount == 0
                       ? '费用预览：额度内约 −${(0.06 * count).toStringAsFixed(2)}%（共 $count 张）'
                       : '费用预览：约 −${_costAnlas * count} Anlas（每张约 −$_costAnlas，共 $count 张）',
-                  style: const TextStyle(fontSize: 13.5, color: kInk),
+                  style: TextStyle(fontSize: 13.5, color: kInk),
                 ),
               ),
               const SizedBox(height: 16),
@@ -2137,7 +2189,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                     RepaintBoundary(
                       child: ValueListenableBuilder<Color>(
                         valueListenable: _ambientN,
-                        builder: (c, tone, _) => _topBar(tone),
+                        builder: (c, tone, _) => RepaintBoundary(child: _topBar(tone)),
                       ),
                     ),
                   // 为悬浮的生成分辨率/种子胶囊预留条带，主图不再被顶部 UI 压住
@@ -2202,7 +2254,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                                               text:
                                                   '还没有图片\n在设置里录入 Token 后点生成',
                                               height: 300)
-                                          : const Text(
+                                          : Text(
                                               '还没有图片\n在设置里录入 Token 后点生成',
                                               textAlign: TextAlign.center,
                                               style: TextStyle(
@@ -2224,7 +2276,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                     RepaintBoundary(
                       child: ValueListenableBuilder<Color>(
                         valueListenable: _ambientN,
-                        builder: (c, tone, _) => _bottomBar(tone),
+                        builder: (c, tone, _) => RepaintBoundary(child: _bottomBar(tone)),
                       ),
                     ),
                 ],
@@ -2251,7 +2303,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                         height: 24,
                         padding: const EdgeInsets.fromLTRB(9, 0, 5, 0),
                         child: Row(mainAxisSize: MainAxisSize.min, children: [
-                          const Text('生成',
+                          Text('生成',
                               style: TextStyle(
                                   fontSize: 10.5,
                                   fontWeight: FontWeight.w600,
@@ -2259,14 +2311,14 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                                   color: AppColors.ink2)),
                           const SizedBox(width: 5),
                           Text('$_width×$_height',
-                              style: const TextStyle(
+                              style: TextStyle(
                                   fontSize: 11.5,
                                   fontWeight: FontWeight.w600,
                                   color: AppColors.ink,
                                   fontFeatures: [
                                     FontFeature.tabularFigures()
                                   ])),
-                          const Icon(Icons.unfold_more_rounded,
+                          Icon(Icons.unfold_more_rounded,
                               size: 13, color: AppColors.ink3),
                         ]),
                       ),
@@ -2322,7 +2374,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                           const SizedBox(width: 8),
                           Text(
                               '${_currentImage!.width}×${_currentImage!.height}',
-                              style: const TextStyle(
+                              style: TextStyle(
                                   fontSize: 11,
                                   color: kGray,
                                   fontFeatures: [
@@ -2386,7 +2438,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                                   borderRadius: BorderRadius.circular(99),
                                   boxShadow: AppShadow.md,
                                 ),
-                                child: const Text('还原',
+                                child: Text('还原',
                                     style: TextStyle(
                                         fontSize: 13,
                                         fontWeight: FontWeight.w600,
@@ -2408,7 +2460,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                         shape: BoxShape.circle,
                         boxShadow: AppShadow.md,
                       ),
-                      child: const Icon(Icons.close, size: 19, color: kInk),
+                      child: Icon(Icons.close, size: 19, color: kInk),
                     ),
                   ),
                 ]),
@@ -2453,7 +2505,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
       ),
       child: Center(
         child: Text(text,
-            style: const TextStyle(
+            style: TextStyle(
                 fontSize: 11,
                 fontWeight: FontWeight.w600,
                 letterSpacing: 0.1,
@@ -2477,13 +2529,13 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
               onTap: _pickModel,
               child: Row(mainAxisSize: MainAxisSize.min, children: [
                 Text(_model.label,
-                    style: const TextStyle(
+                    style: TextStyle(
                         fontSize: 15,
                         fontWeight: FontWeight.w600,
                         letterSpacing: -0.2,
                         color: AppColors.ink)),
                 const SizedBox(width: 3),
-                const Icon(Icons.keyboard_arrow_down_rounded,
+                Icon(Icons.keyboard_arrow_down_rounded,
                     size: 15, color: AppColors.ink3),
               ]),
             ),
@@ -2495,7 +2547,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                 tint: capsuleTint,
                 onTap: _openAccount,
                 child: sub == null
-                    ? const Text('V5 —',
+                    ? Text('V5 —',
                         style: TextStyle(
                             fontSize: 14,
                             fontWeight: FontWeight.w600,
@@ -2506,7 +2558,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                           crossAxisAlignment: CrossAxisAlignment.stretch,
                           children: [
                             Row(mainAxisSize: MainAxisSize.min, children: [
-                              const Text('V5',
+                              Text('V5',
                                   style: TextStyle(
                                       fontSize: 10.5,
                                       fontWeight: FontWeight.w600,
@@ -2515,7 +2567,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                               const SizedBox(width: 4),
                               Text(
                                   '${sub.usagePercent.toStringAsFixed(sub.usagePercent % 1 == 0 ? 0 : 1)}%',
-                                  style: const TextStyle(
+                                  style: TextStyle(
                                       fontSize: 15,
                                       fontWeight: FontWeight.w600,
                                       letterSpacing: -0.2,
@@ -2549,7 +2601,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
               tint: capsuleTint,
               onTap: _openAccount,
               child: Row(mainAxisSize: MainAxisSize.min, children: [
-                const Icon(Icons.auto_awesome, size: 13, color: kBlue),
+                Icon(Icons.auto_awesome, size: 13, color: kBlue),
                 const SizedBox(width: 5),
                 Text(
                   _token == null || _token!.isEmpty
@@ -2561,7 +2613,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                                   ? '查询失败'
                                   : '—')
                           : '${sub.anlas}',
-                  style: const TextStyle(
+                  style: TextStyle(
                       fontSize: 15,
                       fontWeight: FontWeight.w600,
                       letterSpacing: -0.2,
@@ -2584,7 +2636,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
               borderRadius: const BorderRadius.all(Radius.circular(20)),
               border: Border.all(color: const Color(0x8CFFFFFF), width: 0.5),
               shadows: _capsuleShadow,
-              child: const SizedBox(
+              child: SizedBox(
                 width: 40,
                 height: 40,
                 child: Icon(Icons.settings_outlined,
@@ -2652,7 +2704,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
         color: kCard,
         alignment: Alignment.center,
         padding: const EdgeInsets.all(24),
-        child: const Text('这张图片文件损坏或为空\n重新生成一张即可\n详情见设置→日志',
+        child: Text('这张图片文件损坏或为空\n重新生成一张即可\n详情见设置→日志',
             textAlign: TextAlign.center,
             style: TextStyle(color: kGray, fontSize: 14)),
       );
@@ -2682,7 +2734,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                   child: Padding(
                     padding: const EdgeInsets.fromLTRB(14, 8, 8, 8),
                     child: Row(mainAxisSize: MainAxisSize.min, children: [
-                      const SizedBox(
+                      SizedBox(
                         width: 15,
                         height: 15,
                         child: CircularProgressIndicator(
@@ -2696,7 +2748,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                               ? '自动超分 · $stage ${(p * 100).toStringAsFixed(0)}%'
                               : '自动超分 · $stage中',
                           key: ValueKey(stage),
-                          style: const TextStyle(
+                          style: TextStyle(
                               fontSize: 12.5,
                               fontWeight: FontWeight.w600,
                               letterSpacing: 0.2,
@@ -2722,10 +2774,10 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                           width: 24,
                           height: 24,
                           alignment: Alignment.center,
-                          decoration: const BoxDecoration(
+                          decoration: BoxDecoration(
                               color: AppColors.fill, shape: BoxShape.circle),
                           child:
-                              const Icon(Icons.close, size: 14, color: kGray),
+                              Icon(Icons.close, size: 14, color: kGray),
                         ),
                       ),
                     ]),
@@ -2844,7 +2896,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                 Positioned.fill(child: _sheen(p)),
                 Center(
                   child: Text('凝聚中 $step/$_steps',
-                      style: const TextStyle(
+                      style: TextStyle(
                           fontSize: 13,
                           fontWeight: FontWeight.w600,
                           letterSpacing: 1.2,
@@ -2907,7 +2959,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
               img == null ? '创作' : '${img.kind} · ${img.modelLabel}',
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
-              style: const TextStyle(
+              style: TextStyle(
                   fontSize: 12.5,
                   fontWeight: FontWeight.w600,
                   letterSpacing: -0.125,
@@ -3064,13 +3116,13 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                     ),
                     const SizedBox(width: 10),
                     Text('${preview + 1}',
-                        style: const TextStyle(
+                        style: TextStyle(
                             fontSize: 15,
                             fontWeight: FontWeight.w600,
                             color: kInk,
                             fontFeatures: [FontFeature.tabularFigures()])),
                     Text(' / ${_images.length}',
-                        style: const TextStyle(
+                        style: TextStyle(
                             fontSize: 11,
                             color: kGray,
                             fontFeatures: [FontFeature.tabularFigures()])),
@@ -3317,7 +3369,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
             Icon(icon, size: 18, color: AppColors.ink2),
             const SizedBox(height: 3),
             Text(label,
-                style: const TextStyle(
+                style: TextStyle(
                     fontSize: 12,
                     fontWeight: FontWeight.w600,
                     letterSpacing: 0.25,
@@ -3397,7 +3449,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                                       ),
                                       const SizedBox(width: 9),
                                       Text(items[i].$2,
-                                          style: const TextStyle(
+                                          style: TextStyle(
                                               fontSize: 13.5,
                                               fontWeight: FontWeight.w600,
                                               letterSpacing: -0.15,
@@ -3438,7 +3490,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
             },
           ),
           ListTile(
-            leading: const Icon(Icons.zoom_in, color: kBlue),
+            leading: Icon(Icons.zoom_in, color: kBlue),
             title: const Text('超分放大'),
             subtitle: const Text('本地 RealSR · 默认擦除元数据'),
             onTap: () {
@@ -3447,7 +3499,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
             },
           ),
           ListTile(
-            leading: const Icon(Icons.brush_outlined, color: kBlue),
+            leading: Icon(Icons.brush_outlined, color: kBlue),
             title: const Text('局部重绘'),
             subtitle: const Text('涂抹选区后按提示词重绘'),
             onTap: () {
@@ -3645,12 +3697,12 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
       builder: (context) => SafeArea(
         child: Column(mainAxisSize: MainAxisSize.min, children: [
           ListTile(
-            leading: const Icon(Icons.photo_library_outlined, color: kBlue),
+            leading: Icon(Icons.photo_library_outlined, color: kBlue),
             title: const Text('从相册选择'),
             onTap: () => Navigator.pop(context, 'album'),
           ),
           ListTile(
-            leading: const Icon(Icons.grid_view_outlined, color: kBlue),
+            leading: Icon(Icons.grid_view_outlined, color: kBlue),
             title: const Text('从画廊选择'),
             subtitle: Text('共 ${_images.length} 张'),
             onTap: () => Navigator.pop(context, 'gallery'),
@@ -3755,7 +3807,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                       borderRadius: BorderRadius.circular(16),
                     ),
                     child: cfg == null
-                        ? const Column(
+                        ? Column(
                             mainAxisAlignment: MainAxisAlignment.center,
                             children: [
                               Icon(Icons.add_photo_alternate_outlined,
@@ -3803,7 +3855,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                       ),
                     const Spacer(),
                     Text(cfg.strength.toStringAsFixed(2),
-                        style: const TextStyle(color: kBlue)),
+                        style: TextStyle(color: kBlue)),
                   ]),
                   Slider(
                     value: cfg.strength,
@@ -3817,7 +3869,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                         style: TextStyle(fontWeight: FontWeight.w600)),
                     const Spacer(),
                     Text(cfg.noise.toStringAsFixed(2),
-                        style: const TextStyle(color: kBlue)),
+                        style: TextStyle(color: kBlue)),
                   ]),
                   Slider(
                     value: cfg.noise,
@@ -3829,7 +3881,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                   Align(
                     alignment: Alignment.centerLeft,
                     child: Text('费用按 Anlas 计算 · $_costText',
-                        style: const TextStyle(color: kGray, fontSize: 12.5)),
+                        style: TextStyle(color: kGray, fontSize: 12.5)),
                   ),
                   const SizedBox(height: 14),
                   FilledButton(
@@ -3885,7 +3937,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                           borderRadius: BorderRadius.circular(99),
                         ),
                         child: Text(isV5 ? 'V5 · 上限 8 张' : 'V4.5 · 上限 4 张',
-                            style: const TextStyle(color: kGray, fontSize: 11)),
+                            style: TextStyle(color: kGray, fontSize: 11)),
                       ),
                       const Spacer(),
                       Container(
@@ -3896,7 +3948,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                           borderRadius: BorderRadius.circular(99),
                         ),
                         child: Text('−${_activeRefCount * 5} Anlas/张',
-                            style: const TextStyle(
+                            style: TextStyle(
                                 color: kBlueDark,
                                 fontSize: 12,
                                 fontWeight: FontWeight.w600,
@@ -3904,7 +3956,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                       ),
                     ]),
                     const SizedBox(height: 5),
-                    const Align(
+                    Align(
                       alignment: Alignment.centerLeft,
                       child: Text('每张参考图 5 Anlas（含 Opus），与生成费用叠加',
                           style: TextStyle(color: kGray, fontSize: 12)),
@@ -3935,7 +3987,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                                   border: Border.all(
                                       color: kBlue.withOpacity(0.30), width: 1),
                                 ),
-                                child: const Row(
+                                child: Row(
                                   mainAxisAlignment: MainAxisAlignment.center,
                                   children: [
                                     Icon(Icons.add, color: kBlue, size: 18),
@@ -3992,7 +4044,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
             borderRadius: BorderRadius.circular(99),
           ),
           child: Text(text,
-              style: const TextStyle(
+              style: TextStyle(
                   color: kBlueDark,
                   fontSize: 12,
                   fontWeight: FontWeight.w600,
@@ -4004,10 +4056,10 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
       required double displayValue,
       required ValueChanged<double> onChanged,
     }) {
-      return Column(crossAxisAlignment: CrossAxisAlignment.end, children: [
+      return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
         Row(children: [
           Text(label,
-              style: const TextStyle(
+              style: TextStyle(
                   fontSize: 13, fontWeight: FontWeight.w600, color: kGray)),
           const Spacer(),
           valueBadge(displayValue.toStringAsFixed(2)),
@@ -4039,7 +4091,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
         color: kCard,
         borderRadius: BorderRadius.circular(16),
       ),
-      child: Column(crossAxisAlignment: CrossAxisAlignment.end, children: [
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
         // 头行：缩略图 + 编号/状态 + 小开关 + 删除
         Row(children: [
           ClipRRect(
@@ -4050,14 +4102,14 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
           const SizedBox(width: 12),
           Expanded(
             child: Column(
-              crossAxisAlignment: CrossAxisAlignment.end,
+              crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text('参考图 ${i + 1}',
                     style: const TextStyle(
                         fontSize: 14.5, fontWeight: FontWeight.w600)),
                 const SizedBox(height: 3),
                 Text(r.enabled ? '已启用 · 生成时发送' : '已停用 · 不发送不收费',
-                    style: const TextStyle(color: kGray, fontSize: 12)),
+                    style: TextStyle(color: kGray, fontSize: 12)),
               ],
             ),
           ),
@@ -4079,7 +4131,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                 color: Colors.white,
                 shape: BoxShape.circle,
               ),
-              child: const Icon(Icons.delete_outline, color: kGray, size: 17),
+              child: Icon(Icons.delete_outline, color: kGray, size: 17),
             ),
           ),
         ]),
@@ -4342,7 +4394,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                           Icon(icon, size: 15, color: AppColors.ink2),
                           const SizedBox(width: 5),
                           Text(label,
-                              style: const TextStyle(
+                              style: TextStyle(
                                   fontSize: 13,
                                   fontWeight: FontWeight.w600,
                                   color: AppColors.ink)),
@@ -4355,7 +4407,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                     padding: const EdgeInsets.fromLTRB(18, 16, 18, 16),
                     child: Column(mainAxisSize: MainAxisSize.min, children: [
                       Row(children: [
-                        const Text('种子',
+                        Text('种子',
                             style: TextStyle(
                                 fontSize: 16,
                                 fontWeight: FontWeight.w700,
@@ -4396,9 +4448,9 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                           child: Container(
                             width: 28,
                             height: 28,
-                            decoration: const BoxDecoration(
+                            decoration: BoxDecoration(
                                 color: AppColors.fill, shape: BoxShape.circle),
-                            child: const Icon(Icons.close_rounded,
+                            child: Icon(Icons.close_rounded,
                                 size: 15, color: AppColors.ink2),
                           ),
                         ),
@@ -4409,7 +4461,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                         autofocus: true,
                         keyboardType: TextInputType.number,
                         textAlign: TextAlign.center,
-                        style: const TextStyle(
+                        style: TextStyle(
                             fontSize: 19,
                             fontWeight: FontWeight.w700,
                             letterSpacing: 0.6,
@@ -4634,7 +4686,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                                     minimumSize: const Size(34, 34),
                                     padding: EdgeInsets.zero),
                                 onPressed: () => _refreshAllSubs(),
-                                icon: const Icon(Icons.refresh,
+                                icon: Icon(Icons.refresh,
                                     size: 17, color: kGray)),
                           ]),
                         ),
@@ -4709,7 +4761,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                                                 : const Color(0xBFFFFFFF)),
                                       ),
                                       child: _loadingSub
-                                          ? const Row(children: [
+                                          ? Row(children: [
                                               SizedBox(
                                                   width: 16,
                                                   height: 16,
@@ -4723,7 +4775,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                                                       fontSize: 13.5)),
                                             ])
                                           : Row(children: [
-                                              const Icon(Icons.error_outline,
+                                              Icon(Icons.error_outline,
                                                   size: 18,
                                                   color: AppColors.red),
                                               const SizedBox(width: 8),
@@ -4760,7 +4812,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                                         ],
                                       ),
                                       child: Row(children: [
-                                        const Icon(Icons.auto_awesome,
+                                        Icon(Icons.auto_awesome,
                                             size: 22, color: kBlue),
                                         const SizedBox(width: 12),
                                         Column(
@@ -4778,7 +4830,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                                                         FontFeature
                                                             .tabularFigures()
                                                       ])),
-                                              const Text('Anlas 余额',
+                                              Text('Anlas 余额',
                                                   style: TextStyle(
                                                       fontSize: 11.5,
                                                       color: kGray)),
@@ -4807,14 +4859,14 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                                               sub.timeUntilNextPercent > 0
                                                   ? '恢复约 ${(86400 / sub.timeUntilNextPercent).toStringAsFixed(1)}%/天 · 下个 1% 约 ${sub.timeUntilNextPercent ~/ 3600} 小时 ${(sub.timeUntilNextPercent % 3600) ~/ 60} 分'
                                                   : '额度恢复信息暂不可用',
-                                              style: const TextStyle(
+                                              style: TextStyle(
                                                   color: kGray,
                                                   fontSize: 11.5,
                                                   height: 1.55),
                                             ),
                                             Text(
                                               '${_quotaFullText(sub)} · 额外额度不自动恢复',
-                                              style: const TextStyle(
+                                              style: TextStyle(
                                                   color: kGray,
                                                   fontSize: 11.5,
                                                   height: 1.55),
@@ -4822,19 +4874,19 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                                             const SizedBox(height: 6),
                                             Text(
                                               '按当前设置约可生成 $total 张',
-                                              style: const TextStyle(
+                                              style: TextStyle(
                                                   fontSize: 13.5,
                                                   fontWeight: FontWeight.w600,
                                                   color: AppColors.ink),
                                             ),
                                             Text(
                                               '额度内 $quotaImgs 张 + Anlas 约 $anlasImgs 张（${_model.label} · $_width×$_height · $_steps 步$refNote）',
-                                              style: const TextStyle(
+                                              style: TextStyle(
                                                   color: kGray,
                                                   fontSize: 11.5,
                                                   height: 1.55),
                                             ),
-                                            const Text(
+                                            Text(
                                               '估算口径：额度每张约 −0.06% 起随尺寸/步数缩放，精确参考 5 Anlas/张，超额度约 18 Anlas/张，实际以官方结算为准',
                                               style: TextStyle(
                                                   color: kGray,
@@ -4851,7 +4903,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                                         alignment: Alignment.centerLeft,
                                         child: Text(
                                           '上次查询 ${_subUpdatedAt!.hour.toString().padLeft(2, '0')}:${_subUpdatedAt!.minute.toString().padLeft(2, '0')}:${_subUpdatedAt!.second.toString().padLeft(2, '0')}${_loadingSub ? ' · 刷新中…' : ''}',
-                                          style: const TextStyle(
+                                          style: TextStyle(
                                               color: kGray, fontSize: 11),
                                         ),
                                       ),
@@ -4869,7 +4921,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                                               d.month == n.month &&
                                               d.day == n.day;
                                         }).length} 张',
-                                        style: const TextStyle(
+                                        style: TextStyle(
                                             color: kGray, fontSize: 13)),
                                     const Spacer(),
                                     TextButton(
@@ -4907,14 +4959,14 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
   }
 
   Widget _quotaBar(String label, double percent) {
-    return Column(crossAxisAlignment: CrossAxisAlignment.end, children: [
+    return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
       Row(children: [
         Text(label,
-            style: const TextStyle(
+            style: TextStyle(
                 fontSize: 13.5, fontWeight: FontWeight.w600, color: kInk)),
         const Spacer(),
         Text('${percent.toStringAsFixed(1)}%',
-            style: const TextStyle(
+            style: TextStyle(
                 fontSize: 15,
                 color: kBlue,
                 fontWeight: FontWeight.w700,
@@ -5250,9 +5302,9 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                   width: 28,
                   height: 28,
                   alignment: Alignment.center,
-                  decoration: const BoxDecoration(
+                  decoration: BoxDecoration(
                       color: AppColors.fill, shape: BoxShape.circle),
-                  child: const Icon(Icons.close, size: 15, color: kGray),
+                  child: Icon(Icons.close, size: 15, color: kGray),
                 ),
               ),
             ]),
@@ -5280,7 +5332,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
               onSubmitted: (v) => Navigator.pop(ctx, v.trim()),
             ),
             const SizedBox(height: 6),
-            const Align(
+            Align(
               alignment: Alignment.centerLeft,
               child: Text('图库填入/预设不会覆盖固定段；关闭框选模式仍生效',
                   style: TextStyle(fontSize: 11, color: kGray)),
@@ -5422,20 +5474,20 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
             Padding(
               padding: const EdgeInsets.fromLTRB(20, 16, 12, 4),
               child: Row(children: [
-                const Text('已测画师',
+                Text('已测画师',
                     style: TextStyle(
                         fontSize: 17, fontWeight: FontWeight.w700, color: kInk)),
                 const SizedBox(width: 8),
                 Text('${rows.length} 位 · 生成历史自动检测',
-                    style: const TextStyle(fontSize: 12, color: kGray)),
+                    style: TextStyle(fontSize: 12, color: kGray)),
                 const Spacer(),
                 IconButton(
                     onPressed: () => Navigator.pop(sheetCtx),
-                    icon: const Icon(Icons.close, color: kGray)),
+                    icon: Icon(Icons.close, color: kGray)),
               ]),
             ),
             if (rows.isEmpty)
-              const Padding(
+              Padding(
                 padding: EdgeInsets.fromLTRB(24, 18, 24, 30),
                 child: Text('还没有生成过的画师',
                     style: TextStyle(fontSize: 13, color: kGray)),
@@ -5449,13 +5501,13 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                   itemBuilder: (_, i) => Padding(
                     padding: const EdgeInsets.symmetric(vertical: 5),
                     child: Row(children: [
-                      const Icon(Icons.check_circle_outline,
+                      Icon(Icons.check_circle_outline,
                           size: 16, color: kBlue),
                       const SizedBox(width: 9),
                       Expanded(
                           child: Text(names[rows[i].key] ?? rows[i].key,
                               overflow: TextOverflow.ellipsis,
-                              style: const TextStyle(
+                              style: TextStyle(
                                   fontSize: 13.5, color: kInk))),
                       Text('已测 ×${rows[i].value}',
                           style: const TextStyle(
@@ -5491,14 +5543,14 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
               Padding(
                 padding: const EdgeInsets.fromLTRB(20, 16, 12, 4),
                 child: Row(children: [
-                  const Text('画师托盘',
+                  Text('画师托盘',
                       style: TextStyle(
                           fontSize: 17,
                           fontWeight: FontWeight.w700,
                           color: kInk)),
                   const SizedBox(width: 8),
                   Text('${items.length} 位',
-                      style: const TextStyle(fontSize: 12, color: kGray)),
+                      style: TextStyle(fontSize: 12, color: kGray)),
                   const Spacer(),
                   TextButton(
                     onPressed: () => _showTestedArtists(ctx),
@@ -5515,7 +5567,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                     ),
                   IconButton(
                     onPressed: () => Navigator.pop(ctx),
-                    icon: const Icon(Icons.close, color: kGray),
+                    icon: Icon(Icons.close, color: kGray),
                   ),
                 ]),
               ),
@@ -5527,7 +5579,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                         _slotValid || _slotText.isNotEmpty
                             ? '点选填入替换位「$_slotText」，其余提示词不动'
                             : '未设置替换位：点选将插入开头并设为替换位',
-                        style: const TextStyle(fontSize: 12, color: kGray)),
+                        style: TextStyle(fontSize: 12, color: kGray)),
                   ),
                   TextButton.icon(
                     onPressed: () {
@@ -5545,7 +5597,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                 ]),
               ),
               if (items.isEmpty)
-                const Padding(
+                Padding(
                   padding: EdgeInsets.fromLTRB(24, 18, 24, 30),
                   child: Text('托盘是空的\n在灵感图库详情或长按卡片，把感兴趣的画师加进来，攒几个再逐个测',
                       textAlign: TextAlign.center,
@@ -5588,7 +5640,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                                         width: 46,
                                         height: 46,
                                         color: AppColors.fillSolid,
-                                        child: const Icon(
+                                        child: Icon(
                                             Icons.palette_outlined,
                                             color: kGray))
                                     : Image.network(it.previewUrl,
@@ -5601,7 +5653,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                                             width: 46,
                                             height: 46,
                                             color: AppColors.fillSolid,
-                                            child: const Icon(
+                                            child: Icon(
                                                 Icons.broken_image_outlined,
                                                 color: kGray))),
                               ),
@@ -5613,7 +5665,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                                     children: [
                                       Text(it.name,
                                           overflow: TextOverflow.ellipsis,
-                                          style: const TextStyle(
+                                          style: TextStyle(
                                               fontSize: 14,
                                               fontWeight: FontWeight.w600,
                                               color: kInk)),
@@ -5633,7 +5685,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                                       .remove(it.name);
                                   setSheet(() {});
                                 },
-                                icon: const Icon(Icons.close,
+                                icon: Icon(Icons.close,
                                     size: 17, color: kGray),
                               ),
                             ]),
@@ -6023,7 +6075,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
             poolCounts.forEach((k, v) {
               if (v > (counts[k] ?? 0)) counts[k] = v;
             });
-            final showCompletionLayer = showCompletion && mergedAll.isNotEmpty;
+            final showCompletionLayer = showCompletion;
             final suggestions = showCompletion
                 ? rankSuggestions(
                     mergedAll.values
@@ -6122,7 +6174,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                             IconButton(
                               tooltip: '提示词预设',
                               onPressed: _openPresets,
-                              icon: const Icon(Icons.bookmark_outline,
+                              icon: Icon(Icons.bookmark_outline,
                                   color: kBlue),
                             ),
                             if (_settings.promptFloatPreview &&
@@ -6131,12 +6183,12 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                               IconButton(
                                 onPressed: () =>
                                     setSheet(() => floatHidden = false),
-                                icon: const Icon(Icons.image_outlined,
+                                icon: Icon(Icons.image_outlined,
                                     color: kBlue),
                               ),
                             IconButton(
                               onPressed: () => Navigator.pop(context),
-                              icon: const Icon(Icons.close, color: kGray),
+                              icon: Icon(Icons.close, color: kGray),
                             ),
                           ]),
                         ),
@@ -6404,7 +6456,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                                             expands: true,
                                             textAlignVertical:
                                                 TextAlignVertical.top,
-                                            style: const TextStyle(
+                                            style: TextStyle(
                                                 fontSize: 12.5,
                                                 height: 1.78,
                                                 letterSpacing: -0.125,
@@ -6416,7 +6468,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                                                   : tab == 1
                                                       ? '负面提示词'
                                                       : '角色提示词（自动加 girl 前缀）',
-                                              hintStyle: const TextStyle(
+                                              hintStyle: TextStyle(
                                                   color: kGray, fontSize: 13),
                                             ),
                                             onChanged: (_) => setSheet(() {
@@ -6602,8 +6654,10 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                                               ),
                                               const SizedBox(height: 4),
                                               SizedBox(
-                                                height: 36.0 *
-                                                    max(
+                                                height: suggestions.isEmpty
+                                                    ? 132
+                                                    : 36.0 *
+                                                        max(
                                                         1,
                                                         min(
                                                             visibleSuggestions
@@ -6612,11 +6666,11 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                                                                 .suggestionCount
                                                                 .clamp(4, 8))),
                                                 child: suggestions.isEmpty
-                                                    ? const Center(
-                                                        child: Text('该分类无匹配标签',
-                                                            style: TextStyle(
-                                                                color: kGray,
-                                                                fontSize: 13)))
+                                                    ? _completionEmptyGuide(
+                                                        segment,
+                                                        (tag) => insertTag(
+                                                            TagItem(tag, '', '', 0, 0)))
+
                                                     : NotificationListener<
                                                         ScrollNotification>(
                                                         onNotification: (n) {
@@ -6654,7 +6708,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                                                                             suggestions.length
                                                                         ? '已显示 ${visibleSuggestions.length} / ${suggestions.length} · 下滑加载更多'
                                                                         : '共 ${suggestions.length} 条',
-                                                                    style: const TextStyle(
+                                                                    style: TextStyle(
                                                                         fontSize:
                                                                             11,
                                                                         color:
@@ -6717,7 +6771,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                                                                           width:
                                                                               8),
                                                                       Text(t.en,
-                                                                          style: const TextStyle(
+                                                                          style: TextStyle(
                                                                               fontSize: 12.5,
                                                                               fontWeight: FontWeight.w600,
                                                                               letterSpacing: -0.25,
@@ -6731,7 +6785,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                                                                           child: Text(
                                                                               t.cn,
                                                                               overflow: TextOverflow.ellipsis,
-                                                                              style: const TextStyle(fontSize: 12, color: kGray)),
+                                                                              style: TextStyle(fontSize: 12, color: kGray)),
                                                                         ),
                                                                       if (!_settings
                                                                           .showCnName)
@@ -6743,7 +6797,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                                                                                 ? '${(t.count / 1000).round()}k'
                                                                                 : '${t.count}',
                                                                             style:
-                                                                                const TextStyle(fontSize: 10.5, color: AppColors.ink3)),
+                                                                                TextStyle(fontSize: 10.5, color: AppColors.ink3)),
                                                                       const SizedBox(
                                                                           width:
                                                                               6),
@@ -6769,7 +6823,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                                                                                     : (t.source.isNotEmpty
                                                                                         ? t.source
                                                                                         : '精简')),
-                                                                            style: const TextStyle(fontSize: 10, fontWeight: FontWeight.w700, color: kGray)),
+                                                                            style: TextStyle(fontSize: 10, fontWeight: FontWeight.w700, color: kGray)),
                                                                       ),
                                                                     ]),
                                                               ),
@@ -6806,7 +6860,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                                                     color: AppColors.fill,
                                                     shape: BoxShape.circle,
                                                   ),
-                                                  child: const Icon(Icons.close,
+                                                  child: Icon(Icons.close,
                                                       size: 13, color: kGray),
                                                 ),
                                               ),
@@ -6944,7 +6998,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                                                     : '超分·${up.stage}中',
                                                 maxLines: 1,
                                                 overflow: TextOverflow.ellipsis,
-                                                style: const TextStyle(
+                                                style: TextStyle(
                                                     fontSize: 9.5,
                                                     fontWeight: FontWeight.w600,
                                                     color: kInk,
@@ -7000,6 +7054,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
   }
 
   /// 补全行长按：标签详情；无中文译名时 ECDICT 替补释义（标注来源）。
+  // ignore: unused_element
   Future<void> _showTagInfo(BuildContext context, TagItem t) async {
     TagItem? ec;
     if (t.cn.isEmpty && t.source != 'ECDICT') {
@@ -7049,6 +7104,52 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     }
   }
 
+  /// 补全空结果引导：说明可试中文/拼音/英文，并给出最近使用词点选插入，
+  /// 不再空白一片让用户以为补全坏了。
+  Widget _completionEmptyGuide(
+      String segment, ValueChanged<String> onPickRecent) {
+    final recent = CompletionHistory.instance.recentTags();
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(14, 10, 14, 10),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Text('未找到「$segment」匹配标签，试试中文、拼音首字母或英文片段',
+              style: TextStyle(color: kGray, fontSize: 13, height: 1.4)),
+          if (recent.isNotEmpty) ...[
+            const SizedBox(height: 8),
+            Text('最近使用',
+                style: TextStyle(
+                    color: kGray, fontSize: 11, fontWeight: FontWeight.w600)),
+            const SizedBox(height: 6),
+            Wrap(
+              spacing: 6,
+              runSpacing: 6,
+              children: [
+                for (final t in recent)
+                  InkWell(
+                    onTap: () => onPickRecent(t),
+                    borderRadius: BorderRadius.circular(99),
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 10, vertical: 5),
+                      decoration: BoxDecoration(
+                        color: AppColors.fill,
+                        borderRadius: BorderRadius.circular(99),
+                      ),
+                      child: Text(t,
+                          style: TextStyle(color: kInk, fontSize: 12.5)),
+                    ),
+                  ),
+              ],
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+
   Widget _categoryRow(
       int? selected, Map<int, int> counts, ValueChanged<int?> onPick) {
     final total = counts.values.fold<int>(0, (a, b) => a + b);
@@ -7084,7 +7185,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
         borderRadius: BorderRadius.circular(11),
       ),
       child: Text(text,
-          style: const TextStyle(
+          style: TextStyle(
               fontSize: 11, color: kGray, height: 1.5)),
     );
   }
@@ -7096,9 +7197,9 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
       _persistParams(); // 参数页任何改动都记忆，重启保留
     }
 
-    const labelStyle =
+    final labelStyle =
         TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: kGray);
-    const valueStyle = TextStyle(
+    final valueStyle = TextStyle(
         fontSize: 13,
         fontWeight: FontWeight.w700,
         color: kBlue,
@@ -7139,7 +7240,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     }
 
     Widget sliderRow(String label, String value, Widget slider) {
-      return Column(crossAxisAlignment: CrossAxisAlignment.end, children: [
+      return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
         Row(children: [
           Text(label, style: labelStyle),
           const Spacer(),
@@ -7159,7 +7260,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     return ListView(
       padding: const EdgeInsets.fromLTRB(16, 2, 16, 4),
       children: [
-        const Text('尺寸', style: labelStyle),
+        Text('尺寸', style: labelStyle),
         const SizedBox(height: 7),
         // 与主页分辨率快捷小窗共用 kSizeOptions，任一处切换另一处同步
         for (var r = 0; r < kSizeOptions.length; r += 2) ...[
@@ -7202,7 +7303,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
           ),
         ),
         const SizedBox(height: 14),
-        const Text('采样器', style: labelStyle),
+        Text('采样器', style: labelStyle),
         const SizedBox(height: 7),
         chipRow([
           chip('Euler Ancestral', _sampler == 'k_euler_ancestral',
@@ -7215,7 +7316,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
         const SizedBox(height: 16),
         // 官方质量预设：正面与负面分开独立选择，生成时自动拼接，
         // 不改写提示词、负面文本与固定标签；内容随当前模型切换。
-        const Text('官方质量预设 · 正面', style: labelStyle),
+        Text('官方质量预设 · 正面', style: labelStyle),
         const SizedBox(height: 7),
         chipRow([
           for (final q in qualityOptionsFor(_model.id))
@@ -7223,7 +7324,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                 () => update(() => _quality = q)),
         ]),
         if (!_model.isV5)
-          const Padding(
+          Padding(
             padding: EdgeInsets.only(top: 5),
             child: Text('V4.5 官方无 Light 档，只有 Standard',
                 style: TextStyle(fontSize: 11, color: kGray)),
@@ -7233,7 +7334,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                 ? '不添加官方正面质量词'
                 : '生成时拼到正面末尾：${officialQualitySuffix(_model.id, _quality)}'),
         const SizedBox(height: 14),
-        const Text('官方质量预设 · 负面 UC', style: labelStyle),
+        Text('官方质量预设 · 负面 UC', style: labelStyle),
         const SizedBox(height: 7),
         for (var r = 0; r < ucPresetOptionsFor(_model.id).length; r += 3) ...[
           if (r > 0) const SizedBox(height: 7),
@@ -7251,7 +7352,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
           ]),
         ],
         if (_model.id == 'nai-diffusion-4-5-curated')
-          const Padding(
+          Padding(
             padding: EdgeInsets.only(top: 5),
             child: Text('V4.5 Curated 官方无兽人聚焦档',
                 style: TextStyle(fontSize: 11, color: kGray)),
@@ -7260,7 +7361,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
             effectiveUcPreset(_model.id, _ucPreset) == 'none'
                 ? '不添加官方负面预设，只用你的负面文本'
                 : '生成时拼到负面最前：${officialUcPrefix(_model.id, _ucPreset)}'),
-        const Padding(
+        Padding(
           padding: EdgeInsets.only(top: 6),
           child: Text('预设只在生成时拼接，不改写你的提示词、负面与固定标签；选择会被记忆。',
               style: TextStyle(fontSize: 11, color: kGray, height: 1.45)),
@@ -7273,12 +7374,12 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
             borderRadius: BorderRadius.circular(14),
           ),
           child: Row(children: [
-            const Text('种子', style: labelStyle),
+            Text('种子', style: labelStyle),
             const SizedBox(width: 10),
             Expanded(
               child: Text('$_seed',
                   overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(
+                  style: TextStyle(
                       fontSize: 13,
                       color: kInk,
                       fontFeatures: [FontFeature.tabularFigures()])),
@@ -7296,2910 +7397,6 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
         ),
         const SizedBox(height: 16),
       ],
-    );
-  }
-}
-
-class SettingsPage extends StatefulWidget {
-  final VoidCallback onAccountsChanged;
-  final VoidCallback onSettingsChanged;
-  const SettingsPage({
-    super.key,
-    required this.onAccountsChanged,
-    required this.onSettingsChanged,
-  });
-  @override
-  State<SettingsPage> createState() => _SettingsPageState();
-}
-
-class _SettingsPageState extends State<SettingsPage> with WidgetsBindingObserver {
-  final _secure = const FlutterSecureStorage();
-  double? _dictProgress;
-  String? _dictStatus;
-  double? _ameProgress;
-  String? _ameStatus;
-  double? _pyProgress;
-  String? _pyStatus;
-  double? _ecProgress;
-  String? _ecStatus;
-  final _codexUrl = TextEditingController();
-  late final _customApiBaseC =
-      TextEditingController(text: _settings.customApiBase);
-  bool _danSaved = false;
-  bool _gelSaved = false;
-  bool _codexBusy = false;
-  String? _codexStatus;
-  BackgroundPermState? _bgPerm;
-
-  AppSettings get _settings => SettingsStore.instance.settings;
-
-  @override
-  void initState() {
-    super.initState();
-    WidgetsBinding.instance.addObserver(this);
-    _loadBooruAccounts();
-    _loadBgPerm();
-  }
-
-  @override
-  void didChangeAppLifecycleState(AppLifecycleState state) {
-    // 从系统设置跳回来时刷新权限状态（通知/电池白名单可能刚改）
-    if (state == AppLifecycleState.resumed) _loadBgPerm();
-  }
-
-  Future<void> _loadBgPerm() async {
-    final perm = await BackgroundGen.checkPermissions();
-    if (mounted && perm != null) setState(() => _bgPerm = perm);
-  }
-
-  /// 后台保护权限行：状态徽章（已启用蓝/未启用橙）+ 点按跳转启用。
-  Widget _bgPermRow({
-    required String title,
-    required String subtitle,
-    required bool? enabled,
-    required VoidCallback onTap,
-  }) {
-    return InkWell(
-      onTap: onTap,
-      child: ConstrainedBox(
-        constraints: const BoxConstraints(minHeight: 52),
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(16, 8, 12, 8),
-          child: Row(children: [
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                mainAxisAlignment: MainAxisAlignment.center,
-                children: [
-                  Text(title,
-                      style: const TextStyle(
-                          fontSize: 15, letterSpacing: -0.15, color: kInk)),
-                  const SizedBox(height: 2),
-                  Text(subtitle,
-                      style: const TextStyle(
-                          fontSize: 12, height: 1.35, color: kGray)),
-                ],
-              ),
-            ),
-            const SizedBox(width: 12),
-            Container(
-              padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
-              decoration: BoxDecoration(
-                color: enabled == true
-                    ? kBlue.withOpacity(0.10)
-                    : const Color(0xFFFF9500).withOpacity(0.12),
-                borderRadius: BorderRadius.circular(99),
-              ),
-              child: Text(
-                enabled == null ? '检测中' : (enabled ? '已启用' : '未启用'),
-                style: TextStyle(
-                    fontSize: 11.5,
-                    fontWeight: FontWeight.w600,
-                    color: enabled == true ? kBlue : const Color(0xFFB25E00)),
-              ),
-            ),
-            const SizedBox(width: 4),
-            const Icon(Icons.chevron_right, size: 18, color: kGray),
-          ]),
-        ),
-      ),
-    );
-  }
-
-  Future<void> _loadBooruAccounts() async {
-    final danLogin = await _secure.read(key: 'danbooru_login');
-    final danLogged = (danLogin?.isNotEmpty ?? false);
-    final danKey = await _secure.read(key: 'danbooru_api_key');
-    final gelId = await _secure.read(key: 'gelbooru_user_id');
-    final gelKey = await _secure.read(key: 'gelbooru_api_key');
-    if (!mounted) return;
-    setState(() {
-      _danSaved = danLogged && (danKey?.isNotEmpty ?? false);
-      _gelSaved = (gelId?.isNotEmpty ?? false) && (gelKey?.isNotEmpty ?? false);
-    });
-  }
-
-  @override
-  void dispose() {
-    WidgetsBinding.instance.removeObserver(this);
-    _codexUrl.dispose();
-    super.dispose();
-  }
-
-
-  /// 切换 API 站点：第三方需二次确认风险，确认后持久化并刷新额度。
-  Future<void> _pickApiSite(String site) async {
-    if (_settings.apiSite == site) return;
-    if (site != 'official') {
-      final ok = await showDialog<bool>(
-        context: context,
-        builder: (ctx) => AlertDialog(
-          title: const Text('切换到第三方站点？'),
-          content: const Text(
-              '你的 Token 与提示词将发送给该第三方站点运营方，对方理论上可留存或滥用，账号安全风险自担。额度查询等官方接口可能不支持。确定切换吗？'),
-          actions: [
-            TextButton(
-                onPressed: () => Navigator.pop(ctx, false),
-                child: const Text('取消')),
-            FilledButton(
-                style: FilledButton.styleFrom(backgroundColor: kBlue),
-                onPressed: () => Navigator.pop(ctx, true),
-                child: const Text('我已知晓，切换')),
-          ],
-        ),
-      );
-      if (ok != true || !mounted) return;
-    }
-    _settings.apiSite = site;
-    await _saveSettings();
-    if (!mounted) return;
-    setState(() {});
-    widget.onAccountsChanged();
-    _snack(site == 'official' ? '已切回 NovelAI 官方站点' : '已切换 API 站点，生成请求将发往第三方');
-  }
-
-  Future<void> _saveCustomApiBase() async {
-    var raw = _customApiBaseC.text.trim();
-    if (raw.isNotEmpty && !raw.contains('://')) raw = 'https://$raw';
-    final uri = Uri.tryParse(raw);
-    if (uri == null ||
-        !(uri.scheme == 'https' || uri.scheme == 'http') ||
-        uri.host.isEmpty) {
-      _snack('Base URL 无效，请填 https:// 开头的完整地址');
-      return;
-    }
-    _settings.customApiBase = raw.replaceAll(RegExp(r'/+$'), '');
-    await _saveSettings();
-    if (!mounted) return;
-    setState(() {});
-    widget.onAccountsChanged();
-    _snack('自定义 API 地址已保存');
-  }
-
-  void _snack(String msg) {
-    showTopToast(context, msg);
-  }
-
-  Future<void> _manualCheckUpdate() async {
-    showTopToast(context, '正在检查更新…');
-    final result = await UpdateChecker.checkDetailed(preview: _settings.previewUpdate);
-    if (!mounted) return;
-    if (result.status != UpdateCheckStatus.updateAvailable) {
-      showTopToast(
-          context,
-          switch (result.status) {
-            UpdateCheckStatus.upToDate => '已是最新版 v$kAppVersion',
-            UpdateCheckStatus.noApkYet =>
-              '发现新版本 ${result.remoteTag}，安装包还在上传，稍后再试',
-            _ => '检查更新失败，请确认网络后重试',
-          });
-      return;
-    }
-    final info = result.info!;
-    final sizeMb = info.apkSize > 0
-        ? ' · ${(info.apkSize / 1048576).toStringAsFixed(1)} MB'
-        : '';
-    showDialog<void>(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: Text('发现新版本 ${info.tag}${info.prerelease ? '（预览版）' : ''}'),
-        content: SingleChildScrollView(
-          child: Text(
-              '当前 v$kAppVersion$sizeMb\n\n${info.notes.isEmpty ? '更新内容见 GitHub Release。' : info.notes}'),
-        ),
-        actions: [
-          TextButton(
-              onPressed: () async {
-                _settings.lastUpdatePromptVersion = info.version;
-                await SettingsStore.instance.save();
-                if (context.mounted) Navigator.pop(context);
-              },
-              child: const Text('忽略此版本')),
-          TextButton(
-              onPressed: () => Navigator.pop(context),
-              child: const Text('稍后')),
-          FilledButton(
-            style: FilledButton.styleFrom(backgroundColor: kBlue),
-            onPressed: () {
-              Navigator.pop(context);
-              _downloadAndInstall(info);
-            },
-            child: const Text('下载更新'),
-          ),
-        ],
-      ),
-    );
-  }
-
-  Future<void> _downloadAndInstall(ReleaseInfo info) async {
-    final progress = ValueNotifier<double>(0);
-    showDialog<void>(
-      context: context,
-      barrierDismissible: false,
-      builder: (context) => AlertDialog(
-        title: Text('正在下载 ${info.tag}'),
-        content: ValueListenableBuilder<double>(
-          valueListenable: progress,
-          builder: (_, v, __) =>
-              Column(mainAxisSize: MainAxisSize.min, children: [
-            LinearProgressIndicator(value: v > 0 ? v : null, color: kBlue),
-            const SizedBox(height: 12),
-            Text(v > 0 ? '${(v * 100).toStringAsFixed(0)}%' : '连接中…'),
-          ]),
-        ),
-      ),
-    );
-    try {
-      final apk = await UpdateChecker.download(info,
-          onProgress: (v) => progress.value = v);
-      if (!mounted) return;
-      Navigator.pop(context);
-      final r = await UpdateChecker.install(apk);
-      if (!mounted) return;
-      if (r == 'need_permission') {
-        showTopToast(context, '已打开安装权限设置，允许后回来再点「检查更新」即可安装');
-      } else if (r == 'error') {
-        showTopToast(context, '调起安装失败，可到 GitHub Release 手动下载');
-      }
-    } catch (e) {
-      if (!mounted) return;
-      Navigator.pop(context);
-      showTopToast(context, '下载失败：$e');
-    } finally {
-      progress.dispose();
-    }
-  }
-
-  Future<void> _saveSettings() async {
-    await SettingsStore.instance.save();
-    widget.onSettingsChanged();
-    if (mounted) setState(() {});
-  }
-
-  Future<void> _downloadDict() async {
-    setState(() {
-      _dictProgress = 0;
-      _dictStatus = '下载中…';
-    });
-    try {
-      await DictManager.instance.download((p) {
-        if (mounted) setState(() => _dictProgress = p);
-      });
-      DictManager.instance.ensurePinyinIndex();
-      if (mounted) {
-        setState(() {
-          _dictProgress = null;
-          _dictStatus = '完整词库已就绪 · ${DictManager.instance.count} 条标签';
-        });
-        _snack('词库下载完成，补全已切换完整版');
-      }
-    } catch (e) {
-      if (mounted) {
-        setState(() {
-          _dictProgress = null;
-          _dictStatus = '$e';
-        });
-      }
-    }
-  }
-
-  Future<void> _checkDictUpdate() async {
-    setState(() => _dictStatus = '检查更新中…');
-    try {
-      final has = await DictManager.instance.checkUpdate();
-      if (!mounted) return;
-      if (has) {
-        setState(() => _dictStatus = '有新版词库，正在下载…');
-        await _downloadDict();
-      } else {
-        setState(() => _dictStatus = '已是最新版');
-      }
-    } catch (e) {
-      if (mounted) setState(() => _dictStatus = '检查失败：$e');
-    }
-  }
-
-  Future<void> _downloadAme() async {
-    setState(() {
-      _ameProgress = 0;
-      _ameStatus = '下载中…';
-    });
-    try {
-      await AmenoriraManager.instance.download((p) {
-        if (mounted) setState(() => _ameProgress = p);
-      });
-      AmenoriraManager.instance.ensurePinyinIndex();
-      if (mounted) {
-        setState(() {
-          _ameProgress = null;
-          _ameStatus =
-              '已就绪 · ${AmenoriraManager.instance.count} 条标签（中文译名+别名+注释）';
-        });
-        _snack('amenorira 标签库下载完成');
-      }
-    } catch (e) {
-      if (mounted) {
-        setState(() {
-          _ameProgress = null;
-          _ameStatus = '$e';
-        });
-      }
-    }
-  }
-
-  Future<void> _checkAmeUpdate() async {
-    setState(() => _ameStatus = '检查更新中…');
-    try {
-      final has = await AmenoriraManager.instance.checkUpdate();
-      if (!mounted) return;
-      if (has) {
-        setState(() => _ameStatus = '有新版标签库，正在下载…');
-        await _downloadAme();
-      } else {
-        setState(() => _ameStatus = '已是最新版');
-      }
-    } catch (e) {
-      if (mounted) setState(() => _ameStatus = '检查失败：$e');
-    }
-  }
-
-  Future<void> _downloadPinyin() async {
-    setState(() {
-      _pyProgress = 0;
-      _pyStatus = '下载中…';
-    });
-    try {
-      await PinyinDataManager.instance.download((p) {
-        if (mounted) setState(() => _pyProgress = p);
-      });
-      if (mounted) {
-        setState(() {
-          _pyProgress = null;
-          _pyStatus =
-              '已就绪 · ${PinyinDataManager.instance.count} 字（多音字全读音），正在为标签库构建拼音索引…';
-        });
-        _snack('拼音数据下载完成');
-      }
-      await DictManager.instance.ensurePinyinIndex();
-      await AmenoriraManager.instance.ensurePinyinIndex();
-      if (mounted) {
-        setState(() => _pyStatus =
-            '已就绪 · ${PinyinDataManager.instance.count} 字 · 标签库拼音全拼/首字母补全已生效');
-      }
-    } catch (e) {
-      if (mounted) {
-        setState(() {
-          _pyProgress = null;
-          _pyStatus = '$e';
-        });
-      }
-    }
-  }
-
-  Future<void> _checkPinyinUpdate() async {
-    setState(() => _pyStatus = '检查更新中…');
-    try {
-      final has = await PinyinDataManager.instance.checkUpdate();
-      if (!mounted) return;
-      if (has) {
-        setState(() => _pyStatus = '有新版拼音数据，正在下载…');
-        await _downloadPinyin();
-      } else {
-        setState(() => _pyStatus = '已是最新版');
-      }
-    } catch (e) {
-      if (mounted) setState(() => _pyStatus = '检查失败：$e');
-    }
-  }
-
-  Future<void> _downloadEcdict() async {
-    setState(() {
-      _ecProgress = 0;
-      _ecStatus = '下载中…';
-    });
-    try {
-      await EcdictManager.instance.download((p) {
-        if (mounted) setState(() => _ecProgress = p);
-      });
-      if (mounted) {
-        setState(() {
-          _ecProgress = null;
-          _ecStatus = '已就绪 · ${EcdictManager.instance.count} 条词条（替补释义/中文反查）';
-        });
-        _snack('ECDICT 词典下载完成');
-      }
-    } catch (e) {
-      if (mounted) {
-        setState(() {
-          _ecProgress = null;
-          _ecStatus = '$e';
-        });
-      }
-    }
-  }
-
-  Future<void> _checkEcdictUpdate() async {
-    setState(() => _ecStatus = '检查更新中…');
-    try {
-      final has = await EcdictManager.instance.checkUpdate();
-      if (!mounted) return;
-      if (has) {
-        setState(() => _ecStatus = '有新版词典，正在下载…');
-        await _downloadEcdict();
-      } else {
-        setState(() => _ecStatus = '已是最新版');
-      }
-    } catch (e) {
-      if (mounted) setState(() => _ecStatus = '检查失败：$e');
-    }
-  }
-
-  Future<void> _addAccount() async {
-    final nameC = TextEditingController();
-    final tokenC = TextEditingController();
-    final ok = await showDialog<bool>(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: const Text('添加 NovelAI 账号'),
-        content: Column(mainAxisSize: MainAxisSize.min, children: [
-          TextField(
-            controller: nameC,
-            decoration: const InputDecoration(labelText: '账号名称'),
-          ),
-          TextField(
-            controller: tokenC,
-            obscureText: true,
-            decoration: const InputDecoration(
-                labelText: 'Persistent API Token', hintText: '只存本机安全存储，掩码显示'),
-          ),
-        ]),
-        actions: [
-          TextButton(
-              onPressed: () => Navigator.pop(context, false),
-              child: const Text('取消')),
-          FilledButton(
-            style: FilledButton.styleFrom(backgroundColor: kBlue),
-            onPressed: () => Navigator.pop(context, true),
-            child: const Text('添加并切换'),
-          ),
-        ],
-      ),
-    );
-    if (ok == true) {
-      if (tokenC.text.trim().isEmpty) {
-        _snack('Token 不能为空');
-        return;
-      }
-      await AccountManager.instance.add(
-          nameC.text.trim().isEmpty ? '账号' : nameC.text.trim(),
-          tokenC.text.trim());
-      widget.onAccountsChanged();
-      if (mounted) setState(() {});
-      _snack('账号已添加并切换');
-    }
-  }
-
-  Future<void> _importCodexUrl() async {
-    final url = _codexUrl.text.trim();
-    if (url.isEmpty) {
-      _snack('先填数据包 URL');
-      return;
-    }
-    setState(() {
-      _codexBusy = true;
-      _codexStatus = '下载解析中…';
-    });
-    try {
-      final n = await CodexManager.instance.importFromUrl(url);
-      if (mounted) {
-        setState(() => _codexStatus = '法典已导入 $n 条词条，补全与预设可搜');
-        _snack('法典导入完成 $n 条');
-      }
-    } catch (e) {
-      if (mounted) setState(() => _codexStatus = '导入失败：$e');
-    } finally {
-      if (mounted) setState(() => _codexBusy = false);
-    }
-  }
-
-  Future<void> _importCodexFile() async {
-    try {
-      final result = await FilePicker.pickFile(
-        type: FileType.custom,
-        allowedExtensions: ['json'],
-      );
-      final path = result?.path;
-      if (path == null) return;
-      setState(() {
-        _codexBusy = true;
-        _codexStatus = '解析中…';
-      });
-      final n = await CodexManager.instance.importFromFile(File(path));
-      if (mounted) {
-        setState(() => _codexStatus = '法典已导入 $n 条词条，补全与预设可搜');
-        _snack('法典导入完成 $n 条');
-      }
-    } catch (e) {
-      if (mounted) setState(() => _codexStatus = '导入失败：$e');
-    } finally {
-      if (mounted) setState(() => _codexBusy = false);
-    }
-  }
-
-  Widget _accountField(TextEditingController c, String label,
-      {bool obscure = false, String? hint}) {
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 10),
-      child: TextField(
-        controller: c,
-        obscureText: obscure,
-        decoration: InputDecoration(
-          labelText: label,
-          hintText: hint,
-          filled: true,
-          fillColor: kCard,
-          isDense: true,
-          border: OutlineInputBorder(
-            borderRadius: BorderRadius.circular(12),
-            borderSide: BorderSide.none,
-          ),
-        ),
-      ),
-    );
-  }
-
-  Widget _section(String title,
-      {required List<Widget> children,
-      EdgeInsetsGeometry innerPadding = EdgeInsets.zero}) {
-    return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-      Padding(
-        padding: const EdgeInsets.fromLTRB(4, 22, 16, 7),
-        child: Text(title,
-            style: const TextStyle(
-                fontSize: 12,
-                fontWeight: FontWeight.w600,
-                letterSpacing: 0.6,
-                color: AppColors.ink2)),
-      ),
-      Container(
-        clipBehavior: Clip.antiAlias,
-        decoration: BoxDecoration(
-          color: Colors.white.withOpacity(0.88),
-          borderRadius: BorderRadius.circular(16),
-        ),
-        child: Padding(
-          padding: innerPadding,
-          child: Column(children: children),
-        ),
-      ),
-    ]);
-  }
-
-  Widget _pad(Widget child) =>
-      Padding(padding: const EdgeInsets.fromLTRB(16, 12, 16, 12), child: child);
-
-  @override
-  Widget build(BuildContext context) {
-    final accounts = AccountManager.instance.accounts;
-    return Scaffold(
-      backgroundColor: Colors.transparent,
-      appBar: AppBar(
-        title: const Text('设置',
-            style: TextStyle(
-                fontSize: 17,
-                fontWeight: FontWeight.w600,
-                letterSpacing: -0.34)),
-        toolbarHeight: 56,
-        titleSpacing: 16,
-        backgroundColor: Colors.transparent,
-        elevation: 0,
-        foregroundColor: kInk,
-        automaticallyImplyLeading: false,
-        actions: [
-          Padding(
-            padding: const EdgeInsets.only(right: 14),
-            child: IconButton(
-              tooltip: '关闭',
-              style: IconButton.styleFrom(
-                  backgroundColor: AppColors.fill,
-                  fixedSize: const Size(34, 34),
-                  minimumSize: const Size(34, 34),
-                  padding: EdgeInsets.zero),
-              onPressed: () => Navigator.pop(context),
-              icon: const Icon(Icons.close, size: 17, color: kGray),
-            ),
-          ),
-        ],
-      ),
-      body: ListView(
-        physics: const BouncingScrollPhysics(
-            parent: AlwaysScrollableScrollPhysics()),
-        cacheExtent: 600,
-        padding: const EdgeInsets.fromLTRB(16, 0, 16, 44),
-        children: [
-          _section('NovelAI 账号',
-              innerPadding: const EdgeInsets.fromLTRB(16, 14, 16, 14),
-              children: [
-                if (accounts.isEmpty)
-                  const Align(
-                    alignment: Alignment.centerLeft,
-                    child: Text(
-                        '尚未添加账号，在 NovelAI 官网生成 Persistent API Token 后添加。',
-                        style: TextStyle(fontSize: 13.5, color: kGray)),
-                  )
-                else
-                  AccountSwitcher(
-                    accounts: accounts,
-                    activeId: AccountManager.instance.activeId,
-                    onSwitch: (id) async {
-                      await AccountManager.instance.switchTo(id);
-                      widget.onAccountsChanged();
-                      if (mounted) setState(() {});
-                    },
-                    onAdd: _addAccount,
-                    onDelete: (account) async {
-                      await AccountManager.instance.remove(account.id);
-                      widget.onAccountsChanged();
-                      if (mounted) setState(() {});
-                      _snack('已删除账号「${account.name}」');
-                    },
-                  ),
-                const SizedBox(height: 10),
-                SizedBox(
-                  width: double.infinity,
-                  child: FilledButton(
-                    style: FilledButton.styleFrom(backgroundColor: kBlue),
-                    onPressed: _addAccount,
-                    child: const Text('添加账号'),
-                  ),
-                ),
-                const SizedBox(height: 8),
-                const Text(
-                    'Token 只保存在本机安全存储，界面掩码显示，不会上传第三方，也不会写进源码。长按账号胶囊拖动可切换。',
-                    style: TextStyle(fontSize: 12, color: kGray)),
-              ]),
-          _section('API 站点', children: [
-            _pad(Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              const Text('请求发送到', style: TextStyle(fontSize: 15)),
-              const SizedBox(height: 4),
-              Text('当前：${ApiSite.label}（${ApiSite.base}）',
-                  style: const TextStyle(fontSize: 12.5, color: kGray)),
-              const SizedBox(height: 10),
-              Wrap(spacing: 8, runSpacing: 8, children: [
-                for (final site in const [
-                  ('official', 'NovelAI 官方'),
-                  ('pkppkq', 'nai.pkppkq.bond'),
-                  ('pkppkq-direct', 'nai-direct.pkppkq.bond'),
-                  ('custom', '自定义'),
-                ])
-                  ChoiceChip(
-                    label: Text(site.$2),
-                    selected: _settings.apiSite == site.$1,
-                    selectedColor: kBlue.withOpacity(0.10),
-                    backgroundColor: Colors.white,
-                    side: BorderSide(
-                        color: _settings.apiSite == site.$1
-                            ? kBlue.withOpacity(0.30)
-                            : AppColors.line),
-                    shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(99)),
-                    labelStyle: TextStyle(
-                        fontSize: 12.5,
-                        fontWeight: _settings.apiSite == site.$1
-                            ? FontWeight.w600
-                            : FontWeight.w500,
-                        color:
-                            _settings.apiSite == site.$1 ? kBlue : kGray),
-                    onSelected: (_) => _pickApiSite(site.$1),
-                  ),
-              ]),
-              if (_settings.apiSite == 'custom') ...[
-                const SizedBox(height: 12),
-                TextField(
-                  controller: _customApiBaseC,
-                  decoration: const InputDecoration(
-                    labelText: '自定义 Base URL',
-                    hintText: 'https://example.com',
-                    border: OutlineInputBorder(),
-                    isDense: true,
-                  ),
-                  keyboardType: TextInputType.url,
-                  autocorrect: false,
-                  onSubmitted: (_) => _saveCustomApiBase(),
-                ),
-                const SizedBox(height: 8),
-                SizedBox(
-                  width: double.infinity,
-                  child: FilledButton(
-                    style: FilledButton.styleFrom(backgroundColor: kBlue),
-                    onPressed: _saveCustomApiBase,
-                    child: const Text('保存自定义地址'),
-                  ),
-                ),
-              ],
-              const SizedBox(height: 10),
-              const Text(
-                  '风险提示：选择第三方站点后，你的 Token 与提示词会发送给该站点运营方，对方理论上可留存或滥用；额度查询等官方接口第三方可能不支持（生成不受影响）。默认官方，仅在你主动选择时启用，账号安全风险自担。',
-                  style: TextStyle(fontSize: 12, height: 1.45, color: kGray)),
-            ])),
-          ]),
-          _section('生成与显示', children: [
-            _pad(
-                Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              const Text('生成取消方式', style: TextStyle(fontSize: 15)),
-              const SizedBox(height: 10),
-              DragSegmented<CancelMode>(
-                items: [
-                  for (final m in CancelMode.values) (m, m.label),
-                ],
-                selected: _settings.cancelMode,
-                onChanged: (m) {
-                  _settings.cancelMode = m;
-                  _saveSettings();
-                },
-              ),
-            ])),
-            settingDivider,
-            SettingSwitchRow(
-              title: '生成后自动收起提示词抽屉',
-              value: _settings.autoCollapseSheet,
-              onChanged: (v) {
-                _settings.autoCollapseSheet = v;
-                _saveSettings();
-              },
-            ),
-            settingDivider,
-            SettingSwitchRow(
-              title: '显示 V5 额度',
-              value: _settings.showQuota,
-              onChanged: (v) {
-                _settings.showQuota = v;
-                _saveSettings();
-              },
-            ),
-            settingDivider,
-            SettingSwitchRow(
-              title: '历史圆点指示',
-              value: _settings.showDots,
-              onChanged: (v) {
-                _settings.showDots = v;
-                _saveSettings();
-              },
-            ),
-            settingDivider,
-            _pad(Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              const Text('圆点显示数量', style: TextStyle(fontSize: 15)),
-              const SizedBox(height: 4),
-              const Text('圆点窗口随当前图滑动，当前胶囊居中',
-                  style: TextStyle(fontSize: 12.5, color: kGray)),
-              const SizedBox(height: 10),
-              DragSegmented<int>(
-                items: const [(3, '3'), (5, '5'), (7, '7'), (9, '9')],
-                selected: _settings.dotsWindow,
-                onChanged: (v) {
-                  _settings.dotsWindow = v;
-                  _saveSettings();
-                  setState(() {});
-                },
-              ),
-            ])),
-            settingDivider,
-            SettingSwitchRow(
-              title: '界面感知图片',
-              subtitle: '氛围与胶囊色温随当前图片呼吸过渡',
-              value: _settings.ambientTint,
-              onChanged: (v) {
-                _settings.ambientTint = v;
-                _saveSettings();
-              },
-            ),
-            settingDivider,
-            SettingSwitchRow(
-              title: '提示词悬浮预览',
-              subtitle: '打开提示词页时右上角悬浮显示效果图',
-              value: _settings.promptFloatPreview,
-              onChanged: (v) {
-                _settings.promptFloatPreview = v;
-                _saveSettings();
-              },
-            ),
-            settingDivider,
-            SettingSwitchRow(
-              title: '流式生成预览',
-              subtitle: '生成中实时显示中间帧，逐步清晰；失败自动降级普通生成',
-              value: _settings.streamPreview,
-              onChanged: (v) {
-                _settings.streamPreview = v;
-                _saveSettings();
-              },
-            ),
-            settingDivider,
-            SettingSwitchRow(
-              title: '水苍玉看板娘',
-              subtitle: '主页右下 Q 版陪伴小人、空状态与关于页展示',
-              value: _settings.showMascot,
-              onChanged: (v) {
-                _settings.showMascot = v;
-                _saveSettings();
-                setState(() {});
-              },
-            ),
-            settingDivider,
-            SettingSwitchRow(
-              title: '高刷新率',
-              subtitle: '使用屏幕最高刷新率（如 120Hz），滑动动画更流畅',
-              value: _settings.highRefreshRate,
-              onChanged: (v) {
-                _settings.highRefreshRate = v;
-                applyHighRefreshRate(v);
-                _saveSettings();
-              },
-            ),
-            settingDivider,
-            _pad(
-                Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              const Text('默认尺寸', style: TextStyle(fontSize: 15)),
-              const SizedBox(height: 10),
-              LayoutBuilder(builder: (context, c) {
-                final w = (c.maxWidth - 8) / 2;
-                return Wrap(spacing: 8, runSpacing: 8, children: [
-                  for (final size in [
-                    (832, 1216, '竖 832×1216'),
-                    (1216, 832, '横 1216×832'),
-                    (1024, 1024, '方 1024×1024'),
-                    (832, 1536, '长 832×1536'),
-                  ])
-                    SizedBox(
-                        width: w,
-                        child: ChoiceChip(
-                          label: SizedBox(
-                              width: double.infinity,
-                              child:
-                                  Text(size.$3, textAlign: TextAlign.center)),
-                          selected: _settings.defaultWidth == size.$1 &&
-                              _settings.defaultHeight == size.$2,
-                          selectedColor: kBlue.withOpacity(0.10),
-                          backgroundColor: Colors.white,
-                          side: BorderSide(
-                              color: _settings.defaultWidth == size.$1 &&
-                                      _settings.defaultHeight == size.$2
-                                  ? kBlue.withOpacity(0.30)
-                                  : AppColors.line),
-                          shape: RoundedRectangleBorder(
-                              borderRadius: BorderRadius.circular(99)),
-                          labelStyle: TextStyle(
-                              fontSize: 12.5,
-                              fontWeight: _settings.defaultWidth == size.$1 &&
-                                      _settings.defaultHeight == size.$2
-                                  ? FontWeight.w600
-                                  : FontWeight.w500,
-                              color: _settings.defaultWidth == size.$1 &&
-                                      _settings.defaultHeight == size.$2
-                                  ? kBlue
-                                  : kGray),
-                          onSelected: (_) {
-                            _settings.defaultWidth = size.$1;
-                            _settings.defaultHeight = size.$2;
-                            _saveSettings();
-                          },
-                        )),
-                ]);
-              }),
-            ])),
-            settingDivider,
-            _pad(Column(children: [
-              Row(children: [
-                const Text('默认步数', style: TextStyle(fontSize: 15)),
-                const Spacer(),
-                Text('${_settings.defaultSteps}',
-                    style: const TextStyle(
-                        color: kBlue,
-                        fontFeatures: [FontFeature.tabularFigures()])),
-              ]),
-              Slider(
-                value: _settings.defaultSteps.toDouble(),
-                min: 10,
-                max: 40,
-                divisions: 30,
-                activeColor: kBlue,
-                onChanged: (v) {
-                  _settings.defaultSteps = v.round();
-                  setState(() {});
-                },
-                onChangeEnd: (_) => _saveSettings(),
-              ),
-            ])),
-          ]),
-          _section('后台生成', children: [
-            SettingSwitchRow(
-              title: '后台生成保护',
-              subtitle: '生成全程常驻通知保活，切后台或锁屏不中断；含自动超分',
-              value: _settings.backgroundGenerate,
-              onChanged: (v) async {
-                _settings.backgroundGenerate = v;
-                _saveSettings();
-                if (v) {
-                  // 首次开启主动申请通知权限
-                  _settings.notifyPermAsked = true;
-                  await SettingsStore.instance.save();
-                  final ok =
-                      await BackgroundGen.requestNotificationPermission();
-                  await _loadBgPerm();
-                  if (mounted && !ok) {
-                    _snack('通知权限未授予，后台进度与完成提醒将无法显示，可在下方跳转开启');
-                  }
-                }
-              },
-            ),
-            settingDivider,
-            SettingSwitchRow(
-              title: '完成通知',
-              subtitle: '后台生成完成或失败时发手机通知（带缩略图）；在应用内时不弹',
-              value: _settings.notifyOnComplete,
-              onChanged: (v) {
-                _settings.notifyOnComplete = v;
-                _saveSettings();
-              },
-            ),
-            settingDivider,
-            _bgPermRow(
-              title: '通知权限',
-              subtitle: '进度常驻通知与完成提醒都需要；点按申请或跳转系统设置开启',
-              enabled: _bgPerm?.notifications,
-              onTap: () async {
-                if (_bgPerm?.notifications == true) {
-                  await BackgroundGen.openNotificationSettings();
-                } else {
-                  // 先主动申请运行时权限；已被拒绝不再弹框时跳系统设置
-                  final ok =
-                      await BackgroundGen.requestNotificationPermission();
-                  await _loadBgPerm();
-                  if (!ok && mounted) {
-                    _snack('系统未弹出授权框，正在跳转通知设置手动开启');
-                    await BackgroundGen.openNotificationSettings();
-                  }
-                }
-                _loadBgPerm();
-              },
-            ),
-            settingDivider,
-            _bgPermRow(
-              title: '应用权限（通知+相册）',
-              subtitle: '一次补开通知与相册权限；系统不再弹框时跳转应用设置手动开启',
-              enabled: null,
-              onTap: () async {
-                final r = await BackgroundGen.requestStartupPermissions();
-                await _loadBgPerm();
-                if (mounted &&
-                    (r['notifications'] != true || r['media'] != true)) {
-                  _snack('仍有权限未授予，正在跳转应用设置手动开启');
-                  await BackgroundGen.openAppSettings();
-                }
-              },
-            ),
-            settingDivider,
-            _bgPermRow(
-              title: '电池优化白名单',
-              subtitle: '允许应用在后台持续运行，不被省电策略冻结；点按跳转启用',
-              enabled: _bgPerm?.batteryWhitelist,
-              onTap: () async {
-                await BackgroundGen.openBatterySettings();
-                _loadBgPerm();
-              },
-            ),
-            settingDivider,
-            _bgPermRow(
-              title: '自启动 / 后台运行',
-              subtitle: _bgPerm?.isXiaomi == true
-                  ? '澎湃 OS 需额外允许自启动与后台运行：点按跳自启动管理，另在最近任务里给本应用加锁'
-                  : '部分机型需在系统设置允许自启动与后台运行；点按跳转应用设置',
-              enabled: null,
-              onTap: () async {
-                if (_bgPerm?.isXiaomi == true) {
-                  await BackgroundGen.openAutostartSettings();
-                } else {
-                  await BackgroundGen.openAppSettings();
-                }
-              },
-            ),
-            _pad(const Text(
-                '说明：后台生成靠前台服务常驻通知保活，生成期间通知栏会显示进度。澎湃 OS 还建议：设置 → 应用设置 → 本应用 → 省电策略选「无限制」，并在最近任务界面下拉给本应用加锁，避免被一键清理杀掉。',
-                style: TextStyle(fontSize: 12, height: 1.45, color: kGray))),
-          ]),
-          _section('保存与导出', children: [
-            _pad(
-                Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              const Text('默认格式', style: TextStyle(fontSize: 15)),
-              const SizedBox(height: 4),
-              const Text('保存到相册与导出文件都按此格式；超分图转码不带元数据',
-                  style: TextStyle(fontSize: 12.5, color: kGray)),
-              const SizedBox(height: 10),
-              DragSegmented<String>(
-                items: const [
-                  ('png', 'PNG'),
-                  ('jpg', 'JPG'),
-                  ('webp', 'WebP'),
-                ],
-                selected: _settings.exportFormat,
-                onChanged: (f) {
-                  _settings.exportFormat = f;
-                  _saveSettings();
-                  setState(() {});
-                },
-              ),
-            ])),
-            if (_settings.exportFormat != 'png') ...[
-              settingDivider,
-              _pad(Column(children: [
-                Row(children: [
-                  const Text('导出质量', style: TextStyle(fontSize: 15)),
-                  const Spacer(),
-                  Text('${_settings.exportQuality}',
-                      style: const TextStyle(
-                          color: kBlue,
-                          fontFeatures: [FontFeature.tabularFigures()])),
-                ]),
-                Slider(
-                  value: _settings.exportQuality.toDouble(),
-                  min: 50,
-                  max: 100,
-                  divisions: 50,
-                  activeColor: kBlue,
-                  onChanged: (v) {
-                    _settings.exportQuality = v.round();
-                    setState(() {});
-                  },
-                  onChangeEnd: (_) => _saveSettings(),
-                ),
-              ])),
-            ],
-          ]),
-          _section('智能补全', children: [
-            SettingSwitchRow(
-              title: '智能补全',
-              subtitle: '编辑提示词时按中文 / 拼音 / 首字母 / 英文实时建议',
-              value: _settings.completionEnabled,
-              onChanged: (v) {
-                _settings.completionEnabled = v;
-                _saveSettings();
-              },
-            ),
-            settingDivider,
-            _pad(Column(children: [
-              Row(children: [
-                const Text('补全列表高度', style: TextStyle(fontSize: 15)),
-                const Spacer(),
-                Text('${_settings.suggestionCount} 行',
-                    style: const TextStyle(color: kBlue)),
-              ]),
-              Slider(
-                value: _settings.suggestionCount.toDouble(),
-                min: 4,
-                max: 8,
-                divisions: 4,
-                activeColor: kBlue,
-                onChanged: (v) {
-                  _settings.suggestionCount = v.round();
-                  setState(() {});
-                },
-                onChangeEnd: (_) => _saveSettings(),
-              ),
-            ])),
-            settingDivider,
-            SettingSwitchRow(
-              title: '显示中文译名',
-              value: _settings.showCnName,
-              onChanged: (v) {
-                _settings.showCnName = v;
-                _saveSettings();
-              },
-            ),
-            settingDivider,
-            SettingSwitchRow(
-              title: '显示热度',
-              value: _settings.showHeat,
-              onChanged: (v) {
-                _settings.showHeat = v;
-                _saveSettings();
-              },
-            ),
-            settingDivider,
-            SettingSwitchRow(
-              title: '启用法典补全',
-              subtitle: '已导入法典词条时在补全里带「法典」标出现',
-              value: _settings.codexEnabled,
-              onChanged: (v) {
-                _settings.codexEnabled = v;
-                _saveSettings();
-              },
-            ),
-            settingDivider,
-            _pad(
-                Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              const Text('Danbooru 中英对照表', style: TextStyle(fontSize: 15)),
-              const SizedBox(height: 3),
-              Text(
-                _dictStatus ??
-                    (DictManager.instance.downloaded
-                        ? '完整版已下载 · ${DictManager.instance.count} 条标签${DictManager.instance.downloadedAt != null ? ' · ${DictManager.instance.downloadedAt!.month}/${DictManager.instance.downloadedAt!.day} 更新' : ''}'
-                        : '内置精简词库可用；完整版约 25MB、34 万+ 标签、每日更新'),
-                style: const TextStyle(fontSize: 12, height: 1.4, color: kGray),
-              ),
-              const SizedBox(height: 10),
-              if (_dictProgress != null) ...[
-                LinearProgressIndicator(
-                  value: _dictProgress,
-                  minHeight: 6,
-                  backgroundColor: kCard,
-                  color: kBlue,
-                  borderRadius: BorderRadius.circular(3),
-                ),
-                const SizedBox(height: 8),
-                Text('下载中 ${(_dictProgress! * 100).toStringAsFixed(0)}%',
-                    style: const TextStyle(
-                        fontSize: 11,
-                        color: kGray,
-                        fontFeatures: [FontFeature.tabularFigures()])),
-                const SizedBox(height: 8),
-              ],
-              Row(children: [
-                Expanded(
-                  child: FilledButton(
-                    style: FilledButton.styleFrom(backgroundColor: kBlue),
-                    onPressed: _dictProgress != null ? null : _downloadDict,
-                    child: Text(
-                        DictManager.instance.downloaded ? '重新下载完整版' : '下载完整版'),
-                  ),
-                ),
-                const SizedBox(width: 10),
-                OutlinedButton(
-                  onPressed: _dictProgress != null ? null : _checkDictUpdate,
-                  child: const Text('检查更新'),
-                ),
-              ]),
-            ])),
-            settingDivider,
-            _pad(
-                Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              const Text('amenorira 中文标签库', style: TextStyle(fontSize: 15)),
-              const SizedBox(height: 3),
-              Text(
-                _ameStatus ??
-                    (AmenoriraManager.instance.downloaded
-                        ? '已下载 · ${AmenoriraManager.instance.count} 条标签${AmenoriraManager.instance.downloadedAt != null ? ' · ${AmenoriraManager.instance.downloadedAt!.month}/${AmenoriraManager.instance.downloadedAt!.day} 更新' : ''} · 含别名与注释，离线可用'
-                        : '约 10MB、10 万+ 标签，中文译名详细，含中日英别名与一句注释；对照表条数更多（34 万+）但只有译名'),
-                style: const TextStyle(fontSize: 12, height: 1.4, color: kGray),
-              ),
-              const SizedBox(height: 10),
-              if (_ameProgress != null) ...[
-                LinearProgressIndicator(
-                  value: _ameProgress,
-                  minHeight: 6,
-                  backgroundColor: kCard,
-                  color: kBlue,
-                  borderRadius: BorderRadius.circular(3),
-                ),
-                const SizedBox(height: 8),
-                Text(
-                    _ameProgress! < 0.8
-                        ? '下载中 ${(_ameProgress! * 100).toStringAsFixed(0)}%'
-                        : '解析入库中…',
-                    style: const TextStyle(
-                        fontSize: 11,
-                        color: kGray,
-                        fontFeatures: [FontFeature.tabularFigures()])),
-                const SizedBox(height: 8),
-              ],
-              Row(children: [
-                Expanded(
-                  child: FilledButton(
-                    style: FilledButton.styleFrom(backgroundColor: kBlue),
-                    onPressed: _ameProgress != null ? null : _downloadAme,
-                    child: Text(AmenoriraManager.instance.downloaded
-                        ? '重新下载更新'
-                        : '下载标签库'),
-                  ),
-                ),
-                const SizedBox(width: 10),
-                OutlinedButton(
-                  onPressed: _ameProgress != null ? null : _checkAmeUpdate,
-                  child: const Text('检查更新'),
-                ),
-              ]),
-              const SizedBox(height: 14),
-              const Text('补全词库来源', style: TextStyle(fontSize: 15)),
-              const SizedBox(height: 3),
-              const Text('合并时同名标签优先 amenorira（译名/注释更全）；未下载的来源自动跳过',
-                  style: TextStyle(fontSize: 12, height: 1.4, color: kGray)),
-              const SizedBox(height: 8),
-              DragSegmented<String>(
-                items: const [
-                  ('ffdkj', '对照表'),
-                  ('amenorira', 'amenorira'),
-                  ('both', '合并'),
-                ],
-                selected: _settings.dictSource,
-                onChanged: (v) {
-                  _settings.dictSource = v;
-                  _saveSettings();
-                  setState(() {});
-                },
-              ),
-            ])),
-            settingDivider,
-            _pad(
-                Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              const Text('拼音数据（pinyin-data）', style: TextStyle(fontSize: 15)),
-              const SizedBox(height: 3),
-              Text(
-                _pyStatus ??
-                    (PinyinDataManager.instance.downloaded
-                        ? '已下载 · ${PinyinDataManager.instance.count} 字${PinyinDataManager.instance.version.isNotEmpty ? ' · 版本 ${PinyinDataManager.instance.version}' : ''}${PinyinDataManager.instance.downloadedAt != null ? ' · ${PinyinDataManager.instance.downloadedAt!.month}/${PinyinDataManager.instance.downloadedAt!.day} 更新' : ''} · 多音字/生僻字全读音，补全全拼与首字母离线可用'
-                        : '约 1MB、4 万+ 汉字含多音字全部读音；下载后标签库中文译名可按拼音全拼/首字母补全（提示词与灵感图库搜索）'),
-                style: const TextStyle(fontSize: 12, height: 1.4, color: kGray),
-              ),
-              const SizedBox(height: 10),
-              if (_pyProgress != null) ...[
-                LinearProgressIndicator(
-                  value: _pyProgress,
-                  minHeight: 6,
-                  backgroundColor: kCard,
-                  color: kBlue,
-                  borderRadius: BorderRadius.circular(3),
-                ),
-                const SizedBox(height: 8),
-                Text(
-                    _pyProgress! < 0.8
-                        ? '下载中 ${(_pyProgress! * 100).toStringAsFixed(0)}%'
-                        : '解析中…',
-                    style: const TextStyle(
-                        fontSize: 11,
-                        color: kGray,
-                        fontFeatures: [FontFeature.tabularFigures()])),
-                const SizedBox(height: 8),
-              ],
-              Row(children: [
-                Expanded(
-                  child: FilledButton(
-                    style: FilledButton.styleFrom(backgroundColor: kBlue),
-                    onPressed: _pyProgress != null ? null : _downloadPinyin,
-                    child: Text(PinyinDataManager.instance.downloaded
-                        ? '重新下载更新'
-                        : '下载拼音数据'),
-                  ),
-                ),
-                const SizedBox(width: 10),
-                OutlinedButton(
-                  onPressed: _pyProgress != null ? null : _checkPinyinUpdate,
-                  child: const Text('检查更新'),
-                ),
-              ]),
-            ])),
-            settingDivider,
-            _pad(
-                Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              const Text('ECDICT 英汉词典（替补）', style: TextStyle(fontSize: 15)),
-              const SizedBox(height: 3),
-              Text(
-                _ecStatus ??
-                    (EcdictManager.instance.downloaded
-                        ? '已下载 · ${EcdictManager.instance.count} 条词条${EcdictManager.instance.downloadedAt != null ? ' · ${EcdictManager.instance.downloadedAt!.month}/${EcdictManager.instance.downloadedAt!.day} 更新' : ''} · 离线可用'
-                        : '约 66MB 下载、入库约 40 万词条；标签无中文译名时替补释义（不覆盖标签库译名），补全可中文反查英文词，长按补全行/详情标签看释义'),
-                style: const TextStyle(fontSize: 12, height: 1.4, color: kGray),
-              ),
-              const SizedBox(height: 10),
-              if (_ecProgress != null) ...[
-                LinearProgressIndicator(
-                  value: _ecProgress,
-                  minHeight: 6,
-                  backgroundColor: kCard,
-                  color: kBlue,
-                  borderRadius: BorderRadius.circular(3),
-                ),
-                const SizedBox(height: 8),
-                Text(
-                    _ecProgress! < 0.65
-                        ? '下载中 ${(_ecProgress! * 100).toStringAsFixed(0)}%'
-                        : _ecProgress! < 0.85
-                            ? '解析词典中…'
-                            : '入库中…',
-                    style: const TextStyle(
-                        fontSize: 11,
-                        color: kGray,
-                        fontFeatures: [FontFeature.tabularFigures()])),
-                const SizedBox(height: 8),
-              ],
-              Row(children: [
-                Expanded(
-                  child: FilledButton(
-                    style: FilledButton.styleFrom(backgroundColor: kBlue),
-                    onPressed: _ecProgress != null ? null : _downloadEcdict,
-                    child: Text(
-                        EcdictManager.instance.downloaded ? '重新下载更新' : '下载词典'),
-                  ),
-                ),
-                const SizedBox(width: 10),
-                OutlinedButton(
-                  onPressed: _ecProgress != null ? null : _checkEcdictUpdate,
-                  child: const Text('检查更新'),
-                ),
-              ]),
-            ])),
-            settingDivider,
-            SettingSwitchRow(
-              title: '词库自动更新',
-              value: _settings.autoUpdateDict,
-              onChanged: (v) {
-                _settings.autoUpdateDict = v;
-                _saveSettings();
-              },
-            ),
-            settingDivider,
-            _pad(
-                Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              const Text('NovelAI 法典（自行下载导入）', style: TextStyle(fontSize: 15)),
-              const SizedBox(height: 3),
-              Text(
-                  _codexStatus ??
-                      (CodexManager.instance.count > 0
-                          ? '已导入 ${CodexManager.instance.count} 条词条，补全与预设可搜，带「法典」标'
-                          : '词条与数据汇编有版权限制，本应用不内置、不打包分发；请自行下载数据包后在此导入'),
-                  style:
-                      const TextStyle(fontSize: 12, height: 1.4, color: kGray)),
-              const SizedBox(height: 10),
-              _accountField(_codexUrl, '法典数据包 URL（JSON）',
-                  hint: '粘贴你自行下载的数据包直链'),
-              Row(children: [
-                Expanded(
-                  child: FilledButton(
-                    style: FilledButton.styleFrom(backgroundColor: kBlue),
-                    onPressed: _codexBusy ? null : _importCodexUrl,
-                    child: const Text('从 URL 导入'),
-                  ),
-                ),
-                const SizedBox(width: 10),
-                OutlinedButton(
-                  onPressed: _codexBusy ? null : _importCodexFile,
-                  child: const Text('选本地 JSON'),
-                ),
-                if (CodexManager.instance.count > 0) ...[
-                  const SizedBox(width: 10),
-                  OutlinedButton(
-                    onPressed: () async {
-                      await CodexManager.instance.clear();
-                      if (mounted) {
-                        setState(() => _codexStatus = '法典词条已清除');
-                      }
-                    },
-                    child: const Text('清除'),
-                  ),
-                ],
-              ]),
-            ])),
-          ]),
-          _section('灵感图库',
-              innerPadding: const EdgeInsets.fromLTRB(16, 14, 16, 14),
-              children: [
-                Row(children: [
-                  const Icon(Icons.explore_outlined, color: kBlue, size: 20),
-                  const SizedBox(width: 8),
-                  const Expanded(
-                    child: Text('账户登录与管理在灵感图库右上角头像',
-                        style: TextStyle(
-                            fontSize: 14, fontWeight: FontWeight.w500)),
-                  ),
-                ]),
-                const SizedBox(height: 8),
-                Text(
-                    'Danbooru ${_danSaved ? '已登录' : '未登录'} · Gelbooru ${_gelSaved ? '已登录' : '未登录'}。点头像可登录、同步收藏、退出；API Key 只存本机安全存储。',
-                    style: const TextStyle(
-                        fontSize: 12, height: 1.5, color: kGray)),
-                const SizedBox(height: 14),
-                const Align(
-                  alignment: Alignment.centerLeft,
-                  child: Text('默认来源', style: TextStyle(fontSize: 15)),
-                ),
-                const SizedBox(height: 8),
-                DragSegmented<String>(
-                  items: const [
-                    ('danbooru', 'Danbooru'),
-                    ('gelbooru', 'Gelbooru'),
-                  ],
-                  selected: _settings.exploreSource,
-                  onChanged: (v) {
-                    _settings.exploreSource = v;
-                    _saveSettings();
-                    setState(() {});
-                  },
-                ),
-                const SizedBox(height: 14),
-                const Align(
-                  alignment: Alignment.centerLeft,
-                  child: Text('默认分级', style: TextStyle(fontSize: 15)),
-                ),
-                const SizedBox(height: 8),
-                DragSegmented<String>(
-                  items: const [
-                    ('all', '全部'),
-                    ('g', '安全'),
-                    ('s', '敏感'),
-                    ('q', '擦边'),
-                    ('e', '露骨'),
-                  ],
-                  selected: _settings.exploreRating,
-                  onChanged: (v) {
-                    _settings.exploreRating = v;
-                    _saveSettings();
-                    setState(() {});
-                  },
-                ),
-              ]),
-          _section('日志',
-              innerPadding: const EdgeInsets.fromLTRB(16, 14, 16, 14),
-              children: [
-                ListTile(
-                  contentPadding: EdgeInsets.zero,
-                  leading:
-                      const Icon(Icons.receipt_long_outlined, color: kBlue),
-                  title:
-                      const Text('查看 / 导出日志', style: TextStyle(fontSize: 15)),
-                  subtitle: const Text('记录账户查询、生成与错误，可导出发给开发者修复；不含 Token 原文',
-                      style: TextStyle(fontSize: 12, color: kGray)),
-                  trailing: const Icon(Icons.chevron_right, color: kGray),
-                  onTap: () => Navigator.push(context,
-                      MaterialPageRoute(builder: (_) => const LogPage())),
-                ),
-              ]),
-          _section('版本更新',
-              innerPadding: const EdgeInsets.fromLTRB(16, 6, 16, 6),
-              children: [
-                SettingSwitchRow(
-                  title: '启动时自动检查更新',
-                  subtitle: '有新版弹窗提示；点忽略此版本才不再提示该版',
-                  value: _settings.autoCheckUpdate,
-                  onChanged: (v) {
-                    _settings.autoCheckUpdate = v;
-                    _saveSettings();
-                    setState(() {});
-                  },
-                ),
-                settingDivider,
-                SettingSwitchRow(
-                  title: '获取预览版更新',
-                  subtitle: '默认开启：接收预览版（prerelease）；关闭只接收正式版',
-                  value: _settings.previewUpdate,
-                  onChanged: (v) {
-                    _settings.previewUpdate = v;
-                    _saveSettings();
-                    setState(() {});
-                  },
-                ),
-                settingDivider,
-                ListTile(
-                  contentPadding: EdgeInsets.zero,
-                  leading: const Icon(Icons.system_update_outlined,
-                      color: kBlue),
-                  title: const Text('检查更新', style: TextStyle(fontSize: 15)),
-                  subtitle: const Text('当前 v$kAppVersion · 从 GitHub Release 下载安装',
-                      style: TextStyle(fontSize: 12, color: kGray)),
-                  trailing: const Icon(Icons.chevron_right, color: kGray),
-                  onTap: _manualCheckUpdate,
-                ),
-              ]),
-          _section('关于',
-              innerPadding: const EdgeInsets.fromLTRB(16, 14, 16, 14),
-              children: [
-                if (_settings.showMascot) ...[
-                  const MascotAboutCard(),
-                  const SizedBox(height: 16),
-                ],
-                ListTile(
-                  contentPadding: EdgeInsets.zero,
-                  title: const Text('水苍玉 v$kAppVersion'),
-                  subtitle: Text(
-                      '仓库：github.com/whjwwo/novelai-client\n数据源致谢：ffdkj Danbooru 中英对照表（MIT）、amenorira danbooru-tags-data-zh 中文标签库、mozillazg pinyin-data 拼音数据、skywind3000 ECDICT 英汉词典、AgIzT NovelAI-Tag 法典（用户自行下载）、Danbooru、Gelbooru'),
-                ),
-              ]),
-        ],
-      ),
-    );
-  }
-}
-
-class GalleryPage extends StatefulWidget {
-  final List<GenImage> images;
-  final VoidCallback onChanged;
-  final void Function(GenImage img) onReuse;
-  final void Function(GenImage img) onRegenerate;
-  final void Function(GenImage img) onImg2Img;
-  final void Function(GenImage img) onUpscale;
-  final void Function(GenImage img) onInpaint;
-  final Future<bool> Function() onImport;
-  final VoidCallback? onClose; // 保活模式关闭=隐藏不销毁
-  final bool artistTestMode; // 画师测试开启时显示「画师」分页
-  final int testedArtistCount; // 已测试画师数量
-  const GalleryPage({
-    super.key,
-    required this.images,
-    required this.onChanged,
-    required this.onReuse,
-    required this.onRegenerate,
-    required this.onImg2Img,
-    required this.onUpscale,
-    required this.onInpaint,
-    required this.onImport,
-    this.onClose,
-    this.artistTestMode = false,
-    this.testedArtistCount = 0,
-  });
-  @override
-  State<GalleryPage> createState() => _GalleryPageState();
-}
-
-class _GalleryPageState extends State<GalleryPage> {
-  int _tab = 0; // 0 全部 1 收藏 2 超分 3 画师（画师测试开启时）
-  String _query = '';
-  String _modelFilter = '全部模型'; // 存模型 id 或「全部模型」
-  String _ratioFilter = '全部比例';
-  bool _newestFirst = true;
-  bool _selecting = false;
-  final Set<String> _selected = {};
-  final ScrollController _scroll = ScrollController();
-  final FocusNode _searchFocus = FocusNode();
-  // 头部折叠走 ValueNotifier 局部刷新，滚动时不重建瀑布流
-  final ValueNotifier<bool> _headerCollapsedN = ValueNotifier(false);
-  bool get _headerCollapsed => _headerCollapsedN.value;
-  set _headerCollapsed(bool v) => _headerCollapsedN.value = v;
-  double _lastOffset = 0;
-  // 分页渲染：进页只构建首屏附近卡片，滚近底部再扩，避免全量解码长帧
-  int _renderCount = 36;
-  List<GenImage>? _filteredCache;
-  String _filteredKey = '';
-
-  bool get _filterActive =>
-      _query.isNotEmpty ||
-      _modelFilter != '全部模型' ||
-      _ratioFilter != '全部比例' ||
-      !_newestFirst;
-
-  int get _favCount => widget.images.where((e) => e.favorite).length;
-  int get _srCount => widget.images.where((e) => e.kind == '超分').length;
-  // 画师分页：画师测试期间收藏的画师作品（提示词含 artist: 且已收藏）
-  bool _isArtistWork(GenImage e) =>
-      e.favorite && e.prompt.toLowerCase().contains('artist:');
-  int get _artistCount => widget.images.where(_isArtistWork).length;
-
-  @override
-  void initState() {
-    super.initState();
-    _scroll.addListener(_onScroll);
-    _searchFocus.addListener(() {
-      if (_searchFocus.hasFocus && _headerCollapsed) {
-        _headerCollapsed = false;
-      }
-    });
-  }
-
-  void _onScroll() {
-    if (!_scroll.hasClients) return;
-    final offset = _scroll.offset;
-    // 滚近底部扩一页渲染（提前 1200px 预扩，滚动不露白）
-    final pos = _scroll.position;
-    if (pos.maxScrollExtent - offset < 1200 &&
-        _renderCount < _filtered.length) {
-      setState(() => _renderCount += 36);
-    }
-    final delta = offset - _lastOffset;
-    _lastOffset = offset;
-    if (_selecting || _searchFocus.hasFocus) return;
-    if (offset < 24 && _headerCollapsed) {
-      _headerCollapsed = false;
-    } else if (offset > 80 && delta > 6 && !_headerCollapsed) {
-      _headerCollapsed = true;
-    } else if (delta < -6 && _headerCollapsed) {
-      _headerCollapsed = false;
-    }
-  }
-
-  @override
-  void dispose() {
-    _scroll.dispose();
-    _searchFocus.dispose();
-    _headerCollapsedN.dispose();
-    super.dispose();
-  }
-
-  List<GenImage> get _filtered {
-    // 过滤+排序结果缓存：滚动/头部折叠等重建不再全量重算
-    final key =
-        '$_tab|$_query|$_modelFilter|$_ratioFilter|$_newestFirst|${widget.images.length}|$_favCount|$_srCount|${widget.images.isEmpty ? '' : widget.images.last.path}';
-    final cached = _filteredCache;
-    if (cached != null && _filteredKey == key) return cached;
-    var list = widget.images.reversed.toList();
-    if (_tab == 1) list = list.where((e) => e.favorite).toList();
-    if (_tab == 2) list = list.where((e) => e.kind == '超分').toList();
-    if (_tab == 3) list = list.where(_isArtistWork).toList();
-    if (_query.isNotEmpty) {
-      list = list
-          .where((e) =>
-              e.prompt.toLowerCase().contains(_query.toLowerCase()) ||
-              '${e.seed}'.contains(_query))
-          .toList();
-    }
-    if (_modelFilter != '全部模型') {
-      list = list.where((e) => e.model == _modelFilter).toList();
-    }
-    if (_ratioFilter != '全部比例') {
-      list = list.where((e) => e.ratioLabel == _ratioFilter).toList();
-    }
-    list.sort((a, b) => _newestFirst
-        ? b.createdAt.compareTo(a.createdAt)
-        : a.createdAt.compareTo(b.createdAt));
-    _filteredCache = list;
-    _filteredKey = key;
-    return list;
-  }
-
-  Widget _galleryMasonry(List<GenImage> list) {
-    final shown =
-        list.length > _renderCount ? list.sublist(0, _renderCount) : list;
-    final cols = <List<GenImage>>[[], []];
-    final heights = [0.0, 0.0];
-    for (final img in shown) {
-      final aspect = img.height == 0 ? 0.75 : img.width / img.height;
-      final i = heights[0] <= heights[1] ? 0 : 1;
-      cols[i].add(img);
-      heights[i] += 1 / aspect.clamp(0.45, 1.8);
-    }
-    return SingleChildScrollView(
-      controller: _scroll,
-      physics: const AlwaysScrollableScrollPhysics(),
-      padding: const EdgeInsets.fromLTRB(16, 10, 16, 22),
-      child: Row(crossAxisAlignment: CrossAxisAlignment.end, children: [
-        Expanded(child: _galleryColumn(cols[0])),
-        const SizedBox(width: 10),
-        Expanded(child: _galleryColumn(cols[1])),
-      ]),
-    );
-  }
-
-  Widget _galleryColumn(List<GenImage> images) {
-    return Column(children: [
-      for (final img in images)
-        Padding(
-          padding: const EdgeInsets.only(bottom: 10),
-          child: RepaintBoundary(child: _galleryCard(img)),
-        ),
-    ]);
-  }
-
-  Widget _galleryCard(GenImage img) {
-    final selected = _selected.contains(img.path);
-    final aspect =
-        (img.height == 0 ? 0.75 : img.width / img.height).clamp(0.45, 1.8);
-    return GestureDetector(
-      onTap: () {
-        if (_selecting) {
-          setState(() =>
-              selected ? _selected.remove(img.path) : _selected.add(img.path));
-        } else {
-          _openDetail(img);
-        }
-      },
-      onLongPress: () => setState(() {
-        _selecting = true;
-        _selected.add(img.path);
-      }),
-      child: Container(
-        decoration: BoxDecoration(
-          borderRadius: BorderRadius.circular(16),
-          border: (_selecting && selected)
-              ? Border.all(color: kBlue, width: 2.5)
-              : null,
-          boxShadow: const [
-            BoxShadow(
-                color: Color(0x0F000000), blurRadius: 3, offset: Offset(0, 1)),
-            BoxShadow(
-                color: Color(0x14000000), blurRadius: 22, offset: Offset(0, 8)),
-          ],
-        ),
-        child: ClipRRect(
-          borderRadius: BorderRadius.circular(14),
-          child: AspectRatio(
-            aspectRatio: aspect,
-            child: Stack(children: [
-              Positioned.fill(
-                child: Image.file(File(img.path),
-                    fit: BoxFit.cover, cacheWidth: 420, gaplessPlayback: true),
-              ),
-              // 左下比例尺寸胶囊（原型）+ 功能角标叠在其上
-              Positioned(
-                left: 8,
-                bottom: 8,
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.end,
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    if (img.kind != '文生图' || img.refCount > 0) ...[
-                      _cardBadge(
-                          [
-                            if (img.kind == '超分')
-                              '超分 ${img.scaleLabel}${img.stripped ? ' · 已擦除' : ''}'
-                            else if (img.kind != '文生图')
-                              img.kind,
-                            if (img.refCount > 0) '参考 ×${img.refCount}',
-                          ].join(' · '),
-                          blue: true),
-                      const SizedBox(height: 5),
-                    ],
-                    _cardBadge(
-                        '${img.ratioLabel} · ${img.width}×${img.height}'),
-                  ],
-                ),
-              ),
-              if (_selecting)
-                Positioned(
-                  top: 8,
-                  left: 8,
-                  child: Container(
-                    width: 26,
-                    height: 26,
-                    decoration: BoxDecoration(
-                      color: selected ? kBlue : Colors.white.withOpacity(0.85),
-                      shape: BoxShape.circle,
-                    ),
-                    child: Icon(Icons.check,
-                        size: 16, color: selected ? Colors.white : kGray),
-                  ),
-                ),
-              Positioned(
-                top: 8,
-                right: 8,
-                child: GestureDetector(
-                  onTap: () {
-                    setState(() => img.favorite = !img.favorite);
-                    widget.onChanged();
-                  },
-                  child: Container(
-                    width: 38,
-                    height: 38,
-                    decoration: BoxDecoration(
-                      color: Colors.white.withOpacity(0.85),
-                      shape: BoxShape.circle,
-                      boxShadow: AppShadow.sm,
-                    ),
-                    child: Icon(
-                      img.favorite ? Icons.favorite : Icons.favorite_border,
-                      size: 19,
-                      color: img.favorite ? kBlue : kGray,
-                    ),
-                  ),
-                ),
-              ),
-            ]),
-          ),
-        ),
-      ),
-    );
-  }
-
-  Widget _cardBadge(String text, {bool blue = false}) {
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
-      decoration: BoxDecoration(
-        color: Colors.white.withOpacity(0.85),
-        borderRadius: BorderRadius.circular(99),
-      ),
-      child: Text(
-        text,
-        style: TextStyle(
-            fontSize: 10.5,
-            fontWeight: FontWeight.w600,
-            color: blue ? kBlue : kGray),
-      ),
-    );
-  }
-
-  /// 原型三枚下拉胶囊：白底、圆角 99、右侧 chevron；选中非默认时蓝 tint+蓝描边。
-  Widget _filterPill(String label, bool active, VoidCallback onTap) {
-    return Expanded(
-      child: GestureDetector(
-        onTap: onTap,
-        child: Container(
-          height: 38,
-          decoration: BoxDecoration(
-            color: active ? kBlue.withOpacity(0.10) : Colors.white,
-            borderRadius: BorderRadius.circular(99),
-            border: Border.all(
-                color: active ? kBlue.withOpacity(0.35) : AppColors.line),
-            boxShadow: AppShadow.sm,
-          ),
-          child: Row(mainAxisAlignment: MainAxisAlignment.center, children: [
-            Flexible(
-              child: Text(label,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                      fontSize: 13,
-                      fontWeight: active ? FontWeight.w600 : FontWeight.w500,
-                      color: active ? kBlue : kInk)),
-            ),
-            const SizedBox(width: 2),
-            Icon(Icons.expand_more, size: 17, color: active ? kBlue : kGray),
-          ]),
-        ),
-      ),
-    );
-  }
-
-  Future<void> _pickFilter({
-    required String title,
-    required List<(String, String)> options, // (value, label)
-    required String current,
-    required void Function(String) onPick,
-  }) async {
-    final picked = await showFrostedPanel<String>(
-      context,
-      maxHeightFactor: 0.6,
-      builder: (context) => SafeArea(
-        top: false,
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(20, 18, 20, 14),
-          child: Column(mainAxisSize: MainAxisSize.min, children: [
-            Align(
-              alignment: Alignment.centerLeft,
-              child: Text(title,
-                  style: const TextStyle(
-                      fontSize: 17, fontWeight: FontWeight.w600)),
-            ),
-            const SizedBox(height: 8),
-            for (final (value, label) in options)
-              ListTile(
-                contentPadding: EdgeInsets.zero,
-                title: Text(label,
-                    style: TextStyle(
-                        fontSize: 15,
-                        fontWeight: value == current
-                            ? FontWeight.w600
-                            : FontWeight.w400,
-                        color: value == current ? kBlue : kInk)),
-                trailing: value == current
-                    ? const Icon(Icons.check, color: kBlue, size: 20)
-                    : null,
-                onTap: () => Navigator.pop(context, value),
-              ),
-          ]),
-        ),
-      ),
-    );
-    if (picked != null && mounted) setState(() => onPick(picked));
-  }
-
-  String get _modelLabel => _modelFilter == '全部模型'
-      ? '全部模型'
-      : kModels
-          .firstWhere((m) => m.id == _modelFilter,
-              orElse: () => ModelOption(_modelFilter, _modelFilter))
-          .label;
-
-  Widget _emptyState() {
-    final totallyEmpty = widget.images.isEmpty;
-    final (icon, text) = totallyEmpty
-        ? (Icons.photo_library_outlined, '还没有图片，去生成第一张吧')
-        : _tab == 3
-            ? (Icons.palette_outlined,
-                '还没有收藏的画师作品\n画师测试生成的图点爱心收藏后会单独放这里\n已测试画师 ${widget.testedArtistCount} 位')
-            : _tab == 2
-            ? (Icons.zoom_in, '还没有超分图片\n在详情或功能列表里对图片超分')
-            : _tab == 1
-                ? (Icons.favorite_border, '还没有收藏\n长按主页图片或点卡片爱心收藏')
-                : (Icons.search_off, '没有符合筛选的图片');
-    return Center(
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 32),
-        child: Column(mainAxisSize: MainAxisSize.min, children: [
-          if (totallyEmpty)
-            Image.asset('assets/mascot/full.webp',
-                height: 280, fit: BoxFit.contain, cacheHeight: 840)
-          else
-            Image.asset('assets/mascot/chibi_idle.webp',
-                height: 150, fit: BoxFit.contain, cacheHeight: 450),
-          const SizedBox(height: 8),
-          Container(
-            width: 72,
-            height: 72,
-            decoration: const BoxDecoration(
-                color: AppColors.fill, shape: BoxShape.circle),
-            child: Icon(icon, size: 32, color: kGray),
-          ),
-          const SizedBox(height: 16),
-          Text(text,
-              textAlign: TextAlign.center,
-              style: const TextStyle(color: kGray, height: 1.6, fontSize: 14)),
-          const SizedBox(height: 20),
-          if (totallyEmpty) ...[
-            FilledButton(
-              style: FilledButton.styleFrom(
-                  backgroundColor: kBlue,
-                  minimumSize: const Size(168, 48),
-                  shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(99))),
-              onPressed: () => Navigator.pop(context),
-              child: const Text('去生成'),
-            ),
-            const SizedBox(height: 10),
-            OutlinedButton.icon(
-              style: OutlinedButton.styleFrom(
-                  minimumSize: const Size(168, 48),
-                  shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(99)),
-                  side: BorderSide(color: kBlue.withOpacity(0.4))),
-              onPressed: () async {
-                final ok = await widget.onImport();
-                if (ok && mounted) setState(() => _tab = 0);
-              },
-              icon: const Icon(Icons.add_photo_alternate_outlined,
-                  size: 18, color: kBlue),
-              label: const Text('导入图片', style: TextStyle(color: kBlue)),
-            ),
-          ] else if (_filterActive)
-            TextButton(
-              onPressed: () => setState(() {
-                _query = '';
-                _modelFilter = '全部模型';
-                _ratioFilter = '全部比例';
-                _newestFirst = true;
-              }),
-              child: const Text('清除筛选', style: TextStyle(color: kBlue)),
-            ),
-        ]),
-      ),
-    );
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final list = _filtered;
-    final totallyEmpty = widget.images.isEmpty;
-    return Scaffold(
-      body: SafeArea(
-        bottom: false,
-        child: Column(children: [
-          // 原型头部：大标题 + 计数副标题，右侧选择 + 关闭圆钮
-          Padding(
-            padding: const EdgeInsets.fromLTRB(16, 12, 12, 6),
-            child: Row(crossAxisAlignment: CrossAxisAlignment.center, children: [
-              Expanded(
-                child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(_selecting ? '已选 ${_selected.length} 张' : '画廊',
-                          style: const TextStyle(
-                              fontSize: 28,
-                              height: 1.15,
-                              fontWeight: FontWeight.w700,
-                              letterSpacing: -0.56)),
-                      const SizedBox(height: 5),
-                      Text(
-                          '共 ${widget.images.length} 张 · 已收藏 $_favCount 张 · 超分 $_srCount 张${widget.artistTestMode ? ' · 已测画师 ${widget.testedArtistCount} 位' : ''}',
-                          style: const TextStyle(fontSize: 13, color: kGray)),
-                    ]),
-              ),
-              TextButton(
-                onPressed: totallyEmpty
-                    ? null
-                    : () => setState(() {
-                          _selecting = !_selecting;
-                          if (!_selecting) _selected.clear();
-                        }),
-                child: Text(_selecting ? '取消' : '选择',
-                    style: TextStyle(
-                        color: totallyEmpty ? kGray.withOpacity(0.5) : kBlue,
-                        fontSize: 15,
-                        fontWeight: FontWeight.w600)),
-              ),
-              GestureDetector(
-                onTap: () {
-                  if (widget.onClose != null) {
-                    widget.onClose!();
-                  } else {
-                    Navigator.pop(context);
-                  }
-                },
-                child: Container(
-                  width: 38,
-                  height: 38,
-                  decoration: const BoxDecoration(
-                      color: AppColors.fill, shape: BoxShape.circle),
-                  child: const Icon(Icons.close, size: 19, color: kGray),
-                ),
-              ),
-            ]),
-          ),
-          const SizedBox(height: 8),
-          Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 16),
-            child: Row(children: [
-              Expanded(
-                child: DragSegmented<int>(
-                  items: [
-                    (0, '全部 ${widget.images.length}'),
-                    (1, '收藏 $_favCount'),
-                    (2, '超分 $_srCount'),
-                    if (widget.artistTestMode) (3, '画师 $_artistCount'),
-                  ],
-                  selected: _tab,
-                  onChanged: (v) => setState(() {
-                    _tab = v;
-                    _renderCount = 36;
-                  }),
-                ),
-              ),
-              ValueListenableBuilder<bool>(
-                valueListenable: _headerCollapsedN,
-                builder: (c, collapsed, _) =>
-                    (collapsed && !totallyEmpty)
-                        ? Stack(children: [
-                  IconButton(
-                    tooltip: '展开搜索与筛选',
-                    onPressed: () => _headerCollapsed = false,
-                    icon:
-                        Icon(Icons.tune, color: _filterActive ? kBlue : kGray),
-                  ),
-                  if (_filterActive)
-                    Positioned(
-                      right: 10,
-                      top: 10,
-                      child: Container(
-                        width: 7,
-                        height: 7,
-                        decoration: const BoxDecoration(
-                            color: kBlue, shape: BoxShape.circle),
-                      ),
-                    ),
-                          ])
-                        : const SizedBox.shrink(),
-              ),
-            ]),
-          ),
-          // 空画廊时搜索/筛选收起不占位（截图对照）
-          ValueListenableBuilder<bool>(
-            valueListenable: _headerCollapsedN,
-            builder: (c, collapsed, _) => AnimatedSize(
-            duration: const Duration(milliseconds: 290),
-            curve: AppMotion.ease,
-            alignment: Alignment.topCenter,
-            child: (totallyEmpty || (collapsed && !_selecting))
-                ? const SizedBox(width: double.infinity, height: 6)
-                : Column(children: [
-                    Padding(
-                      padding: const EdgeInsets.fromLTRB(16, 10, 16, 8),
-                      child: TextField(
-                        focusNode: _searchFocus,
-                        decoration: InputDecoration(
-                          hintText: '搜索提示词或种子',
-                          prefixIcon: const Icon(Icons.search, color: kGray),
-                          filled: true,
-                          fillColor: AppColors.fill,
-                          contentPadding:
-                              const EdgeInsets.symmetric(horizontal: 12),
-                          constraints:
-                              const BoxConstraints.tightFor(height: 40),
-                          border: OutlineInputBorder(
-                            borderRadius: BorderRadius.circular(12),
-                            borderSide: BorderSide.none,
-                          ),
-                          isDense: true,
-                        ),
-                        onChanged: (v) => setState(() {
-                          _query = v.trim();
-                          _renderCount = 36;
-                        }),
-                      ),
-                    ),
-                    Padding(
-                      padding: const EdgeInsets.symmetric(horizontal: 16),
-                      child: Row(children: [
-                        _filterPill(_modelLabel, _modelFilter != '全部模型', () {
-                          _pickFilter(
-                            title: '模型',
-                            options: [
-                              ('全部模型', '全部模型'),
-                              for (final m in kModels) (m.id, m.label),
-                            ],
-                            current: _modelFilter,
-                            onPick: (v) => _modelFilter = v,
-                          );
-                        }),
-                        const SizedBox(width: 8),
-                        _filterPill(_ratioFilter, _ratioFilter != '全部比例', () {
-                          _pickFilter(
-                            title: '比例',
-                            options: const [
-                              ('全部比例', '全部比例'),
-                              ('竖', '竖图'),
-                              ('方', '方图'),
-                              ('横', '横图'),
-                              ('长', '长图'),
-                            ],
-                            current: _ratioFilter,
-                            onPick: (v) => _ratioFilter = v,
-                          );
-                        }),
-                        const SizedBox(width: 8),
-                        _filterPill(
-                            _newestFirst ? '最新优先' : '最旧优先', !_newestFirst, () {
-                          _pickFilter(
-                            title: '排序',
-                            options: const [
-                              ('new', '最新优先'),
-                              ('old', '最旧优先'),
-                            ],
-                            current: _newestFirst ? 'new' : 'old',
-                            onPick: (v) => _newestFirst = v == 'new',
-                          );
-                        }),
-                      ]),
-                    ),
-                  ]),
-            ),
-          ),
-          Expanded(
-            child: list.isEmpty ? _emptyState() : _galleryMasonry(list),
-          ),
-        ]),
-      ),
-      bottomNavigationBar: _selecting
-          ? SafeArea(
-              child: Padding(
-                padding: const EdgeInsets.fromLTRB(16, 6, 16, 10),
-                child: Row(children: [
-                  TextButton(
-                    onPressed: () => setState(() {
-                      if (_selected.length == list.length) {
-                        _selected.clear();
-                      } else {
-                        _selected
-                          ..clear()
-                          ..addAll(list.map((e) => e.path));
-                      }
-                    }),
-                    child: Text(
-                        _selected.length == list.length && list.isNotEmpty
-                            ? '全不选'
-                            : '全选'),
-                  ),
-                  const Spacer(),
-                  TextButton(
-                    onPressed: _selected.isEmpty
-                        ? null
-                        : () {
-                            for (final e in widget.images) {
-                              if (_selected.contains(e.path)) e.favorite = true;
-                            }
-                            widget.onChanged();
-                            setState(() {});
-                          },
-                    child: const Text('收藏'),
-                  ),
-                  TextButton(
-                    onPressed: _selected.isEmpty
-                        ? null
-                        : () async {
-                            final paths = _selected
-                                .where((path) => File(path).existsSync())
-                                .toList();
-                            final ok = await SaveExport.saveAllToGallery(paths,
-                                format: SettingsStore
-                                    .instance.settings.exportFormat,
-                                quality: SettingsStore
-                                    .instance.settings.exportQuality);
-                            if (mounted) {
-                              showTopToast(context, '已保存 $ok 张到相册');
-                            }
-                          },
-                    child: const Text('保存'),
-                  ),
-                  TextButton(
-                    onPressed: _selected.isEmpty
-                        ? null
-                        : () async {
-                            final paths = _selected
-                                .where((path) => File(path).existsSync())
-                                .toList();
-                            try {
-                              final done = await SaveExport.exportZip(
-                                  paths, 'novelai_${paths.length}张.zip',
-                                  format: SettingsStore
-                                      .instance.settings.exportFormat,
-                                  quality: SettingsStore
-                                      .instance.settings.exportQuality);
-                              if (mounted && done) {
-                                showTopToast(context, '已导出 zip');
-                              }
-                            } catch (e) {
-                              if (mounted) {
-                                showTopToast(context, '导出失败：$e');
-                              }
-                            }
-                          },
-                    child: const Text('导出'),
-                  ),
-                  TextButton(
-                    onPressed: _selected.isEmpty
-                        ? null
-                        : () async {
-                            final files = _selected
-                                .where((path) => File(path).existsSync())
-                                .map((path) => XFile(path))
-                                .toList();
-                            if (files.isNotEmpty) {
-                              await SharePlus.instance.share(ShareParams(
-                                  files: files, text: '水苍玉图片'));
-                            }
-                          },
-                    child: const Text('分享'),
-                  ),
-                  TextButton(
-                    onPressed: _selected.isEmpty
-                        ? null
-                        : () async {
-                            final ok = await showDialog<bool>(
-                              context: context,
-                              builder: (context) => AlertDialog(
-                                title: Text('删除选中的 ${_selected.length} 张？'),
-                                actions: [
-                                  TextButton(
-                                      onPressed: () =>
-                                          Navigator.pop(context, false),
-                                      child: const Text('取消')),
-                                  FilledButton(
-                                      onPressed: () =>
-                                          Navigator.pop(context, true),
-                                      child: const Text('删除')),
-                                ],
-                              ),
-                            );
-                            if (ok == true) {
-                              widget.images.removeWhere((e) {
-                                if (!_selected.contains(e.path)) return false;
-                                try {
-                                  File(e.path).deleteSync();
-                                } catch (_) {}
-                                return true;
-                              });
-                              _selected.clear();
-                              _selecting = false;
-                              widget.onChanged();
-                              if (mounted) setState(() {});
-                            }
-                          },
-                    child: const Text('删除',
-                        style: TextStyle(color: AppColors.red)),
-                  ),
-                ]),
-              ),
-            )
-          : null,
-    );
-  }
-
-  void _openDetail(GenImage img) {
-    final list = _filtered;
-    final index = list.indexOf(img);
-    Navigator.push(
-      context,
-      MaterialPageRoute(
-        builder: (context) => ImageDetailPage(
-          images: list,
-          initialIndex: index < 0 ? 0 : index,
-          onChanged: () {
-            widget.onChanged();
-            if (mounted) setState(() {});
-          },
-          onReuse: (im) {
-            Navigator.pop(context); // 关详情（画廊保活层由回调隐藏）
-            widget.onReuse(im);
-          },
-          onRegenerate: (im) {
-            Navigator.pop(context);
-            widget.onRegenerate(im);
-          },
-          onImg2Img: (im) {
-            Navigator.pop(context);
-            widget.onImg2Img(im);
-          },
-          onUpscale: (im) => widget.onUpscale(im),
-          onInpaint: (im) => widget.onInpaint(im),
-          onDelete: (im) {
-            widget.images.remove(im);
-            try {
-              File(im.path).deleteSync();
-            } catch (_) {}
-            widget.onChanged();
-            if (mounted) setState(() {});
-          },
-        ),
-      ),
-    );
-  }
-}
-
-class ImageDetailPage extends StatefulWidget {
-  final List<GenImage> images;
-  final int initialIndex;
-  final VoidCallback onChanged;
-  final void Function(GenImage img) onReuse;
-  final void Function(GenImage img) onRegenerate;
-  final void Function(GenImage img) onImg2Img;
-  final void Function(GenImage img) onUpscale;
-  final void Function(GenImage img) onInpaint;
-  final void Function(GenImage img) onDelete;
-  const ImageDetailPage({
-    super.key,
-    required this.images,
-    required this.initialIndex,
-    required this.onChanged,
-    required this.onReuse,
-    required this.onRegenerate,
-    required this.onImg2Img,
-    required this.onUpscale,
-    required this.onInpaint,
-    required this.onDelete,
-  });
-  @override
-  State<ImageDetailPage> createState() => _ImageDetailPageState();
-}
-
-class _ImageDetailPageState extends State<ImageDetailPage> {
-  late int _index = widget.initialIndex;
-  late final PageController _page =
-      PageController(initialPage: widget.initialIndex);
-  bool _expanded = false;
-
-  GenImage get img => widget.images[_index.clamp(0, widget.images.length - 1)];
-
-  @override
-  void dispose() {
-    _page.dispose();
-    super.dispose();
-  }
-
-  String _dateText(int ms) {
-    if (ms <= 0) return '';
-    final d = DateTime.fromMillisecondsSinceEpoch(ms);
-    String two(int v) => v.toString().padLeft(2, '0');
-    return '${d.month}月${d.day}日 ${two(d.hour)}:${two(d.minute)}';
-  }
-
-  Widget _action(IconData icon, String label, VoidCallback? onTap,
-      {bool active = false}) {
-    return Expanded(
-      child: GestureDetector(
-        onTap: onTap,
-        behavior: HitTestBehavior.opaque,
-        child: Column(mainAxisSize: MainAxisSize.min, children: [
-          Icon(icon,
-              size: 23,
-              color: onTap == null
-                  ? kGray.withOpacity(0.4)
-                  : active
-                      ? kBlue
-                      : kInk),
-          const SizedBox(height: 4),
-          Text(label,
-              style: TextStyle(
-                  fontSize: 12,
-                  fontWeight: active ? FontWeight.w600 : FontWeight.w500,
-                  color: onTap == null
-                      ? kGray.withOpacity(0.4)
-                      : active
-                          ? kBlue
-                          : kInk)),
-        ]),
-      ),
-    );
-  }
-
-  void _openCompare(GenImage im) {
-    Navigator.push(
-      context,
-      MaterialPageRoute(
-        builder: (_) => ComparePage(
-          originalPath: im.sourcePath,
-          upscaledPath: im.path,
-          scaleLabel: im.scaleLabel.isEmpty ? '' : im.scaleLabel,
-          aspectRatio: im.height > 0 ? (im.width / im.height) : 832 / 1216,
-          onSave: () async {
-            try {
-              await SaveExport.saveToGallery(im.path,
-                  format: SettingsStore.instance.settings.exportFormat,
-                  quality: SettingsStore.instance.settings.exportQuality);
-              if (mounted) showTopToast(context, '已保存到相册');
-            } catch (e) {
-              if (mounted) showTopToast(context, '保存失败：$e');
-            }
-          },
-          onExport: () async {
-            try {
-              final done = await SaveExport.exportFile(im.path,
-                  format: SettingsStore.instance.settings.exportFormat,
-                  quality: SettingsStore.instance.settings.exportQuality);
-              if (mounted && done) showTopToast(context, '已导出');
-            } catch (e) {
-              if (mounted) showTopToast(context, '导出失败：$e');
-            }
-          },
-        ),
-      ),
-    );
-  }
-
-  Future<void> _moreMenu() async {
-    final im = img;
-    await showFrostedPanel<void>(
-      context,
-      maxHeightFactor: 0.55,
-      builder: (context) => SafeArea(
-        top: false,
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(20, 18, 20, 14),
-          child: Column(mainAxisSize: MainAxisSize.min, children: [
-            ListTile(
-              contentPadding: EdgeInsets.zero,
-              leading: const Icon(Icons.copy_outlined, color: kBlue),
-              title: const Text('复制提示词'),
-              onTap: () {
-                Navigator.pop(context);
-                Clipboard.setData(ClipboardData(text: im.prompt));
-                showTopToast(this.context, '提示词已复制');
-              },
-            ),
-            ListTile(
-              contentPadding: EdgeInsets.zero,
-              leading: const Icon(Icons.casino_outlined, color: kBlue),
-              title: const Text('复制种子'),
-              onTap: () {
-                Navigator.pop(context);
-                Clipboard.setData(ClipboardData(text: '${im.seed}'));
-                showTopToast(this.context, '种子已复制');
-              },
-            ),
-            if (im.kind == '超分' && im.sourcePath.isNotEmpty)
-              ListTile(
-                contentPadding: EdgeInsets.zero,
-                leading: const Icon(Icons.compare, color: kBlue),
-                title: const Text('对比原图'),
-                subtitle: Text('原图 / 超分 ${im.scaleLabel} 拖线对比'),
-                onTap: () {
-                  Navigator.pop(context);
-                  _openCompare(im);
-                },
-              ),
-            ListTile(
-              contentPadding: EdgeInsets.zero,
-              leading: const Icon(Icons.ios_share_outlined, color: kBlue),
-              title: const Text('分享'),
-              onTap: () async {
-                Navigator.pop(context);
-                await SharePlus.instance.share(ShareParams(
-                    files: [XFile(im.path)], text: '水苍玉图片'));
-              },
-            ),
-            ListTile(
-              contentPadding: EdgeInsets.zero,
-              leading: const Icon(Icons.folder_open_outlined, color: kBlue),
-              title: const Text('导出到…'),
-              subtitle: const Text('在文件管理器选择保存位置'),
-              onTap: () async {
-                Navigator.pop(context);
-                try {
-                  final done = await SaveExport.exportFile(im.path,
-                      format: SettingsStore.instance.settings.exportFormat,
-                      quality: SettingsStore.instance.settings.exportQuality);
-                  if (mounted && done) showTopToast(this.context, '已导出');
-                } catch (e) {
-                  if (mounted) showTopToast(this.context, '导出失败：$e');
-                }
-              },
-            ),
-            ListTile(
-              contentPadding: EdgeInsets.zero,
-              leading: const Icon(Icons.brush_outlined, color: kBlue),
-              title: const Text('局部重绘'),
-              onTap: () {
-                Navigator.pop(context);
-                widget.onInpaint(im);
-              },
-            ),
-            ListTile(
-              contentPadding: EdgeInsets.zero,
-              leading: const Icon(Icons.delete_outline, color: AppColors.red),
-              title: const Text('删除图片', style: TextStyle(color: AppColors.red)),
-              onTap: () async {
-                Navigator.pop(context);
-                final ok = await showDialog<bool>(
-                  context: this.context,
-                  builder: (context) => AlertDialog(
-                    title: const Text('删除这张图片？'),
-                    actions: [
-                      TextButton(
-                          onPressed: () => Navigator.pop(context, false),
-                          child: const Text('取消')),
-                      FilledButton(
-                          onPressed: () => Navigator.pop(context, true),
-                          child: const Text('删除')),
-                    ],
-                  ),
-                );
-                if (ok == true && mounted) {
-                  widget.onDelete(im);
-                  if (widget.images.length <= 1) {
-                    Navigator.pop(this.context);
-                  } else {
-                    setState(() {
-                      widget.images.remove(im);
-                      _index = _index.clamp(0, widget.images.length - 1);
-                    });
-                  }
-                }
-              },
-            ),
-          ]),
-        ),
-      ),
-    );
-  }
-
-  /// 可长按选择的提示词块：长按拖选复制片段，右上角一键复制整段。
-  Widget _copyablePrompt(String label, String text,
-      {bool collapsed = false, Color labelColor = kGray}) {
-    return Column(crossAxisAlignment: CrossAxisAlignment.end, children: [
-      Row(children: [
-        Text(label,
-            style: TextStyle(
-                fontSize: 12, fontWeight: FontWeight.w600, color: labelColor)),
-        const Spacer(),
-        GestureDetector(
-          onTap: () {
-            Clipboard.setData(ClipboardData(text: text));
-            showTopToast(context, '$label已复制');
-          },
-          behavior: HitTestBehavior.opaque,
-          child: Container(
-            padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
-            decoration: BoxDecoration(
-              color: kBlue.withOpacity(0.08),
-              borderRadius: BorderRadius.circular(99),
-            ),
-            child: const Row(mainAxisSize: MainAxisSize.min, children: [
-              Icon(Icons.copy_outlined, size: 13, color: kBlue),
-              SizedBox(width: 4),
-              Text('复制整段',
-                  style: TextStyle(
-                      fontSize: 11.5,
-                      fontWeight: FontWeight.w600,
-                      color: kBlue)),
-            ]),
-          ),
-        ),
-      ]),
-      const SizedBox(height: 4),
-      TextSelectionTheme(
-        data: TextSelectionThemeData(
-          selectionColor: kBlue.withOpacity(0.25),
-          cursorColor: kBlue,
-          selectionHandleColor: kBlue,
-        ),
-        child: SelectableText(
-          text,
-          maxLines: collapsed ? 2 : null,
-          style: const TextStyle(
-              fontFamily: 'monospace', fontSize: 13, height: 1.55, color: kGray),
-        ),
-      ),
-    ]);
-  }
-
-  /// 超分擦除图：回读文件实际元数据展示擦除效果，
-  /// 与本地记录的原图提示词区分标注。
-  Widget _strippedMetaSection(GenImage im) {
-    return FutureBuilder(
-      future: MetadataGuard.readDisplay(im.path),
-      builder: (context, snap) {
-        final data = snap.data;
-        final Widget body;
-        if (snap.connectionState != ConnectionState.done) {
-          body = const Text('正在回读擦除后元数据…',
-              style: TextStyle(fontSize: 13, color: kGray));
-        } else if (data == null) {
-          body = const Text('已擦除 · 无法回读元数据（非 PNG）',
-              style: TextStyle(fontSize: 13, color: kGray));
-        } else if (!data.hasMeta) {
-          body = const Text('已擦除 · 无提示词元数据（正面/负面均已擦净）',
-              style: TextStyle(fontSize: 13, color: kGray));
-        } else {
-          body = Column(
-              crossAxisAlignment: CrossAxisAlignment.end,
-              children: [
-                const Text('擦除后显示（自定义元数据）· 长按可选择复制',
-                    style: TextStyle(
-                        fontSize: 12,
-                        fontWeight: FontWeight.w600,
-                        color: kBlue)),
-                const SizedBox(height: 6),
-                if (data.positive.isEmpty)
-                  const Text('正面：（空）',
-                      style: TextStyle(fontSize: 13, color: kGray))
-                else
-                  _copyablePrompt('正面', data.positive,
-                      collapsed: !_expanded, labelColor: kBlue),
-                if (_expanded) ...[
-                  const SizedBox(height: 8),
-                  if (data.negative.isEmpty)
-                    const Text('负面：（空）',
-                        style: TextStyle(fontSize: 13, color: kGray))
-                  else
-                    _copyablePrompt('负面', data.negative, labelColor: kBlue),
-                ],
-              ]);
-        }
-        return Column(crossAxisAlignment: CrossAxisAlignment.end, children: [
-          body,
-          const SizedBox(height: 4),
-          GestureDetector(
-            onTap: () => setState(() => _expanded = !_expanded),
-            child: Text(_expanded ? '收起' : '展开全文',
-                style: const TextStyle(
-                    fontSize: 14, fontWeight: FontWeight.w600, color: kBlue)),
-          ),
-          if (_expanded && im.prompt.isNotEmpty) ...[
-            const SizedBox(height: 8),
-            const Text('原图提示词（仅本地记录，文件内已擦除）',
-                style: TextStyle(
-                    fontSize: 12,
-                    fontWeight: FontWeight.w600,
-                    color: kGray)),
-            const SizedBox(height: 6),
-            _copyablePrompt('正面', im.prompt),
-            if (im.uc.isNotEmpty) ...[
-              const SizedBox(height: 8),
-              _copyablePrompt('负面', im.uc),
-            ],
-            if (im.charPrompt.isNotEmpty) ...[
-              const SizedBox(height: 8),
-              _copyablePrompt('角色', im.charPrompt),
-            ],
-          ],
-        ]);
-      },
-    );
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final im = img;
-    return Scaffold(
-      body: SafeArea(
-        child: Column(children: [
-          // 原型顶部：返回圆钮 + 居中计数
-          Padding(
-            padding: const EdgeInsets.fromLTRB(16, 8, 16, 4),
-            child: Row(children: [
-              GestureDetector(
-                onTap: () => Navigator.pop(context),
-                child: Container(
-                  width: 44,
-                  height: 44,
-                  decoration: BoxDecoration(
-                    color: Colors.white.withOpacity(0.85),
-                    shape: BoxShape.circle,
-                    boxShadow: AppShadow.sm,
-                  ),
-                  child: const Icon(Icons.chevron_left, size: 26, color: kInk),
-                ),
-              ),
-              Expanded(
-                child: Text('${_index + 1} / ${widget.images.length}',
-                    textAlign: TextAlign.center,
-                    style: const TextStyle(
-                        fontSize: 15,
-                        fontWeight: FontWeight.w500,
-                        color: kGray)),
-              ),
-              const SizedBox(width: 44),
-            ]),
-          ),
-          Expanded(
-            child: Stack(children: [
-              PageView.builder(
-                controller: _page,
-                itemCount: widget.images.length,
-                onPageChanged: (i) => setState(() {
-                  _index = i;
-                  _expanded = false;
-                }),
-                itemBuilder: (context, i) {
-                  final e = widget.images[i];
-                  // 按真实宽高比完整显示：横图横排、竖图竖排，不裁切
-                  final aspect =
-                      e.height > 0 ? e.width / e.height : 832 / 1216;
-                  return LayoutBuilder(builder: (c, cons) {
-                    final availW = cons.maxWidth - 40;
-                    final availH = cons.maxHeight - 24;
-                    var w = availW;
-                    var h = w / aspect;
-                    if (h > availH) {
-                      h = availH;
-                      w = h * aspect;
-                    }
-                    return Center(
-                      child: Container(
-                        width: w,
-                        height: h,
-                        decoration: BoxDecoration(
-                          borderRadius: BorderRadius.circular(20),
-                          boxShadow: AppShadow.md,
-                        ),
-                        child: ClipRRect(
-                          borderRadius: BorderRadius.circular(20),
-                          child: Image.file(File(e.path),
-                              fit: BoxFit.cover,
-                              cacheWidth: 960,
-                              gaplessPlayback: true),
-                        ),
-                      ),
-                    );
-                  });
-                },
-              ),
-              if (im.kind == '超分' && im.sourcePath.isNotEmpty)
-                Positioned(
-                  right: 40,
-                  bottom: 26,
-                  child: GestureDetector(
-                    onTap: () => _openCompare(im),
-                    child: Container(
-                      padding: const EdgeInsets.symmetric(
-                          horizontal: 13, vertical: 8),
-                      decoration: BoxDecoration(
-                        color: const Color(0xE6FFFFFF),
-                        borderRadius: BorderRadius.circular(99),
-                        boxShadow: AppShadow.md,
-                      ),
-                      child:
-                          const Row(mainAxisSize: MainAxisSize.min, children: [
-                        Icon(Icons.compare, size: 16, color: kBlue),
-                        SizedBox(width: 6),
-                        Text('对比原图',
-                            style: TextStyle(
-                                fontSize: 13,
-                                fontWeight: FontWeight.w600,
-                                color: kInk)),
-                      ]),
-                    ),
-                  ),
-                ),
-            ]),
-          ),
-          // 原型底部信息卡
-          Container(
-            margin: const EdgeInsets.fromLTRB(12, 0, 12, 12),
-            padding: const EdgeInsets.fromLTRB(18, 16, 18, 14),
-            decoration: BoxDecoration(
-              color: Colors.white.withOpacity(0.92),
-              borderRadius: BorderRadius.circular(28),
-              boxShadow: AppShadow.md,
-            ),
-            child: Column(
-                crossAxisAlignment: CrossAxisAlignment.end,
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Row(children: [
-                    Expanded(
-                      child: Text(im.displayTitle,
-                          style: const TextStyle(
-                              fontSize: 20,
-                              fontWeight: FontWeight.w700,
-                              letterSpacing: -0.4)),
-                    ),
-                    Text(_dateText(im.createdAt),
-                        style: const TextStyle(fontSize: 13, color: kGray)),
-                  ]),
-                  const SizedBox(height: 8),
-                  if (im.kind == '超分' && im.stripped)
-                    _strippedMetaSection(im)
-                  else if (im.prompt.isNotEmpty) ...[
-                    _copyablePrompt('正面提示词 · 长按可选择复制', im.prompt,
-                        collapsed: !_expanded),
-                    const SizedBox(height: 4),
-                    GestureDetector(
-                      onTap: () => setState(() => _expanded = !_expanded),
-                      child: Text(_expanded ? '收起' : '展开全文',
-                          style: const TextStyle(
-                              fontSize: 14,
-                              fontWeight: FontWeight.w600,
-                              color: kBlue)),
-                    ),
-                    if (_expanded && im.uc.isNotEmpty) ...[
-                      const SizedBox(height: 8),
-                      _copyablePrompt('负面', im.uc),
-                    ],
-                    if (_expanded && im.charPrompt.isNotEmpty) ...[
-                      const SizedBox(height: 8),
-                      _copyablePrompt('角色', im.charPrompt),
-                    ],
-                  ] else
-                    const Text('无提示词元数据（外部图片）',
-                        style: TextStyle(fontSize: 13, color: kGray)),
-                  const SizedBox(height: 8),
-                  Text(
-                    '${im.modelLabel} · ${im.width}×${im.height} · ${im.steps} 步 · CFG ${im.cfg.toStringAsFixed(1)} · seed ${im.seed}'
-                    '${im.kind == '超分' ? ' · 超分 ${im.scaleLabel}${im.stripped ? ' · 已擦除' : ''}' : ''}'
-                    '${im.refCount > 0 ? ' · 参考 ×${im.refCount}' : ''}',
-                    style: const TextStyle(
-                        fontFamily: 'monospace',
-                        fontSize: 12.5,
-                        height: 1.5,
-                        color: kGray),
-                  ),
-                  const Padding(
-                    padding: EdgeInsets.symmetric(vertical: 12),
-                    child: Divider(height: 1, color: AppColors.line),
-                  ),
-                  Row(children: [
-                    _action(
-                        im.favorite ? Icons.favorite : Icons.favorite_border,
-                        im.favorite ? '已收藏' : '收藏', () {
-                      setState(() => im.favorite = !im.favorite);
-                      widget.onChanged();
-                    }, active: im.favorite),
-                    _action(Icons.edit_outlined, '复用',
-                        im.kind == '超分' ? null : () => widget.onReuse(im)),
-                    _action(Icons.refresh, '再生成',
-                        im.kind == '超分' ? null : () => widget.onRegenerate(im)),
-                    _action(
-                        Icons.open_in_full, '超分', () => widget.onUpscale(im)),
-                    _action(Icons.photo_library_outlined, '图生图',
-                        () => widget.onImg2Img(im)),
-                    _action(Icons.download_outlined, '保存', () async {
-                      try {
-                        await SaveExport.saveToGallery(im.path,
-                            format:
-                                SettingsStore.instance.settings.exportFormat,
-                            quality:
-                                SettingsStore.instance.settings.exportQuality);
-                        if (mounted) showTopToast(context, '已保存到相册');
-                      } catch (e) {
-                        if (mounted) showTopToast(context, '保存失败：$e');
-                      }
-                    }),
-                    _action(Icons.more_horiz, '更多', _moreMenu),
-                  ]),
-                ]),
-          ),
-        ]),
-      ),
     );
   }
 }

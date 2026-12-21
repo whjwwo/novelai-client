@@ -246,14 +246,14 @@ class _LogPageState extends State<LogPage> {
                     _errorsOnly,
                     () => setState(() => _errorsOnly = true)),
                 const Spacer(),
-                const Text('不含 Token 原文',
+                Text('不含 Token 原文',
                     style: TextStyle(fontSize: 11.5, color: AppColors.ink2)),
               ],
             ),
           ),
           Expanded(
             child: list.isEmpty
-                ? const Center(
+                ? Center(
                     child: Text('暂无日志',
                         style: TextStyle(color: AppColors.ink2)))
                 : ListView.separated(
@@ -261,7 +261,7 @@ class _LogPageState extends State<LogPage> {
                     padding: const EdgeInsets.fromLTRB(16, 0, 16, 24),
                     itemCount: list.length,
                     separatorBuilder: (_, __) =>
-                        const Divider(height: 1, color: AppColors.separator),
+                        Divider(height: 1, color: AppColors.separator),
                     itemBuilder: (context, i) {
                       final e = list[i];
                       return Padding(
@@ -292,14 +292,14 @@ class _LogPageState extends State<LogPage> {
                                   '${e.time.minute.toString().padLeft(2, '0')}:'
                                   '${e.time.second.toString().padLeft(2, '0')}'
                                   ' · ${e.tag}',
-                                  style: const TextStyle(
+                                  style: TextStyle(
                                       fontSize: 11, color: AppColors.ink2),
                                 ),
                               ],
                             ),
                             const SizedBox(height: 3),
                             SelectableText(e.message,
-                                style: const TextStyle(
+                                style: TextStyle(
                                     fontSize: 12.5,
                                     height: 1.4,
                                     color: AppColors.ink)),

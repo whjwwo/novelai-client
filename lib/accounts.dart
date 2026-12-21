@@ -11,12 +11,12 @@ import 'theme.dart';
 
 // 与 main.dart 顶部常量同值，但用私有命名，避免 main.dart 同时
 // import 本文件时 kBlue 等名字冲突（与 drag_select.dart 的做法一致）。
-const Color _kBlue = AppColors.blue;
-const Color _kBlueDark = AppColors.blueDeep;
-const Color _kBlueTint = AppColors.blueTint;
-const Color _kInk = AppColors.ink;
-const Color _kGray = AppColors.ink2;
-const Color _kSeparator = AppColors.separator;
+Color _kBlue = AppColors.blue;
+Color _kBlueDark = AppColors.blueDeep;
+Color _kBlueTint = AppColors.blueTint;
+Color _kInk = AppColors.ink;
+Color _kGray = AppColors.ink2;
+Color _kSeparator = AppColors.separator;
 class NovelAiAccount {
   final String id;
   final String name;
@@ -327,7 +327,7 @@ class AccountSwitcher extends StatelessWidget {
           shape: RoundedRectangleBorder(
             borderRadius: BorderRadius.circular(20),
           ),
-          title: const Text(
+          title: Text(
             '删除账号？',
             style: TextStyle(
               fontSize: 17,
@@ -337,12 +337,12 @@ class AccountSwitcher extends StatelessWidget {
           ),
           content: Text(
             '确定删除「${account.name}」（${account.masked}）吗？此操作不可撤销。',
-            style: const TextStyle(fontSize: 15, color: _kGray, height: 1.4),
+            style: TextStyle(fontSize: 15, color: _kGray, height: 1.4),
           ),
           actions: [
             TextButton(
               onPressed: () => Navigator.of(dialogContext).pop(false),
-              child: const Text('取消', style: TextStyle(color: _kBlue)),
+              child: Text('取消', style: TextStyle(color: _kBlue)),
             ),
             FilledButton(
               onPressed: () => Navigator.of(dialogContext).pop(true),
@@ -369,7 +369,7 @@ class AccountSwitcher extends StatelessWidget {
       child: InkWell(
         onTap: onAdd,
         borderRadius: BorderRadius.circular(14),
-        child: const Padding(
+        child: Padding(
           padding: EdgeInsets.symmetric(horizontal: 12, vertical: 6),
           child: Row(
             mainAxisSize: MainAxisSize.min,
@@ -470,7 +470,7 @@ class AccountSwitcher extends StatelessWidget {
                     color: _kBlueTint,
                     borderRadius: BorderRadius.circular(99),
                   ),
-                  child: const Text(
+                  child: Text(
                     '当前',
                     style: TextStyle(
                       fontSize: 11,
@@ -505,7 +505,7 @@ class AccountSwitcher extends StatelessWidget {
           children: [
             Expanded(
               child: accounts.isEmpty
-                  ? const Text(
+                  ? Text(
                       '暂无账号',
                       style: TextStyle(fontSize: 13, color: _kGray),
                     )
@@ -537,7 +537,7 @@ class AccountSwitcher extends StatelessWidget {
               children: [
                 for (var i = 0; i < accounts.length; i++) ...[
                   if (i > 0)
-                    const Divider(
+                    Divider(
                       height: 1,
                       thickness: 1,
                       indent: 59,

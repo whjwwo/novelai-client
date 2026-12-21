@@ -62,7 +62,7 @@ class _CompareViewState extends State<CompareView> {
                       File(widget.upscaledPath),
                       fit: BoxFit.cover,
                       cacheWidth: 1080,
-                      errorBuilder: (_, __, ___) => const ColoredBox(
+                      errorBuilder: (_, __, ___) => ColoredBox(
                         color: AppColors.fillSolid,
                         child: Center(child: Text('超分图加载失败')),
                       ),
@@ -80,7 +80,7 @@ class _CompareViewState extends State<CompareView> {
                         File(widget.originalPath),
                         fit: BoxFit.cover,
                         cacheWidth: 1080,
-                        errorBuilder: (_, __, ___) => const ColoredBox(
+                        errorBuilder: (_, __, ___) => ColoredBox(
                           color: AppColors.fillSolid,
                           child: Center(child: Text('原图加载失败')),
                         ),
@@ -122,7 +122,7 @@ class _CompareViewState extends State<CompareView> {
                               shape: BoxShape.circle,
                               boxShadow: AppShadow.md,
                             ),
-                            child: const Icon(Icons.swap_horiz,
+                            child: Icon(Icons.swap_horiz,
                                 size: 20, color: AppColors.blueDeep),
                           ),
                         ),
@@ -212,11 +212,11 @@ class ComparePage extends StatelessWidget {
                     shape: BoxShape.circle,
                     boxShadow: AppShadow.sm,
                   ),
-                  child: const Icon(Icons.chevron_left,
+                  child: Icon(Icons.chevron_left,
                       size: 26, color: AppColors.ink),
                 ),
               ),
-              const Expanded(
+              Expanded(
                 child: Text(
                   '原图 / 超分对比',
                   textAlign: TextAlign.center,
@@ -242,7 +242,7 @@ class ComparePage extends StatelessWidget {
               ),
             ),
           ),
-          const Padding(
+          Padding(
             padding: EdgeInsets.only(top: 10),
             child: Text('左右拖动分割线查看细节差异',
                 style: TextStyle(fontSize: 12.5, color: AppColors.ink2)),

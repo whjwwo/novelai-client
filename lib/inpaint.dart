@@ -8,12 +8,12 @@ import 'package:flutter/material.dart';
 import 'theme.dart';
 
 // 与 main.dart 顶部常量同值，但用下划线私有命名，避免 import 后冲突。
-const Color _blue = AppColors.blue;
-const Color _ink = AppColors.ink;
-const Color _gray = AppColors.ink2;
-const Color _bg = AppColors.bg;
-const Color _card = AppColors.fillSolid;
-const Color _orange = AppColors.orange;
+Color _blue = AppColors.blue;
+Color _ink = AppColors.ink;
+Color _gray = AppColors.ink2;
+Color _bg = AppColors.bg;
+Color _card = AppColors.fillSolid;
+Color _orange = AppColors.orange;
 /// [prompt] 为输入框当前文本。回调完成或抛错后页面恢复按钮状态；
 /// 是否关闭页面由调用方决定。
 typedef InpaintGenerateCallback = Future<void> Function(
@@ -332,11 +332,11 @@ class _InpaintPageState extends State<InpaintPage> {
           surfaceTintColor: Colors.transparent,
           elevation: 0,
           leading: IconButton(
-            icon: const Icon(Icons.close, color: _ink),
+            icon: Icon(Icons.close, color: _ink),
             onPressed:
                 _generating ? null : () => Navigator.of(context).pop(),
           ),
-          title: const Text(
+          title: Text(
             '局部重绘',
             style: TextStyle(
                 fontSize: 17, fontWeight: FontWeight.w600, color: _ink),
@@ -355,7 +355,7 @@ class _InpaintPageState extends State<InpaintPage> {
                     color: _orange.withOpacity(0.12),
                     borderRadius: BorderRadius.circular(12),
                   ),
-                  child: const Row(
+                  child: Row(
                     children: [
                       Icon(Icons.info_outline, size: 18, color: _orange),
                       SizedBox(width: 8),
@@ -379,7 +379,7 @@ class _InpaintPageState extends State<InpaintPage> {
 
   Widget _buildCanvas() {
     if (_loading) {
-      return const Center(
+      return Center(
         child: CircularProgressIndicator(color: _blue),
       );
     }
@@ -390,21 +390,21 @@ class _InpaintPageState extends State<InpaintPage> {
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
-              const Icon(Icons.broken_image_outlined,
+              Icon(Icons.broken_image_outlined,
                   size: 44, color: _gray),
               const SizedBox(height: 12),
-              const Text('图片加载失败',
+              Text('图片加载失败',
                   style: TextStyle(fontSize: 15, color: _ink)),
               const SizedBox(height: 6),
               Text(
                 '$_loadError',
                 textAlign: TextAlign.center,
-                style: const TextStyle(fontSize: 12, color: _gray),
+                style: TextStyle(fontSize: 12, color: _gray),
               ),
               const SizedBox(height: 16),
               TextButton(
                 onPressed: _loadImage,
-                child: const Text('重试', style: TextStyle(color: _blue)),
+                child: Text('重试', style: TextStyle(color: _blue)),
               ),
             ],
           ),
@@ -510,7 +510,7 @@ class _InpaintPageState extends State<InpaintPage> {
           ),
           Row(
             children: [
-              const Icon(Icons.brush_outlined, size: 18, color: _gray),
+              Icon(Icons.brush_outlined, size: 18, color: _gray),
               Expanded(
                 child: SliderTheme(
                   data: SliderTheme.of(context).copyWith(
@@ -535,7 +535,7 @@ class _InpaintPageState extends State<InpaintPage> {
                 child: Text(
                   '${_brushPx.round()}px',
                   textAlign: TextAlign.right,
-                  style: const TextStyle(fontSize: 12, color: _gray),
+                  style: TextStyle(fontSize: 12, color: _gray),
                 ),
               ),
             ],
@@ -545,10 +545,10 @@ class _InpaintPageState extends State<InpaintPage> {
             enabled: !_generating,
             minLines: 1,
             maxLines: 3,
-            style: const TextStyle(fontSize: 14, color: _ink),
+            style: TextStyle(fontSize: 14, color: _ink),
             decoration: InputDecoration(
               hintText: '描述要重绘成什么…',
-              hintStyle: const TextStyle(fontSize: 14, color: _gray),
+              hintStyle: TextStyle(fontSize: 14, color: _gray),
               filled: true,
               fillColor: _card,
               contentPadding:
@@ -563,7 +563,7 @@ class _InpaintPageState extends State<InpaintPage> {
               ),
               focusedBorder: OutlineInputBorder(
                 borderRadius: BorderRadius.circular(14),
-                borderSide: const BorderSide(color: _blue, width: 1.2),
+                borderSide: BorderSide(color: _blue, width: 1.2),
               ),
               disabledBorder: OutlineInputBorder(
                 borderRadius: BorderRadius.circular(14),
@@ -577,7 +577,7 @@ class _InpaintPageState extends State<InpaintPage> {
               Expanded(
                 child: Text(
                   widget.costText,
-                  style: const TextStyle(fontSize: 12, color: _gray),
+                  style: TextStyle(fontSize: 12, color: _gray),
                 ),
               ),
               const SizedBox(width: 12),
@@ -621,7 +621,7 @@ class _InpaintPageState extends State<InpaintPage> {
             ],
           ),
           if (!_hasMask)
-            const Padding(
+            Padding(
               padding: EdgeInsets.only(top: 8),
               child: Text(
                 '先在图片上涂抹要重绘的区域',
@@ -705,7 +705,7 @@ class _InpaintPageState extends State<InpaintPage> {
               Icon(icon, size: 16, color: _ink),
               const SizedBox(width: 4),
               Text(label,
-                  style: const TextStyle(fontSize: 13, color: _ink)),
+                  style: TextStyle(fontSize: 13, color: _ink)),
             ],
           ),
         ),

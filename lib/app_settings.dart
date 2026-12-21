@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:flutter/foundation.dart' show ValueNotifier;
 import 'package:path_provider/path_provider.dart';
 
 import 'app_log.dart';
@@ -178,6 +179,9 @@ class AppSettings {
   /// 历史圆点窗口显示数量（默认 5，奇数 3-9，窗口随当前图滑动）。
   int dotsWindow;
 
+  /// 主题模式：0 跟随系统 / 1 浅色 / 2 深色（默认 0）。
+  int themeMode;
+
 
   AppSettings({
     this.cancelMode = CancelMode.tap,
@@ -228,6 +232,7 @@ class AppSettings {
     this.apiSite = 'official',
     this.customApiBase = '',
     this.dotsWindow = 5,
+    this.themeMode = 0,
   });
 
   AppSettings copyWith({
@@ -279,6 +284,7 @@ class AppSettings {
     String? apiSite,
     String? customApiBase,
     int? dotsWindow,
+    int? themeMode,
   }) {
     return AppSettings(
       cancelMode: cancelMode ?? this.cancelMode,
@@ -330,6 +336,7 @@ class AppSettings {
       apiSite: apiSite ?? this.apiSite,
       customApiBase: customApiBase ?? this.customApiBase,
       dotsWindow: dotsWindow ?? this.dotsWindow,
+      themeMode: themeMode ?? this.themeMode,
     );
   }
 
@@ -382,6 +389,7 @@ class AppSettings {
         'apiSite': apiSite,
         'customApiBase': customApiBase,
         'dotsWindow': dotsWindow,
+        'themeMode': themeMode,
         'schemaVersion': SettingsStore.schemaVersion,
       };
 
@@ -510,6 +518,9 @@ class AppSettings {
       dotsWindow: const [3, 5, 7, 9].contains(_parseInt(json['dotsWindow']))
           ? _parseInt(json['dotsWindow'])!
           : defaults.dotsWindow,
+      themeMode: const [0, 1, 2].contains(_parseInt(json['themeMode']))
+          ? _parseInt(json['themeMode'])!
+          : defaults.themeMode,
     );
   }
 
@@ -555,6 +566,9 @@ class AppSettings {
 /// （改完自动落盘）或直接改字段后调 [save]。
 /// 文件不存在 / 内容损坏时用默认值，不崩、不覆盖原文件，
 /// 直到下一次 [save] 才写回。
+/// 主题模式变更通知（0跟随系统/1浅/2深），设置页改后 NovelAiApp 重建。
+final ValueNotifier<int> themeModeNotifier = ValueNotifier(0);
+
 class SettingsStore {
   SettingsStore._();
 
@@ -607,6 +621,7 @@ class SettingsStore {
       AppLog.instance.error('设置', '设置文件读取失败，暂用默认值（原文件保留）：$e');
     }
     _initialized = true;
+    themeModeNotifier.value = _settings.themeMode;
   }
 
   Future<void> _saveChain = Future<void>.value();

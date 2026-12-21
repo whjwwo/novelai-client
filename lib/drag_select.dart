@@ -1,6 +1,5 @@
 import 'dart:async';
 import 'dart:math';
-import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -8,9 +7,9 @@ import 'package:flutter/services.dart';
 import 'theme.dart';
 
 // 与 main.dart 顶部常量同值，但用下划线私有命名，避免 import 后冲突。
-const Color _blue = AppColors.blue;
-const Color _ink = AppColors.ink;
-const Color _gray = AppColors.ink2;
+Color _blue = AppColors.blue;
+Color _ink = AppColors.ink;
+Color _gray = AppColors.ink2;
 
 /// 因此横滑滚动/翻页不会误触发 scrub。
 const Duration _grabDelay = Duration(milliseconds: 250);
@@ -194,7 +193,7 @@ mixin _ScrubMixin<T extends StatefulWidget> on State<T> {
   Widget _buildBubble(BuildContext overlayContext) {
     final idx = _previewIndex ?? selectedIndex;
     final text = (idx >= 0 && idx < itemCount) ? bubbleTextFor(idx) : '';
-    const style =
+    final style =
         TextStyle(fontSize: 14, fontWeight: FontWeight.w600, color: _ink);
     final painter = TextPainter(
       text: TextSpan(text: text, style: style),
@@ -613,7 +612,7 @@ class _DragChipsState<T> extends State<DragChips<T>>
           if (item.$3 >= 0) ...[
             const SizedBox(width: 3),
             Text('${item.$3}',
-                style: const TextStyle(fontSize: 9, color: AppColors.ink3)),
+                style: TextStyle(fontSize: 9, color: AppColors.ink3)),
           ],
         ],
       ),

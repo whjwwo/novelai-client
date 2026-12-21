@@ -1,35 +1,170 @@
-import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
 
-/// 原型设计令牌（对照 NovelAI 客户端原型 HTML 的 CSS 变量与最终覆盖层）。
-/// 颜色：--ink/--ink2/--ink3、--blue/--blue-deep、--red、--bg、
-/// --card（白 78%）、--line（黑 8%）、--fill/--fill2（灰 12%/20%）。
+/// 一套完整色板（浅/深各一份，字段与 [AppColors] 一一对应）。
+class _Palette {
+  final Color ink, ink2, ink3, blue, blueDeep, blueQuota, red, orange;
+  final Color bg, cardSolid, card, line, fill, fill2, fillSolid;
+  final Color separator, blueTint, frosted, frostedBorder;
+  final Color catGeneral, catArtist, catCopyright, catCharacter, catMeta;
+  const _Palette({
+    required this.ink,
+    required this.ink2,
+    required this.ink3,
+    required this.blue,
+    required this.blueDeep,
+    required this.blueQuota,
+    required this.red,
+    required this.orange,
+    required this.bg,
+    required this.cardSolid,
+    required this.card,
+    required this.line,
+    required this.fill,
+    required this.fill2,
+    required this.fillSolid,
+    required this.separator,
+    required this.blueTint,
+    required this.frosted,
+    required this.frostedBorder,
+    required this.catGeneral,
+    required this.catArtist,
+    required this.catCopyright,
+    required this.catCharacter,
+    required this.catMeta,
+  });
+}
+
+/// 浅色色板：原型设计令牌原值（对照原型 HTML 的 CSS 变量与最终覆盖层）。
+/// --ink/--ink2/--ink3、--blue/--blue-deep、--red、--bg、
+/// --card（白 72%）、--line（黑 7%）、--fill/--fill2（灰 10%/16%）。
+const _Palette _lightPalette = _Palette(
+  ink: Color(0xFF1D1D1F),
+  ink2: Color(0xFF6E6E73),
+  ink3: Color(0xFFA1A1A6),
+  blue: Color(0xFF0071E3),
+  blueDeep: Color(0xFF0066CC),
+  blueQuota: Color(0xFF0A64C8),
+  red: Color(0xFFD70015),
+  orange: Color(0xFFE07B00),
+  bg: Color(0xFFF5F5F7),
+  cardSolid: Color(0xFFFFFFFF),
+  card: Color(0xB8FFFFFF), // rgba(255,255,255,.72)
+  line: Color(0x12000000), // rgba(0,0,0,.07)
+  fill: Color(0x1A787880), // rgba(120,120,128,.10)
+  fill2: Color(0x29787880), // rgba(120,120,128,.16)
+  fillSolid: Color(0xFFECECF0), // fill 在浅底上的等效实色
+  separator: Color(0xFFE5E5EA),
+  blueTint: Color(0xFFEAF3FE),
+  frosted: Color(0xF2FFFFFF), // 毛玻璃面（toast/面板/抽屉）
+  frostedBorder: Color(0x9EFFFFFF),
+  // 补全分类色（原型 .ac-dot.c0–c4）
+  catGeneral: Color(0xFF0071E3),
+  catArtist: Color(0xFF8944AB),
+  catCopyright: Color(0xFFE86A00),
+  catCharacter: Color(0xFFE0315B),
+  catMeta: Color(0xFF8E8E93),
+);
+
+/// 深色色板：深灰蓝底（#101418 系），苍青蓝保留（文字用蓝提亮保对比），
+/// 卡片深灰蓝、分隔线白低透明，无绿色。
+const _Palette _darkPalette = _Palette(
+  ink: Color(0xFFF2F4F7),
+  ink2: Color(0xFFA8B2BE),
+  ink3: Color(0xFF6E7A87),
+  blue: Color(0xFF0071E3),
+  blueDeep: Color(0xFF5EA9FF), // 深底上的文字蓝，提亮保可读
+  blueQuota: Color(0xFF5EA9FF),
+  red: Color(0xFFFF453A),
+  orange: Color(0xFFFF9F0A),
+  bg: Color(0xFF101418),
+  cardSolid: Color(0xFF1B2129),
+  card: Color(0xB81B2129), // rgba(27,33,41,.72)
+  line: Color(0x1FFFFFFF), // rgba(255,255,255,.12)
+  fill: Color(0x248A9BAE), // rgba(138,155,174,.14)
+  fill2: Color(0x338A9BAE), // rgba(138,155,174,.20)
+  fillSolid: Color(0xFF232B35), // fill 在深底上的等效实色
+  separator: Color(0xFF2A333E),
+  blueTint: Color(0xFF162A42),
+  frosted: Color(0xF21B2129),
+  frostedBorder: Color(0x2EFFFFFF), // rgba(255,255,255,.18)
+  catGeneral: Color(0xFF2E9BFF),
+  catArtist: Color(0xFFBF7FE0),
+  catCopyright: Color(0xFFFF9F45),
+  catCharacter: Color(0xFFFF5C85),
+  catMeta: Color(0xFF8E9AA8),
+);
+
+/// 可切换色板：字段非 const，[applyBrightness] 在浅/深两套间整体赋值。
+///
+/// 注意：`const TextStyle(color: AppColors.ink)` 之类 const 用法不再合法，
+/// 须去掉 const。切换后须重建界面（setState / 重建 MaterialApp），
+/// 已构建的 widget 不会自动变色。
 class AppColors {
   AppColors._();
-  static const Color ink = Color(0xFF1D1D1F);
-  static const Color ink2 = Color(0xFF6E6E73);
-  static const Color ink3 = Color(0xFFA1A1A6);
-  static const Color blue = Color(0xFF0071E3);
-  static const Color blueDeep = Color(0xFF0066CC);
-  static const Color blueQuota = Color(0xFF0A64C8);
-  static const Color red = Color(0xFFD70015);
-  static const Color orange = Color(0xFFE07B00);
-  static const Color bg = Color(0xFFF5F5F7);
-  static const Color cardSolid = Color(0xFFFFFFFF);
-  static const Color card = Color(0xB8FFFFFF); // rgba(255,255,255,.72)
-  static const Color line = Color(0x12000000); // rgba(0,0,0,.07)
-  static const Color fill = Color(0x1A787880); // rgba(120,120,128,.10)
-  static const Color fill2 = Color(0x29787880); // rgba(120,120,128,.16)
-  static const Color fillSolid = Color(0xFFECECF0); // fill 在浅底上的等效实色
-  static const Color separator = Color(0xFFE5E5EA);
-  static const Color blueTint = Color(0xFFEAF3FE);
-  // 补全分类色（原型 .ac-dot.c0–c4）
-  static const Color catGeneral = blue;
-  static const Color catArtist = Color(0xFF8944AB);
-  static const Color catCopyright = Color(0xFFE86A00);
-  static const Color catCharacter = Color(0xFFE0315B);
-  static const Color catMeta = Color(0xFF8E8E93);
+
+  /// 当前生效的明暗（默认浅色，与历史行为一致）。
+  static Brightness brightness = Brightness.light;
+  static bool get isDark => brightness == Brightness.dark;
+
+  static Color ink = _lightPalette.ink;
+  static Color ink2 = _lightPalette.ink2;
+  static Color ink3 = _lightPalette.ink3;
+  static Color blue = _lightPalette.blue;
+  static Color blueDeep = _lightPalette.blueDeep;
+  static Color blueQuota = _lightPalette.blueQuota;
+  static Color red = _lightPalette.red;
+  static Color orange = _lightPalette.orange;
+  static Color bg = _lightPalette.bg;
+  static Color cardSolid = _lightPalette.cardSolid;
+  static Color card = _lightPalette.card;
+  static Color line = _lightPalette.line;
+  static Color fill = _lightPalette.fill;
+  static Color fill2 = _lightPalette.fill2;
+  static Color fillSolid = _lightPalette.fillSolid;
+  static Color separator = _lightPalette.separator;
+  static Color blueTint = _lightPalette.blueTint;
+
+  /// 毛玻璃面实色（toast/浮动面板/抽屉），替代各处硬编码的白色。
+  static Color frosted = _lightPalette.frosted;
+
+  /// 毛玻璃面发丝边。
+  static Color frostedBorder = _lightPalette.frostedBorder;
+  static Color catGeneral = _lightPalette.catGeneral;
+  static Color catArtist = _lightPalette.catArtist;
+  static Color catCopyright = _lightPalette.catCopyright;
+  static Color catCharacter = _lightPalette.catCharacter;
+  static Color catMeta = _lightPalette.catMeta;
+
+  /// 按 [brightness] 整体切换色板。幂等；切换后由调用方重建界面。
+  static void applyBrightness(Brightness brightness) {
+    AppColors.brightness = brightness;
+    final p = brightness == Brightness.dark ? _darkPalette : _lightPalette;
+    ink = p.ink;
+    ink2 = p.ink2;
+    ink3 = p.ink3;
+    blue = p.blue;
+    blueDeep = p.blueDeep;
+    blueQuota = p.blueQuota;
+    red = p.red;
+    orange = p.orange;
+    bg = p.bg;
+    cardSolid = p.cardSolid;
+    card = p.card;
+    line = p.line;
+    fill = p.fill;
+    fill2 = p.fill2;
+    fillSolid = p.fillSolid;
+    separator = p.separator;
+    blueTint = p.blueTint;
+    frosted = p.frosted;
+    frostedBorder = p.frostedBorder;
+    catGeneral = p.catGeneral;
+    catArtist = p.catArtist;
+    catCopyright = p.catCopyright;
+    catCharacter = p.catCharacter;
+    catMeta = p.catMeta;
+  }
 }
 
 /// 圆角刻度（原型实际取值：抽屉 22、面板 28、卡片 14/16、胶囊 99）。
@@ -98,7 +233,9 @@ class AppShadow {
 class Frosted extends StatelessWidget {
   final Widget child;
   final double blur;
-  final Color color;
+
+  /// 面色；null 时用当前色板的 [AppColors.frosted]（随深浅切换）。
+  final Color? color;
   final BorderRadius borderRadius;
   final List<BoxShadow>? shadows;
   final Border? border;
@@ -106,7 +243,7 @@ class Frosted extends StatelessWidget {
     super.key,
     required this.child,
     this.blur = 8,
-    this.color = const Color(0xD9FFFFFF),
+    this.color,
     this.borderRadius = const BorderRadius.all(Radius.circular(20)),
     this.shadows,
     this.border,
@@ -129,10 +266,10 @@ class Frosted extends StatelessWidget {
             duration: const Duration(milliseconds: 600),
             curve: Curves.easeOutCubic,
             decoration: BoxDecoration(
-              color: color,
+              color: color ?? AppColors.frosted,
               borderRadius: borderRadius,
               border: border ??
-                  Border.all(color: const Color(0x9EFFFFFF), width: 1),
+                  Border.all(color: AppColors.frostedBorder, width: 1),
             ),
             child: child,
           ),
@@ -144,41 +281,48 @@ class Frosted extends StatelessWidget {
 
 /// 全应用主题：把 toast / 抽屉 / AppBar / 按钮 / chip / slider 规格收进来，
 /// 与原型组件数值一致，避免各屏自成一套。
-ThemeData buildAppTheme() {
+///
+/// [brightness] 决定返回哪套 ThemeData（默认浅色，兼容旧调用）。
+/// 本函数不改动 [AppColors] 全局色板——MaterialApp 的 theme/darkTheme
+/// 可同时构建两套；当前生效色板由调用方按实际明暗
+/// [AppColors.applyBrightness] 后重建界面。
+ThemeData buildAppTheme({Brightness brightness = Brightness.light}) {
+  final p = brightness == Brightness.dark ? _darkPalette : _lightPalette;
   return ThemeData(
     useMaterial3: true,
-    scaffoldBackgroundColor: AppColors.bg,
+    brightness: brightness,
+    scaffoldBackgroundColor: p.bg,
     colorScheme: ColorScheme.fromSeed(
-      seedColor: AppColors.blue,
-      brightness: Brightness.light,
+      seedColor: p.blue,
+      brightness: brightness,
     ).copyWith(
-      primary: AppColors.blue,
-      surface: AppColors.cardSolid,
-      onSurface: AppColors.ink,
+      primary: p.blue,
+      surface: p.cardSolid,
+      onSurface: p.ink,
     ),
-    textTheme: const TextTheme(
+    textTheme: TextTheme(
       titleLarge: TextStyle(
           fontSize: 20,
           fontWeight: FontWeight.w600,
           letterSpacing: -0.4,
-          color: AppColors.ink),
+          color: p.ink),
       titleMedium: TextStyle(
           fontSize: 17,
           fontWeight: FontWeight.w600,
           letterSpacing: -0.34,
-          color: AppColors.ink),
+          color: p.ink),
       titleSmall: TextStyle(
           fontSize: 15,
           fontWeight: FontWeight.w600,
           letterSpacing: -0.15,
-          color: AppColors.ink),
-      bodyMedium: TextStyle(fontSize: 14, color: AppColors.ink),
-      bodySmall: TextStyle(fontSize: 12.5, color: AppColors.ink2),
-      labelSmall: TextStyle(fontSize: 11, color: AppColors.ink3),
+          color: p.ink),
+      bodyMedium: TextStyle(fontSize: 14, color: p.ink),
+      bodySmall: TextStyle(fontSize: 12.5, color: p.ink2),
+      labelSmall: TextStyle(fontSize: 11, color: p.ink3),
     ),
-    appBarTheme: const AppBarTheme(
-      backgroundColor: AppColors.bg,
-      foregroundColor: AppColors.ink,
+    appBarTheme: AppBarTheme(
+      backgroundColor: p.bg,
+      foregroundColor: p.ink,
       elevation: 0,
       scrolledUnderElevation: 0,
       centerTitle: false,
@@ -186,35 +330,35 @@ ThemeData buildAppTheme() {
         fontSize: 17,
         fontWeight: FontWeight.w600,
         letterSpacing: -0.34,
-        color: AppColors.ink,
+        color: p.ink,
       ),
     ),
     snackBarTheme: SnackBarThemeData(
       behavior: SnackBarBehavior.floating,
-      backgroundColor: const Color(0xC7FFFFFF),
-      contentTextStyle: const TextStyle(
+      backgroundColor: p.frosted,
+      contentTextStyle: TextStyle(
         fontSize: 13,
         fontWeight: FontWeight.w600,
         letterSpacing: -0.13,
-        color: AppColors.ink,
+        color: p.ink,
       ),
       shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(14),
-        side: const BorderSide(color: Color(0xA6FFFFFF)),
+        side: BorderSide(color: p.frostedBorder),
       ),
       elevation: 0,
     ),
-    bottomSheetTheme: const BottomSheetThemeData(
-      backgroundColor: Color(0xDBFFFFFF),
+    bottomSheetTheme: BottomSheetThemeData(
+      backgroundColor: p.frosted,
       surfaceTintColor: Colors.transparent,
       elevation: 0,
-      shape: RoundedRectangleBorder(
+      shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(22)),
       ),
     ),
     filledButtonTheme: FilledButtonThemeData(
       style: FilledButton.styleFrom(
-        backgroundColor: AppColors.blue,
+        backgroundColor: p.blue,
         foregroundColor: Colors.white,
         minimumSize: const Size(0, 48),
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
@@ -222,17 +366,17 @@ ThemeData buildAppTheme() {
       ),
     ),
     chipTheme: ChipThemeData(
-      backgroundColor: AppColors.fillSolid,
-      selectedColor: AppColors.blue.withValues(alpha: 0.14),
-      labelStyle: const TextStyle(fontSize: 13, color: AppColors.ink),
+      backgroundColor: p.fillSolid,
+      selectedColor: p.blue.withValues(alpha: 0.14),
+      labelStyle: TextStyle(fontSize: 13, color: p.ink),
       side: BorderSide.none,
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(99)),
     ),
     sliderTheme: SliderThemeData(
-      activeTrackColor: AppColors.blue,
-      inactiveTrackColor: AppColors.fill2,
+      activeTrackColor: p.blue,
+      inactiveTrackColor: p.fill2,
       thumbColor: Colors.white,
-      overlayColor: AppColors.blue.withValues(alpha: 0.12),
+      overlayColor: p.blue.withValues(alpha: 0.12),
       trackHeight: 3,
       thumbShape:
           const RoundSliderThumbShape(enabledThumbRadius: 9, elevation: 2),
@@ -241,21 +385,19 @@ ThemeData buildAppTheme() {
     switchTheme: SwitchThemeData(
       thumbColor: WidgetStateProperty.resolveWith(
           (s) => s.contains(WidgetState.selected) ? Colors.white : null),
-      trackColor: WidgetStateProperty.resolveWith((s) =>
-          s.contains(WidgetState.selected)
-              ? AppColors.blue
-              : const Color(0x38787880)),
+      trackColor: WidgetStateProperty.resolveWith(
+          (s) => s.contains(WidgetState.selected) ? p.blue : p.fill2),
       trackOutlineColor: const WidgetStatePropertyAll(Colors.transparent),
     ),
-    dividerTheme: const DividerThemeData(
-      color: AppColors.line,
+    dividerTheme: DividerThemeData(
+      color: p.line,
       thickness: 0.5,
       space: 1,
     ),
     inputDecorationTheme: InputDecorationTheme(
       filled: true,
-      fillColor: AppColors.fillSolid,
-      hintStyle: const TextStyle(fontSize: 13, color: AppColors.ink3),
+      fillColor: p.fillSolid,
+      hintStyle: TextStyle(fontSize: 13, color: p.ink3),
       border: OutlineInputBorder(
         borderRadius: BorderRadius.circular(12),
         borderSide: BorderSide.none,
@@ -266,8 +408,8 @@ ThemeData buildAppTheme() {
       ),
       focusedBorder: OutlineInputBorder(
         borderRadius: BorderRadius.circular(12),
-        borderSide: BorderSide(
-            color: AppColors.blue.withValues(alpha: 0.45), width: 1.5),
+        borderSide:
+            BorderSide(color: p.blue.withValues(alpha: 0.45), width: 1.5),
       ),
     ),
   );
@@ -351,21 +493,21 @@ class _TopToastState extends State<_TopToast> {
               duration: const Duration(milliseconds: 260),
               child: Frosted(
                 blur: 8,
-                color: const Color(0xF0FFFFFF),
+                color: AppColors.frosted,
                 borderRadius: BorderRadius.circular(99),
                 shadows: AppShadow.md,
                 child: Padding(
                   padding:
                       const EdgeInsets.symmetric(horizontal: 14, vertical: 9),
                   child: Row(mainAxisSize: MainAxisSize.min, children: [
-                    const Icon(Icons.check_circle,
+                    Icon(Icons.check_circle,
                         size: 17, color: AppColors.blue),
                     const SizedBox(width: 7),
                     Flexible(
                       child: Text(widget.message,
                           maxLines: 2,
                           overflow: TextOverflow.ellipsis,
-                          style: const TextStyle(
+                          style: TextStyle(
                               fontSize: 13,
                               fontWeight: FontWeight.w600,
                               letterSpacing: -0.13,
@@ -389,7 +531,7 @@ class _TopToastState extends State<_TopToast> {
                             borderRadius: BorderRadius.circular(99),
                           ),
                           child: Text(widget.actionLabel!,
-                              style: const TextStyle(
+                              style: TextStyle(
                                   fontSize: 12.5,
                                   fontWeight: FontWeight.w700,
                                   color: AppColors.blueDeep,
@@ -407,7 +549,7 @@ class _TopToastState extends State<_TopToast> {
                           borderRadius: BorderRadius.circular(99),
                         ),
                         child: Text(widget.badge!,
-                            style: const TextStyle(
+                            style: TextStyle(
                                 fontSize: 11,
                                 fontWeight: FontWeight.w600,
                                 color: AppColors.ink2,
@@ -453,7 +595,7 @@ Future<T?> showFrostedPanel<T>(
               enabled: dragToClose,
               child: Frosted(
                 blur: 6,
-                color: const Color(0xF5FFFFFF),
+                color: AppColors.frosted,
                 borderRadius: BorderRadius.circular(AppRadius.panel),
                 shadows: AppShadow.lg,
                 child: Material(
@@ -616,7 +758,7 @@ class IosSwitch extends StatelessWidget {
               width: compact ? 42 : 51,
               height: compact ? 25 : 31,
               decoration: BoxDecoration(
-                color: (value ? AppColors.blue : const Color(0xFFE3E3E8))
+                color: (value ? AppColors.blue : AppColors.fillSolid)
                     .withValues(alpha: enabled ? 1 : 0.45),
                 borderRadius: BorderRadius.circular(99),
               ),
@@ -690,7 +832,7 @@ class SettingSwitchRow extends StatelessWidget {
                   if (subtitle != null) ...[
                     const SizedBox(height: 2),
                     Text(subtitle!,
-                        style: const TextStyle(
+                        style: TextStyle(
                             fontSize: 12, height: 1.35, color: AppColors.ink2)),
                   ],
                 ],
@@ -705,11 +847,12 @@ class SettingSwitchRow extends StatelessWidget {
   }
 }
 
-/// 设置分组内分隔线（左侧内缩 16）。
-const Widget settingDivider = Padding(
-  padding: EdgeInsets.only(left: 16),
-  child: Divider(height: 0.5, thickness: 0.5, color: AppColors.separator),
-);
+/// 设置分组内分隔线（左侧内缩 16）。非 const：颜色随色板切换，
+/// 用法不变（`settingDivider`），但不能放进 const 列表。
+Widget get settingDivider => Padding(
+      padding: const EdgeInsets.only(left: 16),
+      child: Divider(height: 0.5, thickness: 0.5, color: AppColors.separator),
+    );
 
 /// 按压缩放反馈：按下 0.97 轻缩，松开弹簧回弹（顶部胶囊等小控件）。
 class Pressable extends StatefulWidget {

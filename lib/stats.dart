@@ -1,4 +1,3 @@
-import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
 
@@ -6,12 +5,12 @@ import 'drag_select.dart';
 
 import 'theme.dart';
 
-const Color _kBlue = AppColors.blue;
-const Color _kBlueDark = AppColors.blueDeep;
-const Color _kInk = AppColors.ink;
-const Color _kGray = AppColors.ink2;
-const Color _kBg = AppColors.bg;
-const Color _kCard = AppColors.fillSolid;
+Color _kBlue = AppColors.blue;
+Color _kBlueDark = AppColors.blueDeep;
+Color _kInk = AppColors.ink;
+Color _kGray = AppColors.ink2;
+Color _kBg = AppColors.bg;
+Color _kCard = AppColors.fillSolid;
 
 class GenRecord {
   final int createdAt;
@@ -175,7 +174,7 @@ class _StatsPageState extends State<StatsPage> {
           ),
           const SizedBox(height: 16),
           if (total == 0)
-            const Padding(
+            Padding(
               padding: EdgeInsets.only(top: 60),
               child: Text('这个范围还没有生成记录\n去生成第一张吧',
                   textAlign: TextAlign.center,
@@ -195,10 +194,10 @@ class _StatsPageState extends State<StatsPage> {
             ]),
             const SizedBox(height: 20),
             Text(_range == 2 ? '趋势（按周）' : '趋势（按日）',
-                style: const TextStyle(
+                style: TextStyle(
                     fontSize: 15, fontWeight: FontWeight.w600, color: _kInk)),
             const SizedBox(height: 4),
-            const Text('浅蓝为额度内，深蓝为付费',
+            Text('浅蓝为额度内，深蓝为付费',
                 style: TextStyle(fontSize: 12, color: _kGray)),
             const SizedBox(height: 10),
             LayoutBuilder(builder: (context, constraints) {
@@ -283,7 +282,7 @@ class _StatsPageState extends State<StatsPage> {
                                     ),
                                     const SizedBox(height: 4),
                                     Text(buckets[bi].$1,
-                                        style: const TextStyle(
+                                        style: TextStyle(
                                             fontSize: 8.5, color: _kGray),
                                         maxLines: 1,
                                         overflow: TextOverflow.clip),
@@ -326,7 +325,7 @@ class _StatsPageState extends State<StatsPage> {
                               child: Text(
                                 '${buckets[sel].$1} · ${buckets[sel].$2 + buckets[sel].$3} 张\n额度内 ${buckets[sel].$2} · −${buckets[sel].$4} Anlas',
                                 textAlign: TextAlign.center,
-                                style: const TextStyle(
+                                style: TextStyle(
                                     fontSize: 12,
                                     fontWeight: FontWeight.w600,
                                     color: _kInk,
@@ -345,28 +344,28 @@ class _StatsPageState extends State<StatsPage> {
                 padding: const EdgeInsets.only(top: 8),
                 child: Text(
                     '${buckets[_trendSel!].$1}：共 ${buckets[_trendSel!].$2 + buckets[_trendSel!].$3} 张 · 额度内 ${buckets[_trendSel!].$2} · 付费 ${buckets[_trendSel!].$3} · −${buckets[_trendSel!].$4} Anlas',
-                    style: const TextStyle(fontSize: 12.5, color: _kBlueDark)),
+                    style: TextStyle(fontSize: 12.5, color: _kBlueDark)),
               ),
             const SizedBox(height: 22),
-            const Text('近 12 周',
+            Text('近 12 周',
                 style: TextStyle(
                     fontSize: 15, fontWeight: FontWeight.w600, color: _kInk)),
             const SizedBox(height: 4),
-            const Text('点格子看当日', style: TextStyle(fontSize: 12, color: _kGray)),
+            Text('点格子看当日', style: TextStyle(fontSize: 12, color: _kGray)),
             const SizedBox(height: 10),
             _heatmap(dayCounts, today),
             if (_heatSel != null)
               Padding(
                 padding: const EdgeInsets.only(top: 8),
                 child: Text(_heatSel!,
-                    style: const TextStyle(fontSize: 12.5, color: _kBlueDark)),
+                    style: TextStyle(fontSize: 12.5, color: _kBlueDark)),
               ),
             const SizedBox(height: 22),
             _distSection('模型分布', modelDist, total),
             const SizedBox(height: 18),
             _distSection('功能分布', featureDist, total),
             const SizedBox(height: 22),
-            const Text('记录亮点',
+            Text('记录亮点',
                 style: TextStyle(
                     fontSize: 15, fontWeight: FontWeight.w600, color: _kInk)),
             const SizedBox(height: 10),
@@ -450,10 +449,10 @@ class _StatsPageState extends State<StatsPage> {
           ],
         ),
         child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          Text(label, style: const TextStyle(fontSize: 11.5, color: _kGray)),
+          Text(label, style: TextStyle(fontSize: 11.5, color: _kGray)),
           const SizedBox(height: 4),
           Text(value,
-              style: const TextStyle(
+              style: TextStyle(
                   fontSize: 23,
                   height: 1.3,
                   fontWeight: FontWeight.w700,
@@ -470,16 +469,16 @@ class _StatsPageState extends State<StatsPage> {
       ..sort((a, b) => b.value.compareTo(a.value));
     return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
       Text(title,
-          style: const TextStyle(
+          style: TextStyle(
               fontSize: 15, fontWeight: FontWeight.w600, color: _kInk)),
       const SizedBox(height: 10),
       for (final e in entries) ...[
         Row(children: [
           Expanded(
               child: Text(e.key,
-                  style: const TextStyle(fontSize: 13, color: _kInk))),
+                  style: TextStyle(fontSize: 13, color: _kInk))),
           Text('${e.value} · ${(e.value / total * 100).toStringAsFixed(0)}%',
-              style: const TextStyle(fontSize: 12, color: _kGray)),
+              style: TextStyle(fontSize: 12, color: _kGray)),
         ]),
         const SizedBox(height: 4),
         LinearProgressIndicator(

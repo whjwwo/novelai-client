@@ -13,11 +13,11 @@ import 'metadata_guard.dart';
 import 'save_export.dart';
 import 'theme.dart';
 
-const Color _blue = AppColors.blue;
-const Color _blueDark = AppColors.blueDeep;
-const Color _ink = AppColors.ink;
-const Color _gray = AppColors.ink2;
-const Color _card = AppColors.fillSolid;
+Color _blue = AppColors.blue;
+Color _blueDark = AppColors.blueDeep;
+Color _ink = AppColors.ink;
+Color _gray = AppColors.ink2;
+Color _card = AppColors.fillSolid;
 
 class UpscaleModel {
   final String dirName; // assets/realsr 下的模型目录名
@@ -365,14 +365,14 @@ class _UpscaleSheetState extends State<UpscaleSheet> {
                     color: _card,
                     borderRadius: BorderRadius.circular(99),
                   ),
-                  child: const Text('RealSR 本地引擎',
+                  child: Text('RealSR 本地引擎',
                       style: TextStyle(color: _gray, fontSize: 11)),
                 ),
               ]),
               if (_inW > 0) ...[
                 const SizedBox(height: 5),
                 Text('$_inW×$_inH → $outW×$outH',
-                    style: const TextStyle(
+                    style: TextStyle(
                         color: _blueDark,
                         fontSize: 12,
                         fontFeatures: [FontFeature.tabularFigures()])),
@@ -385,7 +385,7 @@ class _UpscaleSheetState extends State<UpscaleSheet> {
                     color: _card,
                     borderRadius: BorderRadius.circular(14),
                   ),
-                  child: const Text(
+                  child: Text(
                     '当前设备不支持本地超分（需要 arm64 设备）。',
                     style: TextStyle(color: _gray, fontSize: 13.5),
                   ),
@@ -398,7 +398,7 @@ class _UpscaleSheetState extends State<UpscaleSheet> {
                   aspectRatio: _inH > 0 ? _inW / _inH : 832 / 1216,
                 ),
                 const SizedBox(height: 8),
-                const Text('左右拖动分割线查看细节差异',
+                Text('左右拖动分割线查看细节差异',
                     style: TextStyle(color: _gray, fontSize: 12.5)),
                 if (_check != null) ...[
                   const SizedBox(height: 10),
@@ -451,7 +451,7 @@ class _UpscaleSheetState extends State<UpscaleSheet> {
                                     showTopToast(context, c.summary);
                                   }
                                 },
-                                child: const Text('重试擦除',
+                                child: Text('重试擦除',
                                     style: TextStyle(
                                         color: _blueDark,
                                         fontSize: 13,
@@ -461,7 +461,7 @@ class _UpscaleSheetState extends State<UpscaleSheet> {
                           const SizedBox(height: 4),
                           for (final item in _check!.items)
                             Text('· $item',
-                                style: const TextStyle(
+                                style: TextStyle(
                                     color: _gray, fontSize: 11.5, height: 1.4)),
                         ]),
                   ),
@@ -487,7 +487,7 @@ class _UpscaleSheetState extends State<UpscaleSheet> {
                   if (SettingsStore.instance.settings.exportFormat != 'png')
                     Expanded(
                       child: Row(children: [
-                        const Text('质量',
+                        Text('质量',
                             style: TextStyle(color: _gray, fontSize: 12.5)),
                         Expanded(
                           child: Slider(
@@ -506,7 +506,7 @@ class _UpscaleSheetState extends State<UpscaleSheet> {
                           ),
                         ),
                         Text('${SettingsStore.instance.settings.exportQuality}',
-                            style: const TextStyle(
+                            style: TextStyle(
                                 color: _blueDark, fontSize: 12.5)),
                       ]),
                     ),
@@ -569,7 +569,7 @@ class _UpscaleSheetState extends State<UpscaleSheet> {
                   child: const Text('完成'),
                 ),
               ] else ...[
-                const Text('模型',
+                Text('模型',
                     style: TextStyle(
                         fontSize: 13,
                         fontWeight: FontWeight.w600,
@@ -592,7 +592,7 @@ class _UpscaleSheetState extends State<UpscaleSheet> {
                 ),
                 const SizedBox(height: 14),
                 Row(children: [
-                  const Text('倍数',
+                  Text('倍数',
                       style: TextStyle(
                           fontSize: 13,
                           fontWeight: FontWeight.w600,
@@ -763,7 +763,7 @@ class _UpscaleSheetState extends State<UpscaleSheet> {
                       _percent >= 0
                           ? '$_stage · ${(_percent * 100).toStringAsFixed(0)}%'
                           : '$_stage中…（引擎未报告百分比）',
-                      style: const TextStyle(color: _gray, fontSize: 12.5),
+                      style: TextStyle(color: _gray, fontSize: 12.5),
                     ),
                   ),
                   const SizedBox(height: 12),
