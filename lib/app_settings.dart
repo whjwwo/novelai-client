@@ -182,6 +182,18 @@ class AppSettings {
   /// 主题模式：0 跟随系统 / 1 浅色 / 2 深色（默认 0）。
   int themeMode;
 
+  /// AI 助手接口 Base URL（OpenAI 兼容，用户自配；密钥走安全存储）。
+  String aiBaseUrl;
+
+  /// AI 助手模型名。
+  String aiModel;
+
+  /// AI 助手思考强度：off / low / medium / high。
+  String aiThinking;
+
+  /// AI 助手是否附带自然语言（nl）段。
+  bool aiUseNl;
+
 
   AppSettings({
     this.cancelMode = CancelMode.tap,
@@ -233,6 +245,10 @@ class AppSettings {
     this.customApiBase = '',
     this.dotsWindow = 5,
     this.themeMode = 0,
+    this.aiBaseUrl = '',
+    this.aiModel = '',
+    this.aiThinking = 'medium',
+    this.aiUseNl = true,
   });
 
   AppSettings copyWith({
@@ -285,6 +301,10 @@ class AppSettings {
     String? customApiBase,
     int? dotsWindow,
     int? themeMode,
+    String? aiBaseUrl,
+    String? aiModel,
+    String? aiThinking,
+    bool? aiUseNl,
   }) {
     return AppSettings(
       cancelMode: cancelMode ?? this.cancelMode,
@@ -337,6 +357,10 @@ class AppSettings {
       customApiBase: customApiBase ?? this.customApiBase,
       dotsWindow: dotsWindow ?? this.dotsWindow,
       themeMode: themeMode ?? this.themeMode,
+      aiBaseUrl: aiBaseUrl ?? this.aiBaseUrl,
+      aiModel: aiModel ?? this.aiModel,
+      aiThinking: aiThinking ?? this.aiThinking,
+      aiUseNl: aiUseNl ?? this.aiUseNl,
     );
   }
 
@@ -390,6 +414,10 @@ class AppSettings {
         'customApiBase': customApiBase,
         'dotsWindow': dotsWindow,
         'themeMode': themeMode,
+        'aiBaseUrl': aiBaseUrl,
+        'aiModel': aiModel,
+        'aiThinking': aiThinking,
+        'aiUseNl': aiUseNl,
         'schemaVersion': SettingsStore.schemaVersion,
       };
 
@@ -521,6 +549,14 @@ class AppSettings {
       themeMode: const [0, 1, 2].contains(_parseInt(json['themeMode']))
           ? _parseInt(json['themeMode'])!
           : defaults.themeMode,
+      aiBaseUrl:
+          json['aiBaseUrl'] is String ? json['aiBaseUrl'] as String : '',
+      aiModel: json['aiModel'] is String ? json['aiModel'] as String : '',
+      aiThinking:
+          const ['off', 'low', 'medium', 'high'].contains(json['aiThinking'])
+              ? json['aiThinking'] as String
+              : defaults.aiThinking,
+      aiUseNl: _parseBool(json['aiUseNl']) ?? defaults.aiUseNl,
     );
   }
 

@@ -16,6 +16,7 @@ import 'package:path_provider/path_provider.dart';
 import 'package:share_plus/share_plus.dart';
 
 import 'accounts.dart';
+import 'ai_assistant.dart';
 import 'artist_tray.dart';
 import 'background_gen.dart';
 import 'booru.dart';
@@ -3467,6 +3468,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
       ),
       (Icons.brush_outlined, '局部重绘', () => _openInpaint(_currentImage)),
       (Icons.bookmark_outline, '提示词预设', _openPresets),
+      (Icons.auto_awesome_outlined, 'AI 助手', _openAiAssistant),
     ];
     return Positioned.fill(
       child: GestureDetector(
@@ -5131,6 +5133,30 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
       ),
     );
     if (mounted) setState(() {});
+  }
+
+  void _openAiAssistant() {
+    Navigator.of(context).push(MaterialPageRoute(
+      builder: (_) => AiAssistantPage(onApply: _applyAiCard),
+    ));
+  }
+
+  /// AI 助手卡片填入现有生成流程：Base→正面，负面→UC，角色→分栏。
+  void _applyAiCard(AiPromptCard card, bool generate) {
+    setState(() {
+      if (card.fillPrompt.trim().isNotEmpty) _prompt.text = card.fillPrompt;
+      if (card.negative.trim().isNotEmpty) _uc.text = card.negative;
+      if (card.characters.isNotEmpty) {
+        _setCharacters(card.toCharSlots(_settings.aiUseNl));
+      }
+      _slotStart = -1;
+      _slotEnd = -1;
+      _slotText = '';
+      _syncSlotHighlight();
+    });
+    _saveIndex();
+    _toast(generate ? '已填入，开始生成' : '已填入提示词');
+    if (generate) _generate();
   }
 
   void _openPresets() {
