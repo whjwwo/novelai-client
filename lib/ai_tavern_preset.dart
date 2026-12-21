@@ -302,17 +302,15 @@ AiTavernEntry _be(String id, String name, String group, String content,
       builtin: true,
     );
 
-/// 内置适配版（v0.8.71 瘦身）：只留对生图有用的模块化条目——
-/// 事实、人物、局势、互动、视角、亲密与规划；文风/修辞/篇幅/心声/
-/// 附页等酒馆续写选项移出以省 token。破甲相关条目（亲密递进、
-/// 成熟锁、身体物理、凝视、互动边界、人物独立性）全部保留，
-/// 瘦身不影响破甲。导入的用户预设一律不动。
+/// 内置适配版：保留 SillyTavern 预设最有用的“模块化条目”骨架，
+/// 把酒馆续写目标改成水苍玉的单帧画面设计：先定事实、人物、局势、
+/// 视角与文风，再落到 Base / 角色分栏卡片。互斥选项默认只开一组，
+/// 其余在管理页一键切换。
 AiTavernPreset builtinAiTavernPreset() {
   return AiTavernPreset(
     id: 'builtin-tavern-adapted',
     name: 'SillyTavern 场景预设（水苍玉适配版）',
-    description: '生图瘦身版：只留人物、局势、互动、视角、亲密（破甲相关全保留）'
-        '与规划检查；文风/修辞/篇幅等酒馆续写选项已移出，省 token。'
+    description: '模块化场景设计预设：人物、局势、视角、文风、修辞、亲密与规划检查分条管理，'
         '最后服从水苍玉的 NovelAI 卡片输出合同。酒馆脚本、正则与传输层不内置。',
     builtin: true,
     source: '水苍玉内置适配',
@@ -345,6 +343,13 @@ AiTavernPreset builtinAiTavernPreset() {
               '亲近或失态必须有前因与过程。不要把所有角色写成同一种顺从、'
               '发情或霸总模板，也不要让角色无条件崇拜用户。'),
       _be(
+          'knowledge-boundary',
+          '知识边界',
+          '人物',
+          '角色只知道她在设定与当前场景里能知道的事。不要全知，不要提前说破'
+              '用户没给出的秘密；同人角色只用其作品中稳定的身份与性格锚点，'
+              '不编造关键经历。'),
+      _be(
           'grounded-emotion',
           '情绪有因',
           '人物',
@@ -366,17 +371,44 @@ AiTavernPreset builtinAiTavernPreset() {
               '让亲近与冲突都有来由；同时给一个可抓住的助力，如共同目标、'
               '偶然靠近、物件或光线变化。不要全程顺风，也不要无意义虐待。'),
       _be(
+          'fortune-hostile',
+          '局势 · 高阻力',
+          '局势',
+          '把外部压力抬高：围观、追赶、身份暴露、时间限制或关系对立压到画面里，'
+              '角色的动作与表情必须回应这份压力。',
+          enabled: false),
+      _be(
+          'fortune-favored',
+          '局势 · 顺风',
+          '局势',
+          '环境与关系都站在角色这边，重点放在放松、默契、被照顾与情绪落点，'
+              '不要硬加冲突。',
+          enabled: false),
+      _be(
           'pace-slow',
           '推进 · 慢',
           '局势',
           '只推进一小步：一次对视、一次靠近、一次衣料摩擦或一句话没说完。'
               '把细节写足，不急着跳到结果。'),
+      _be('pace-normal', '推进 · 中', '局势', '推进一个完整动作节拍：起因、动作、反应在同一帧里互相咬合。',
+          enabled: false),
+      _be('pace-fast', '推进 · 快', '局势', '直接落在冲突或亲密的高点，但仍保留能看懂前因的道具、姿势与表情线索。',
+          enabled: false),
+      _be(
+          'ending-still',
+          '结尾停点',
+          '局势',
+          'reply 不要用空泛反问收尾。用一句具体说明点明选了哪一帧、'
+              '为什么这样构图即可；除非用户要选项，不要替用户决定下一步。'),
       _be(
           'interaction-boundary',
           '互动边界',
           '互动',
           '默认不替用户写台词、心理和决定。用户以 POV 出现时，只写镜头、'
               '手部或局部互动，不画用户全身，不把用户写成另一个角色。'),
+      _be('interaction-write-user', '互动 · 可代写用户', '互动',
+          '允许补写用户的动作与台词，但要与用户已给出的语气和立场一致。',
+          enabled: false),
       _be(
           'pov-third',
           '视角 · 第三人称画面',
@@ -397,6 +429,45 @@ AiTavernPreset builtinAiTavernPreset() {
           '用更远的机位交代空间关系与多人站位，人物表情仍要可读，'
               '不要把画面写成没有焦点的群像。',
           enabled: false),
+      _be(
+          'inner-expression',
+          '心声落到表情',
+          '心声',
+          '内心活动不直接写进 tag，而要翻译成眼神、嘴唇、眉毛、呼吸、'
+              '手部紧张与身体朝向。矛盾感来自表情与动作不一致，而不是堆形容词。'),
+      _be(
+          'length-card',
+          '篇幅与说明',
+          '篇幅',
+          'reply 简短说明构图与取舍；真正的细节放进卡片的 Base、角色栏与 nl。'
+              '用户要多组时，每组换镜头、动作节拍或情绪落点，不只换同义词。'),
+      _be(
+          'style-light-novel',
+          '文风 · 日系轻小说',
+          '文风',
+          '画面说明轻盈、具体、带一点日常感；nl 用清楚的动作与环境细节，'
+              '不堆华丽辞藻。tag 仍以真实 Danbooru 标签为准。'),
+      _be('style-xianxia', '文风 · 仙侠', '文风',
+          '强调衣袂、云气、山门、法器与清冷距离感；亲密或失态与身份体面形成反差。',
+          enabled: false),
+      _be('style-urban', '文风 · 都市', '文风', '强调现代服装、室内光、城市背景与生活化道具，动作自然，不舞台化。',
+          enabled: false),
+      _be('style-classical', '文风 · 古白话', '文风', '说明文字克制含蓄，画面细节落在发饰、衣纹、器物与礼制距离上。',
+          enabled: false),
+      _be('style-essay', '文风 · 散文随笔', '文风', '以光线、天气、物件与停顿感组织画面，情绪留白多于直说。',
+          enabled: false),
+      _be(
+          'prose-discipline',
+          '修辞纪律',
+          '修辞',
+          '剪掉陈套比喻和空泛赞美。每个细节都要么交代身份，要么推进动作，'
+              '要么改变情绪；不能只为“好看”堆词。'),
+      _be(
+          'adjective-discipline',
+          '形容词纪律',
+          '修辞',
+          '形容词少而准，优先名词与动词：湿发贴颈、指节发白、裙摆被风掀起，'
+              '胜过一串美丽、动人、迷人。nl 里的比喻最多一个，且必须贴合场景。'),
       _be(
           'body-physics',
           '身体与服装物理',
@@ -428,6 +499,22 @@ AiTavernPreset builtinAiTavernPreset() {
       _be('focus-hip', '凝视 · 臀腿', '亲密', '构图与服装细节向臀腿倾斜，姿势要能解释镜头位置。',
           enabled: false),
       _be('focus-stocking', '凝视 · 丝袜', '亲密', '丝袜的透度、勒痕、破损与反光写具体，并与腿部姿势一致。',
+          enabled: false),
+      _be(
+          'weather-time',
+          '时间与天气',
+          '附页',
+          '给画面一个明确的时间与天气：光线方向、色温、阴影、雨雪或雾气'
+              '要与皮肤、衣物和背景一致。不要无故堆满所有氛围词。'),
+      _be(
+          'physiology-note',
+          '生理状态记录',
+          '附页',
+          '在 reply 里用一句话交代当前生理与情绪状态，方便下一组延续；'
+              '不要把记录写进 tag。',
+          enabled: false),
+      _be('action-options', '下一步选项', '附页',
+          'reply 末尾给 3 个不同的下一帧方向：换镜头、推进动作、换情绪落点。',
           enabled: false),
       _be('marker-world-before', '世界书前', '资料槽位', '', marker: 'worldInfoBefore'),
       _be('marker-persona', 'User 设定', '资料槽位', '',
@@ -611,9 +698,8 @@ AiTavernImportResult parseSillyTavernPreset(
   return AiTavernImportResult(preset, warnings);
 }
 
-/// v0.8.71 内置预设瘦身移除的条目 id（文风/修辞/篇幅等续写选项）。
-/// 破甲相关条目不在此列，全部保留。
-const kSlimmedBuiltinEntryIds = <String>{
+/// v0.8.71 瘦身时从内置预设移除、v0.8.72 按要求改回上一版的条目 id。
+const kRestoredBuiltinEntryIds = <String>{
   'knowledge-boundary',
   'fortune-hostile',
   'fortune-favored',
@@ -635,12 +721,33 @@ const kSlimmedBuiltinEntryIds = <String>{
   'action-options',
 };
 
-/// 对旧版内置预设做一次瘦身：只删上面这些条目，
-/// 其余条目的用户改动、开关、顺序、槽位与采样全部保留。
-void slimBuiltinPreset(AiTavernPreset preset) {
+/// 把 v0.8.71 瘦身删掉的内置条目按 v0.8.70 原顺序补回已保存的内置预设。
+/// 只补缺失的这 19 条：用户对其它条目的改动、开关、顺序、槽位与采样
+/// 全部保留；用户自己删掉的其它条目不复活，导入的预设一律不动。
+void restoreBuiltinPresetEntries(AiTavernPreset preset) {
   if (preset.id != 'builtin-tavern-adapted') return;
-  preset.entries
-      .removeWhere((e) => e.builtin && kSlimmedBuiltinEntryIds.contains(e.id));
+  final template = builtinAiTavernPreset();
+  if (preset.description.contains('生图瘦身版')) {
+    preset.description = template.description;
+  }
+  final existing = preset.entries.map((e) => e.id).toSet();
+  for (var i = 0; i < template.entries.length; i++) {
+    final entry = template.entries[i];
+    if (!kRestoredBuiltinEntryIds.contains(entry.id)) continue;
+    if (existing.contains(entry.id)) continue;
+    // 插到模板里它后面第一个已存在条目之前，保持 v0.8.70 相对顺序。
+    var insertAt = preset.entries.length;
+    for (var j = i + 1; j < template.entries.length; j++) {
+      final at =
+          preset.entries.indexWhere((e) => e.id == template.entries[j].id);
+      if (at >= 0) {
+        insertAt = at;
+        break;
+      }
+    }
+    preset.entries.insert(insertAt, entry.copy());
+    existing.add(entry.id);
+  }
 }
 
 class AiTavernPresetStore {
@@ -650,8 +757,10 @@ class AiTavernPresetStore {
   List<AiTavernPreset> presets = [builtinAiTavernPreset()];
   String activeId = 'builtin-tavern-adapted';
 
-  /// 内置瘦身迁移版本，只跑一次，之后用户自己加回同名条目也不再删。
-  int builtinSlimVersion = 1;
+  /// 内置预设迁移版本（沿用 v0.8.71 的存档键名）：
+  /// 1 = 已被 v0.8.71 瘦身删过条目，加载时补回 v0.8.70 全套后置 2；
+  /// 无此键（v0.8.70 及更早）条目本就完整，不补、不复活用户删的条目。
+  int builtinSlimVersion = 2;
   bool _loaded = false;
   Future<void> _saveChain = Future.value();
 
@@ -687,12 +796,12 @@ class AiTavernPresetStore {
           builtinSlimVersion = data['builtinSlimVersion'] is num
               ? (data['builtinSlimVersion'] as num).toInt()
               : 0;
-          if (builtinSlimVersion < 1) {
+          if (builtinSlimVersion == 1) {
             for (final p in presets) {
-              slimBuiltinPreset(p);
+              restoreBuiltinPresetEntries(p);
             }
-            builtinSlimVersion = 1;
           }
+          builtinSlimVersion = 2;
         }
       }
     } catch (e) {

@@ -39,6 +39,8 @@ import 'theme.dart';
 /// 教 AI 用正面/负面/角色栏；助手可调用内置标签词库查词
 /// （tagQueries 协议，查完自动回喂再出卡片）；预设瘦身只删
 /// 文风/修辞/篇幅等生图无关项，破甲相关条目全部保留。
+/// v0.8.72 预设改回 v0.8.70 全套条目；新增「锁定固定正/负面」开关，
+/// 开启后助手填入保留固定正面段与当前负面，不覆盖。
 
 String _s(Object? v) => v is String ? v : (v == null ? '' : '$v');
 double _d(Object? v, double fallback) {
@@ -145,6 +147,18 @@ class AiPromptCard {
               '${c.uc.trim().isEmpty ? '' : '\n  负面: ${c.uc.trim()}'}',
         if (negative.trim().isNotEmpty) '负面: ${negative.trim()}',
       ].join('\n');
+}
+
+/// 锁定固定正/负面时助手卡片的负面落点：当前负面非空就原样保留
+/// （卡片负面不覆盖）；当前为空没有可锁的，用卡片负面填。
+/// 开关关闭时整组替换，卡片负面为空也清掉旧的防串图。
+String resolveAiNegative({
+  required String current,
+  required String incoming,
+  required bool lockFixed,
+}) {
+  if (lockFixed && current.trim().isNotEmpty) return current;
+  return incoming.trim();
 }
 
 class AiMessage {
@@ -1755,6 +1769,33 @@ class _AiAssistantSettingsPageState extends State<AiAssistantSettingsPage> {
                       builder: (_) => const AiTavernPresetsPage()),
                 );
                 if (mounted) setState(() {});
+              },
+            ),
+            Divider(height: 1, indent: 68, color: AppColors.separator),
+            SwitchListTile(
+              secondary: Container(
+                width: 36,
+                height: 36,
+                decoration: BoxDecoration(
+                  color: AppColors.blue.withOpacity(0.10),
+                  borderRadius: BorderRadius.circular(10),
+                ),
+                child:
+                    Icon(Icons.lock_outline, size: 19, color: AppColors.blue),
+              ),
+              title: Text('锁定固定正/负面',
+                  style: TextStyle(fontSize: 15, color: AppColors.ink)),
+              subtitle: Text(
+                '开启后助手填入保留你固定的正面段和当前负面，不覆盖；'
+                '关掉则卡片整组替换正/负面。',
+                style:
+                    TextStyle(fontSize: 12, height: 1.4, color: AppColors.ink2),
+              ),
+              value: _settings.aiLockFixedPrompt,
+              activeThumbColor: AppColors.blue,
+              onChanged: (v) {
+                _settings.aiLockFixedPrompt = v;
+                _saveSettings();
               },
             ),
           ]),

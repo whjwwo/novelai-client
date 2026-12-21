@@ -203,6 +203,9 @@ class AppSettings {
   /// AI 助手可调用内置标签词库查词（不确定标签时先查再写）。
   bool aiTagLookup;
 
+  /// 锁定固定正/负面：开启后助手填入保留固定正面段与当前负面，不覆盖。
+  bool aiLockFixedPrompt;
+
   AppSettings({
     this.cancelMode = CancelMode.tap,
     this.autoCollapseSheet = false,
@@ -260,6 +263,7 @@ class AppSettings {
     this.aiStream = true,
     this.aiTemperature = 0.8,
     this.aiTagLookup = true,
+    this.aiLockFixedPrompt = true,
   });
 
   AppSettings copyWith({
@@ -319,6 +323,7 @@ class AppSettings {
     bool? aiStream,
     double? aiTemperature,
     bool? aiTagLookup,
+    bool? aiLockFixedPrompt,
   }) {
     return AppSettings(
       cancelMode: cancelMode ?? this.cancelMode,
@@ -378,6 +383,7 @@ class AppSettings {
       aiStream: aiStream ?? this.aiStream,
       aiTemperature: aiTemperature ?? this.aiTemperature,
       aiTagLookup: aiTagLookup ?? this.aiTagLookup,
+      aiLockFixedPrompt: aiLockFixedPrompt ?? this.aiLockFixedPrompt,
     );
   }
 
@@ -438,6 +444,7 @@ class AppSettings {
         'aiStream': aiStream,
         'aiTemperature': aiTemperature,
         'aiTagLookup': aiTagLookup,
+        'aiLockFixedPrompt': aiLockFixedPrompt,
         'schemaVersion': SettingsStore.schemaVersion,
       };
 
@@ -587,6 +594,8 @@ class AppSettings {
           (_parseDouble(json['aiTemperature']) ?? defaults.aiTemperature)
               .clamp(0.0, 1.5),
       aiTagLookup: _parseBool(json['aiTagLookup']) ?? defaults.aiTagLookup,
+      aiLockFixedPrompt:
+          _parseBool(json['aiLockFixedPrompt']) ?? defaults.aiLockFixedPrompt,
     );
   }
 

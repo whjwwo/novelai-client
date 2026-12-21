@@ -5129,6 +5129,9 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
       if (_uc.text.trim().isNotEmpty) '负面: ${clip(_uc.text.trim())}',
       if (_charPromptText.trim().isNotEmpty)
         '角色分栏: ${clip(_charPromptText.trim())}',
+      if (_settings.aiLockFixedPrompt)
+        '锁定固定正/负面已开启：用户固定的正面段与当前负面填入时保留不覆盖，'
+            '卡片里不要重复或改写它们，只写其余构图与角色部分。',
     ].join('\n');
     Navigator.of(context).push(MaterialPageRoute(
       builder: (_) =>
@@ -5137,13 +5140,24 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
   }
 
   /// AI 助手卡片填入现有生成流程：Base→正面，负面→UC，角色→分栏。
-  /// 卡片是完整一组：负面/角色为空也清掉旧的，避免上一组残留串图；
+  /// 锁定固定正/负面开启（默认）时：正面走固定段合并（固定段保留在最前，
+  /// 只替换非固定部分），当前负面非空则原样保留、卡片负面不覆盖；
+  /// 关闭时卡片是完整一组整组替换，负面/角色为空也清掉旧的防串图。
   /// nl 开关关时正面不带自然语言。生成仍是单张顺序走 _generate。
   void _applyAiCard(AiPromptCard card, bool generate) {
+    final lock = _settings.aiLockFixedPrompt;
     setState(() {
       final fill = card.fillPromptFor(_settings.aiUseNl);
-      if (fill.trim().isNotEmpty) _prompt.text = fill;
-      _uc.text = card.negative.trim();
+      if (fill.trim().isNotEmpty) {
+        if (lock) {
+          _applyExternalPrompt(fill);
+        } else {
+          _prompt.text = fill;
+          _syncFixedHighlight();
+        }
+      }
+      _uc.text = resolveAiNegative(
+          current: _uc.text, incoming: card.negative, lockFixed: lock);
       _setCharacters(card.characters.isEmpty
           ? [CharSlotData()]
           : card.toCharSlots(_settings.aiUseNl));

@@ -208,13 +208,33 @@ void main() {
     expect(back.messages.first.error, isTrue);
   });
 
+  test('锁定固定正/负面：负面保留不覆盖', () {
+    // 锁定开 + 当前负面非空：原样保留，卡片负面不覆盖。
+    expect(
+        resolveAiNegative(
+            current: 'my fixed uc', incoming: 'card uc', lockFixed: true),
+        'my fixed uc');
+    // 锁定开 + 当前为空：没可锁的，用卡片负面。
+    expect(
+        resolveAiNegative(current: '  ', incoming: 'card uc', lockFixed: true),
+        'card uc');
+    // 锁定关：整组替换，卡片为空清掉旧的。
+    expect(
+        resolveAiNegative(
+            current: 'old uc', incoming: 'card uc', lockFixed: false),
+        'card uc');
+    expect(resolveAiNegative(current: 'old uc', incoming: '', lockFixed: false),
+        '');
+  });
+
   test('内置 SillyTavern 适配预设条目与槽位', () {
     final preset = builtinAiTavernPreset();
     expect(preset.builtin, isTrue);
     expect(preset.entries.length, greaterThan(20));
-    // 瘦身：文风/修辞/篇幅移出，破甲相关保留。
+    // v0.8.72 改回 v0.8.70 预设：文风/修辞/篇幅等全套条目都在，
+    // 破甲相关同样保留。
     final ids = preset.entries.map((e) => e.id).toSet();
-    expect(ids.intersection(kSlimmedBuiltinEntryIds), isEmpty);
+    expect(ids, containsAll(kRestoredBuiltinEntryIds));
     expect(
         ids,
         containsAll([
@@ -223,12 +243,24 @@ void main() {
           'body-physics',
           'interaction-boundary'
         ]));
-    final old = builtinAiTavernPreset();
-    old.entries.add(AiTavernEntry(
-        id: 'style-xianxia', name: '文风', group: '文风', builtin: true));
-    slimBuiltinPreset(old);
-    expect(old.entries.any((e) => e.id == 'style-xianxia'), isFalse);
-    expect(old.entries.any((e) => e.id == 'intimacy-progression'), isTrue);
+    // v0.8.71 瘦身过的已保存预设：补回缺失条目且恢复原顺序，
+    // 用户改动与自己删掉的其它条目不受影响。
+    final slimmed = builtinAiTavernPreset();
+    slimmed.entries.removeWhere(
+        (e) => kRestoredBuiltinEntryIds.contains(e.id) || e.id == 'grooming');
+    slimmed.entries.first.content = '用户改过的内容';
+    restoreBuiltinPresetEntries(slimmed);
+    expect(slimmed.entries.map((e) => e.id).toSet(),
+        containsAll(kRestoredBuiltinEntryIds));
+    expect(slimmed.entries.any((e) => e.id == 'grooming'), isFalse);
+    expect(slimmed.entries.first.content, '用户改过的内容');
+    expect(
+        slimmed.entries.map((e) => e.id).toList(),
+        builtinAiTavernPreset()
+            .entries
+            .map((e) => e.id)
+            .where((id) => id != 'grooming')
+            .toList());
     expect(preset.entries.any((e) => e.marker == 'chatHistory'), isTrue);
     final built = buildAiTavernMessages(preset);
     expect(built.pre, isNotEmpty);
