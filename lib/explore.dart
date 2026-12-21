@@ -370,6 +370,18 @@ _MasonryWindow masonryWindow(List<BooruPost> posts, int start, int end,
   return _MasonryWindow(cols, top);
 }
 
+
+/// 随机去重：过滤已展示过的 ID（seen）与当前列表已有 ID（exclude），
+/// 批内重复也一并去掉。双站 seen 分开维护，互不影响。
+List<BooruPost> freshRandomPosts(
+    List<BooruPost> posts, Set<int> seen, Set<int> exclude) {
+  final batch = <int>{};
+  return posts
+      .where((e) =>
+          !seen.contains(e.id) && !exclude.contains(e.id) && batch.add(e.id))
+      .toList();
+}
+
 /// 灵感图库会话快照：画师速测回生图界面后，凭它回到原作品位置
 /// （来源/搜索/分级/排序/列表/滚动/详情下标全保留）。
 class ExploreSession {
@@ -465,6 +477,13 @@ class _ExplorePageState extends State<ExplorePage> {
   bool _suggDismissed = false; // 点×关闭本次补全，继续输入重新出现
   // 双站搜索状态独立保存，切换不串
   final Map<String, String> _queryBySource = {'danbooru': '', 'gelbooru': ''};
+  // 随机去重已见池：双站分开，按 查询+分级 签名，换查询自动重置；
+  // 刷新/翻页过滤已展示 ID，补抓新一批，池子耗尽才清空重来
+  final Map<String, Set<int>> _randomSeen = {
+    'danbooru': <int>{},
+    'gelbooru': <int>{},
+  };
+  final Map<String, String> _randomSig = {};
 
   static const _metaPrefixes = [
     'rating:', 'order:', 'sort:', 'score:', 'id:', 'date:', 'age:',
@@ -1324,6 +1343,47 @@ class _ExplorePageState extends State<ExplorePage> {
     }
   }
 
+
+  Set<int> _seenPool() {
+    final sig = '$_ratingMax|$_effectiveQuery';
+    if (_randomSig[_source] != sig) {
+      _randomSig[_source] = sig;
+      _randomSeen[_source]!.clear();
+    }
+    return _randomSeen[_source]!;
+  }
+
+  void _recordSeen(Iterable<BooruPost> posts) {
+    final seen = _seenPool();
+    seen.addAll(posts.map((e) => e.id));
+    // 上限防无限增长：超 4000 丢最旧一半（Set 保插入序）
+    if (seen.length > 4000) {
+      seen.removeAll(seen.take(2000).toList());
+    }
+  }
+
+  /// 随机抓一批未见过的：过滤后不够就补抓（最多 4 批），
+  /// 全是已见说明池子耗尽，清空已见池（保留当前列表排除）重抓一批。
+  Future<List<BooruPost>> _fetchRandomFresh(Set<int> exclude) async {
+    final seen = _seenPool();
+    final collected = <BooruPost>[];
+    for (var i = 0; i < 4 && collected.length < 24; i++) {
+      final posts = await _fetch(1);
+      if (posts.isEmpty) break;
+      final fresh = freshRandomPosts(posts, seen,
+          {...exclude, ...collected.map((e) => e.id)});
+      collected.addAll(fresh);
+      if (fresh.isEmpty) break;
+    }
+    if (collected.isEmpty && seen.isNotEmpty) {
+      seen.clear();
+      final posts = await _fetch(1);
+      collected.addAll(freshRandomPosts(posts, seen, exclude));
+    }
+    _recordSeen(collected);
+    return collected;
+  }
+
   Future<void> _refresh() async {
     if (_source == 'gelbooru' && !_loggedInFor('gelbooru')) {
       setState(() {
@@ -1342,7 +1402,10 @@ class _ExplorePageState extends State<ExplorePage> {
       _renderStart = 0;
     });
     try {
-      final posts = await _fetch(1);
+      final posts = _sort == 'random'
+          ? await _fetchRandomFresh(const {})
+          : await _fetch(1);
+      if (_sort != 'random') _recordSeen(posts);
       if (mounted) {
         setState(() {
           _posts = posts;
@@ -1363,7 +1426,10 @@ class _ExplorePageState extends State<ExplorePage> {
     if (_loading || _loadingMore || _posts.isEmpty || _offlineEnd) return;
     setState(() => _loadingMore = true);
     try {
-      final more = await _fetch(_page + 1, cacheOnly: _offlineCache);
+      final more = _sort == 'random' && !_offlineCache
+          ? await _fetchRandomFresh(_posts.map((p) => p.id).toSet())
+          : await _fetch(_page + 1, cacheOnly: _offlineCache);
+      if (_sort != 'random') _recordSeen(more);
       if (mounted) {
         setState(() {
           _page++;
