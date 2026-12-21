@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:novelai_client/update_check.dart';
 
@@ -36,10 +38,16 @@ void main() {
   });
 
   group('kAppVersion', () {
-    test('未注入 APP_VERSION 时为 pubspec 同步的默认值', () {
-      // CI 用 --dart-define=APP_VERSION=x.y.z 注入时此断言应随版本更新；
-      // 本地 flutter test 不带 define，测的是 defaultValue。
-      expect(kAppVersion, '0.8.57');
+    test('与 pubspec.yaml 版本一致（不写死，随版本走）', () {
+      // CI 注入 --dart-define=APP_VERSION 时 kAppVersion 即注入值；
+      // 未注入时为 defaultValue。两种情况都应等于 pubspec 的 x.y.z。
+      final pubspec = File('pubspec.yaml').readAsStringSync();
+      final match =
+          RegExp(r'^version:\s*([0-9]+\.[0-9]+\.[0-9]+)', multiLine: true)
+              .firstMatch(pubspec);
+      expect(match, isNotNull, reason: 'pubspec.yaml 应有 version: x.y.z');
+      expect(kAppVersion, match!.group(1));
+      expect(kAppVersion, matches(RegExp(r'^\d+\.\d+\.\d+$')));
     });
   });
 
