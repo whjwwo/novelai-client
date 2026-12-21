@@ -161,15 +161,27 @@ class CodexManager {
   }
 
   /// 按标题 / 分类 / 提示词包含匹配（不区分大小写）。空查询返回空。
+  // 小写字段缓存（v0.8.60）：条目列表换新才重建，补全每键不再
+  // 对全部条目逐字段 toLowerCase。
+  List<CodexEntry>? _lowerFor;
+  List<(String, String, String)> _lower = const [];
+
   List<CodexEntry> search(String query, {int limit = 100}) {
     final q = query.trim().toLowerCase();
     if (q.isEmpty) return const <CodexEntry>[];
+    if (!identical(_lowerFor, _entries)) {
+      _lowerFor = _entries;
+      _lower = [
+        for (final e in _entries)
+          (e.title.toLowerCase(), e.category.toLowerCase(),
+              e.prompt.toLowerCase())
+      ];
+    }
     final out = <CodexEntry>[];
-    for (final e in _entries) {
-      if (e.title.toLowerCase().contains(q) ||
-          e.category.toLowerCase().contains(q) ||
-          e.prompt.toLowerCase().contains(q)) {
-        out.add(e);
+    for (var i = 0; i < _entries.length; i++) {
+      final l = _lower[i];
+      if (l.$1.contains(q) || l.$2.contains(q) || l.$3.contains(q)) {
+        out.add(_entries[i]);
         if (out.length >= limit) break;
       }
     }

@@ -84,6 +84,21 @@ class CompletionHistory {
     return s;
   }
 
+  /// 预计算上下文配对分（v0.8.60 性能）：排序前一次性聚合，
+  /// 避免每个候选 × 每个上下文重复查表+log。结果与逐个 score() 等价。
+  Map<String, double> contextScores(List<String> contextTags) {
+    final out = <String, double>{};
+    for (var i = 0; i < contextTags.length; i++) {
+      final w = 1.2 + i / max(1, contextTags.length);
+      _pair[contextTags[i].toLowerCase()]?.forEach((t, c) {
+        out[t] = (out[t] ?? 0) + log(1 + c) * w;
+      });
+    }
+    return out;
+  }
+
+  double useScore(String tag) => log(1 + (_use[tag.toLowerCase()] ?? 0)) * 2.2;
+
   /// 历史里与上下文配对过的标签（联想候选）。
   List<String> pairedWith(List<String> contextTags) {
     final out = <String, int>{};
@@ -283,19 +298,48 @@ const Map<String, int> kTagPrefixes = {
   return ('$prefix$b$suf', rest);
 }
 
-/// 编辑距离（错字容错）。
+/// 编辑距离（错字容错）。v0.8.60：两行 DP 代替整表分配，
+/// 容错搜索每键对精简词库逐条调用，少分配一个数量级。
 int editDistance(String a, String b) {
   if ((a.length - b.length).abs() > 2) return 99;
-  final dp = List.generate(
-      a.length + 1, (i) => List.generate(b.length + 1, (j) => i == 0 ? j : (j == 0 ? i : 0)));
+  var prev = List.generate(b.length + 1, (j) => j);
+  var cur = List.filled(b.length + 1, 0);
   for (var i = 1; i <= a.length; i++) {
+    cur[0] = i;
     for (var j = 1; j <= b.length; j++) {
       final cost = a[i - 1] == b[j - 1] ? 0 : 1;
-      dp[i][j] = min(
-          min(dp[i - 1][j] + 1, dp[i][j - 1] + 1), dp[i - 1][j - 1] + cost);
+      cur[j] = min(min(prev[j] + 1, cur[j - 1] + 1), prev[j - 1] + cost);
+    }
+    final tmp = prev;
+    prev = cur;
+    cur = tmp;
+  }
+  return prev[b.length];
+}
+
+/// 补全结果 LRU 缓存（v0.8.60）：退格/重打同一查询直接命中，
+/// 不再重跑多源 SQL。容量小、只存本机内存。
+class CompletionCache<V> {
+  CompletionCache(this.capacity);
+  final int capacity;
+  final Map<String, V> _map = {};
+
+  V? get(String key) {
+    final v = _map.remove(key);
+    if (v != null) _map[key] = v; // 命中刷新为最近使用
+    return v;
+  }
+
+  void put(String key, V value) {
+    _map.remove(key);
+    _map[key] = value;
+    while (_map.length > capacity) {
+      _map.remove(_map.keys.first);
     }
   }
-  return dp[a.length][b.length];
+
+  int get length => _map.length;
+  void clear() => _map.clear();
 }
 
 /// 小鹤双拼解码：两键一音节 → 全拼前缀（用于拼音索引搜索）。
@@ -343,7 +387,13 @@ List<TagItem> rankSuggestions(
   for (final c in contextTags) {
     cooccur.addAll(kCooccur[c.toLowerCase()] ?? const []);
   }
-  double score(TagItem t) {
+  // v0.8.60 性能：分数只算一遍（decorate-sort），旧实现 sort 比较器里
+  // 反复调用 score()，1600 候选要算上万次 toLowerCase/log/历史查表，
+  // 且每次 build 重排。现在每候选算一次，同分保持原序（稳定）。
+  final pairScores = hist.contextScores(contextTags);
+  final scored = <(double, int, TagItem)>[];
+  for (var i = 0; i < items.length; i++) {
+    final t = items[i];
     final en = t.en.toLowerCase();
     var s = log(1 + t.count) * 0.55;
     if (en == q || t.cn == q) {
@@ -353,16 +403,18 @@ List<TagItem> rankSuggestions(
     } else if (en.contains(q) || t.cn.contains(q)) {
       s += 8;
     }
-    s += hist.score(t.en, contextTags);
+    s += hist.useScore(en) + (pairScores[en] ?? 0);
     if (cooccur.contains(en)) s += 6;
     if (t.source == '联想') s += 4;
     if (suppressed.contains(en)) s -= 25;
     if (written.contains(en)) s += 1000; // 已写置顶
-    return s;
+    scored.add((s, i, t));
   }
-
-  final sorted = [...items]..sort((a, b) => score(b).compareTo(score(a)));
-  return sorted;
+  scored.sort((a, b) {
+    final c = b.$1.compareTo(a.$1);
+    return c != 0 ? c : a.$2.compareTo(b.$2);
+  });
+  return [for (final e in scored) e.$3];
 }
 
 /// 联想候选（共现 + 个人配对），按当前输入过滤。
@@ -378,28 +430,43 @@ List<TagItem> associationSuggestions(
   for (final n in names) {
     if (written.contains(n)) continue;
     if (q.isNotEmpty && !n.startsWith(q) && !n.contains(q)) continue;
-    final known = kTags.where((t) => t.en == n);
-    out.add(known.isNotEmpty
-        ? TagItem(n, known.first.cn, '', known.first.category,
-            known.first.count,
-            source: '联想')
+    final known = _liteByEn[n];
+    out.add(known != null
+        ? TagItem(n, known.cn, '', known.category, known.count, source: '联想')
         : TagItem(n, '', '', 0, 0, source: '联想'));
   }
   return out.take(8).toList();
 }
 
+/// 精简词库预计算索引（v0.8.60）：小写名/首词/去空格名/按名查表，
+/// 容错与联想每键调用不再重复 split/replaceAll/线性 where。
+final Map<String, TagItem> _liteByEn = {for (final t in kTags) t.en: t};
+final List<(String, String, String)> _liteForms = [
+  for (final t in kTags)
+    (
+      t.en.toLowerCase(),
+      t.en.toLowerCase().split(' ').first,
+      t.en.toLowerCase().replaceAll(' ', ''),
+    )
+];
+
 /// 精简词库容错搜索：错字（编辑距离）、同音/首字母已由拼音字段覆盖，
-/// 这里补英文拼写纠错与中文错字。
+/// 这里补英文拼写纠错与中文错字。长度差先剪枝再算编辑距离。
 List<TagItem> fuzzyLiteSearch(String query) {
   final q = query.trim().toLowerCase();
   if (q.length < 3) return const [];
   final out = <TagItem>[];
-  for (final t in kTags) {
-    final en = t.en.toLowerCase();
-    final firstWord = en.split(' ').first;
-    if (editDistance(q, firstWord) <= 1 ||
-        editDistance(q, en.replaceAll(' ', '')) <= 2 ||
-        (t.cn.length >= 2 && editDistance(q, t.cn) <= 1)) {
+  for (var i = 0; i < kTags.length; i++) {
+    final t = kTags[i];
+    final forms = _liteForms[i];
+    final hit = ((q.length - forms.$2.length).abs() <= 1 &&
+            editDistance(q, forms.$2) <= 1) ||
+        ((q.length - forms.$3.length).abs() <= 2 &&
+            editDistance(q, forms.$3) <= 2) ||
+        (t.cn.length >= 2 &&
+            (q.length - t.cn.length).abs() <= 1 &&
+            editDistance(q, t.cn) <= 1);
+    if (hit) {
       out.add(TagItem(t.en, t.cn, t.pinyin, t.category, t.count,
           source: '容错'));
     }

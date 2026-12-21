@@ -116,18 +116,29 @@ String categoryName(int c) {
   }
 }
 
+/// 精简词库预计算（v0.8.60）：小写名/去空格拼音/首字母只算一次，
+/// searchTags 每键调用不再逐条 toLowerCase/replaceAll/split。
+final List<String> _kEnLower = [for (final t in kTags) t.en.toLowerCase()];
+final List<String> _kPyFlat = [
+  for (final t in kTags) t.pinyin.replaceAll(' ', '')
+];
+final List<String> _kInitials = [for (final t in kTags) t.initials];
+
 List<TagItem> searchTags(String query, int? category) {
   final q = query.trim().toLowerCase();
   if (q.isEmpty) return const [];
   final scored = <(int, TagItem)>[];
-  for (final t in kTags) {
+  for (var i = 0; i < kTags.length; i++) {
+    final t = kTags[i];
     if (category != null && t.category != category) continue;
     var score = -1;
-    final en = t.en.toLowerCase();
-    final py = t.pinyin.replaceAll(' ', '');
+    final en = _kEnLower[i];
+    final py = _kPyFlat[i];
     if (en.startsWith(q) || t.cn.startsWith(q) || py.startsWith(q)) {
       score = 3;
-    } else if (t.initials.startsWith(q) || en.contains(q) || t.cn.contains(q)) {
+    } else if (_kInitials[i].startsWith(q) ||
+        en.contains(q) ||
+        t.cn.contains(q)) {
       score = 2;
     } else if (py.contains(q)) {
       score = 1;

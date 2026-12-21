@@ -72,6 +72,27 @@ class DictManager {
     final rows = await _db!.rawQuery('SELECT COUNT(*) AS c FROM tags');
     _count = (rows.first['c'] as num?)?.toInt() ?? 0;
     _pinyinReady = false; // 新库需重建/复核拼音索引
+    // v0.8.60 性能：同 amenorira，页缓存 + 排序/分类索引后台补齐
+    try {
+      await _db!.execute('PRAGMA cache_size = -16000');
+      await _db!.execute('PRAGMA temp_store = MEMORY');
+      await _db!.execute('PRAGMA mmap_size = 268435456');
+    } catch (_) {}
+    _ensureIndexes(_db!);
+  }
+
+  Future<void> _ensureIndexes(Database db) async {
+    try {
+      await db.execute('CREATE INDEX IF NOT EXISTS idx_name ON tags(name)');
+      await db
+          .execute('CREATE INDEX IF NOT EXISTS idx_cn_name ON tags(cn_name)');
+      await db.execute('CREATE INDEX IF NOT EXISTS idx_post_count '
+          'ON tags(post_count DESC)');
+      await db.execute('CREATE INDEX IF NOT EXISTS idx_cat_post '
+          'ON tags(category, post_count DESC)');
+    } catch (e) {
+      AppLog.instance.warn('词典', '索引补齐失败：$e');
+    }
   }
 
   /// 检查更新：HEAD 对比 ETag。返回 true 表示有新版。
@@ -184,16 +205,22 @@ class DictManager {
     }
   }
 
+  /// LIKE 转义（v0.8.60）：_ % 按字面量，见 amenorira 同名说明。
+  static String _esc(String s) =>
+      s.replaceAll(r'\', r'\\').replaceAll('%', r'\%').replaceAll('_', r'\_');
+
   (String, List<Object?>) _where(String q, int? category) {
-    final like = q.replaceAll(' ', '_');
+    final like = _esc(q.replaceAll(' ', '_'));
+    final eq = _esc(q);
+    const e = " ESCAPE '\\'";
     final where = StringBuffer(
-        "(name LIKE ? OR name LIKE ? OR cn_name LIKE ?)");
-    final args = <Object?>['$like%', '%_$like%', '%$q%'];
+        '(name LIKE ?$e OR name LIKE ?$e OR cn_name LIKE ?$e)');
+    final args = <Object?>['$like%', '%_$like%', '%$eq%'];
     final isAscii = q.runes.every((r) => r < 128);
     if (_pinyinReady && isAscii && q.length >= 2) {
-      final pq = q.replaceAll(' ', '').replaceAll('ü', 'v');
+      final pq = _esc(q.replaceAll(' ', '').replaceAll('ü', 'v'));
       where.write(
-          ' OR py LIKE ? OR py LIKE ? OR pyi LIKE ? OR pyi LIKE ?');
+          ' OR py LIKE ?$e OR py LIKE ?$e OR pyi LIKE ?$e OR pyi LIKE ?$e');
       args.addAll(['$pq%', '% $pq%', '$pq%', '% $pq%']);
       final w = '($where)';
       where.clear();
@@ -206,12 +233,35 @@ class DictManager {
     return (where.toString(), args);
   }
 
+  /// 多变体合并一条 SQL（v0.8.60），同 amenorira._whereMulti。
+  (String, List<Object?>) _whereMulti(List<String> queries, int? category) {
+    final seen = <String>{};
+    final parts = <String>[];
+    final args = <Object?>[];
+    for (final raw in queries) {
+      final q = raw.trim().toLowerCase();
+      if (q.isEmpty || !seen.add(q)) continue;
+      final (w, a) = _where(q, null);
+      parts.add(w);
+      args.addAll(a);
+    }
+    if (parts.isEmpty) return ('0', args);
+    var where = parts.length == 1 ? parts.first : '(${parts.join(' OR ')})';
+    if (category != null) {
+      where = '$where AND category = ?';
+      args.add(category);
+    }
+    return (where, args);
+  }
+
   /// 全量分类计数（补全顶部分类数字用）。
-  Future<Map<int, int>> categoryCounts(String query) async {
+  Future<Map<int, int>> categoryCounts(String query) =>
+      categoryCountsMulti([query]);
+
+  Future<Map<int, int>> categoryCountsMulti(List<String> queries) async {
     final db = _db;
-    final q = query.trim().toLowerCase();
-    if (db == null || q.isEmpty) return const {};
-    final (where, args) = _where(q, null);
+    if (db == null || queries.isEmpty) return const {};
+    final (where, args) = _whereMulti(queries, null);
     final rows = await db.rawQuery(
         'SELECT category, COUNT(*) AS c FROM tags WHERE $where GROUP BY category',
         args);
@@ -224,11 +274,14 @@ class DictManager {
 
   /// 查完整词库；未下载返回空。name 下划线转空格展示。
   Future<List<TagItem>> search(String query, int? category,
+          {int limit = 30}) =>
+      searchMulti([query], category, limit: limit);
+
+  Future<List<TagItem>> searchMulti(List<String> queries, int? category,
       {int limit = 30}) async {
     final db = _db;
-    final q = query.trim().toLowerCase();
-    if (db == null || q.isEmpty) return const [];
-    final (where, args) = _where(q, category);
+    if (db == null || queries.isEmpty) return const [];
+    final (where, args) = _whereMulti(queries, category);
     final rows = await db.rawQuery(
       'SELECT name, category, cn_name, post_count FROM tags '
       'WHERE $where ORDER BY post_count DESC LIMIT $limit',

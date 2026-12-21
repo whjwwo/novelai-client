@@ -5936,6 +5936,18 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     var completionArmed = false; // 打开页面不弹补全，开始输入/修改后才显示
     var completionDismissed = false; // 点×关闭本次补全，继续输入重新出现
     var multiSelect = <String>{}; // 长按多选插入
+    // v0.8.60 补全性能状态：防抖定时器/代次（取消过期查询）、
+    // 结果 LRU 缓存、排序记忆化
+    Timer? dictTimer;
+    var dictGen = 0;
+    var dictVersion = 0;
+    final dictCache =
+        CompletionCache<(List<TagItem>, Map<int, int>)>(24);
+    var rankKey = '';
+    var cachedSuggestions = const <TagItem>[];
+    var cachedCounts = const <int, int>{};
+    var writtenKey = '';
+    var cachedWritten = const <String>[];
 
     HighlightController controllerFor(int t) => t == 0
         ? _prompt
@@ -5973,12 +5985,18 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
             final segment = shell.$1;
             final forcedCategory = shell.$4;
             // 已写标签与上下文（联想/历史/意图用）
-            final writtenTags = text
-                .split(',')
-                .map((e) =>
-                    parseCompletionSegment(e.trim()).$1.trim().toLowerCase())
-                .where((e) => e.isNotEmpty && e != segment.toLowerCase())
-                .toList();
+            // 已写标签解析记忆化：全文/当前段没变不重复 split+解析
+            final wKey = '$segment\u0000$text';
+            if (wKey != writtenKey) {
+              writtenKey = wKey;
+              cachedWritten = text
+                  .split(',')
+                  .map((e) =>
+                      parseCompletionSegment(e.trim()).$1.trim().toLowerCase())
+                  .where((e) => e.isNotEmpty && e != segment.toLowerCase())
+                  .toList();
+            }
+            final writtenTags = cachedWritten;
             final writtenSet = writtenTags.toSet();
             // 固定标签/画师测试模式下抑制补全，避免框选时误触发遮挡
             final modeSuppress = _fixedMode || _artistTestMode;
@@ -5988,77 +6006,144 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                 completionArmed &&
                 !completionDismissed &&
                 segment.isNotEmpty;
-            final liteAll =
-                showCompletion ? searchTags(segment, null) : const <TagItem>[];
-            // 完整词库异步合并（已下载时，按设置来源查对照表/amenorira/合并）
+            // v0.8.60 补全性能：防抖+过期取消+LRU缓存+变体合并单查+
+            // ECDICT/COUNT 早停+排序结果记忆化。精简词库即时显示，
+            // 完整词库防抖 90ms 后查（连续输入只查最后一键，
+            // 旧实现每键立刻发 5-7 条 SQL 在 sqflite 队列里排队）。
+            final effectiveCategory = forcedCategory ?? category;
             final src = _settings.dictSource;
             final wantFfdkj =
                 src != 'amenorira' && DictManager.instance.downloaded;
             final wantAme =
                 src != 'ffdkj' && AmenoriraManager.instance.downloaded;
             final wantEcdict = EcdictManager.instance.downloaded;
+            final queryKey =
+                '$segment|$src|${forcedCategory ?? -1}|$wantAme|$wantFfdkj|'
+                '$wantEcdict|${PinyinDataManager.instance.downloaded}';
             if (showCompletion &&
                 (wantFfdkj || wantAme || wantEcdict) &&
-                dictQuery != '$segment|$src') {
-              dictQuery = '$segment|$src';
-              final queryKey = dictQuery;
-              // 全量候选池：主源各取 800（按热度），分类本地过滤+下滑分页，
-              // 不再截断 32 条；计数走 COUNT 全量。
-              Future.wait<dynamic>([
-                if (wantAme)
-                  AmenoriraManager.instance.search(segment, null, limit: 800),
-                if (wantFfdkj)
-                  DictManager.instance.search(segment, null, limit: 800),
-                if (wantEcdict)
-                  EcdictManager.instance.search(segment, limit: 20),
-                if (wantAme && _homophonePinyin(segment) != null)
-                  AmenoriraManager.instance
-                      .search(_homophonePinyin(segment)!, null, limit: 200),
-                if (wantAme && decodeShuangpin(segment) != null)
-                  AmenoriraManager.instance
-                      .search(decodeShuangpin(segment)!, null, limit: 200),
-                if (wantAme)
-                  AmenoriraManager.instance.categoryCounts(segment),
-                if (!wantAme && wantFfdkj)
-                  DictManager.instance.categoryCounts(segment),
-              ]).then((results) {
-                if (dictQuery != queryKey) return; // 输入已变，丢弃旧结果
-                final merged = <String, TagItem>{};
-                var counts = <int, int>{};
-                for (final r in results) {
-                  if (r is List<TagItem>) {
-                    for (final t in r) {
-                      merged.putIfAbsent(t.en, () => t);
+                dictQuery != queryKey) {
+              dictQuery = queryKey;
+              final cached = dictCache.get(queryKey);
+              if (cached != null) {
+                // 退格/重打命中缓存：零 SQL 直接出结果
+                dictSuggestions = cached.$1;
+                dictCounts = cached.$2;
+                dictVersion++;
+              } else {
+                final gen = ++dictGen;
+                dictTimer?.cancel();
+                dictTimer =
+                    Timer(const Duration(milliseconds: 90), () async {
+                  if (gen != dictGen || dictQuery != queryKey) return;
+                  bool stale() => gen != dictGen || dictQuery != queryKey;
+                  try {
+                    // 同音/双拼只算一次，与原词合并成一条 SQL 扫一遍
+                    final homo = wantAme ? _homophonePinyin(segment) : null;
+                    final shuang =
+                        wantAme ? decodeShuangpin(segment) : null;
+                    final variants = <String>[
+                      segment,
+                      if (homo != null) homo,
+                      if (shuang != null && shuang != homo) shuang,
+                    ];
+                    // 全量候选池：主源各取 800（按热度）；artist: 等
+                    // 强制分类直接下推 SQL，不再取全分类再本地过滤
+                    final results = await Future.wait<dynamic>([
+                      if (wantAme)
+                        AmenoriraManager.instance
+                            .searchMulti(variants, forcedCategory, limit: 800),
+                      if (wantFfdkj)
+                        DictManager.instance
+                            .searchMulti([segment], forcedCategory, limit: 800),
+                    ]);
+                    if (stale()) return; // 输入已变，丢弃旧结果
+                    final merged = <String, TagItem>{};
+                    for (final r in results) {
+                      if (r is List<TagItem>) {
+                        for (final t in r) {
+                          merged.putIfAbsent(t.en, () => t);
+                        }
+                      }
                     }
-                  } else if (r is Map<int, int>) {
-                    counts = r;
+                    // ECDICT 早停：主源候选已充足时不跑 40 万行释义反查，
+                    // 它只是替补；候选稀少/无主源时才查，质量不退步
+                    if (wantEcdict && merged.length < 60) {
+                      final ec = await EcdictManager.instance
+                          .search(segment, limit: 20);
+                      if (stale()) return;
+                      for (final t in ec) {
+                        merged.putIfAbsent(t.en, () => t);
+                      }
+                    }
+                    // COUNT 早停：单主源、未截断（<800）、无强制分类时
+                    // 候选池即全量，分类数由池内统计，省一次全表 COUNT；
+                    // 截断/双源/强制分类仍走全量 COUNT 保证数字准
+                    var counts = <int, int>{};
+                    final truncated = results.any(
+                        (r) => r is List<TagItem> && r.length >= 800);
+                    final singleMain = wantAme ^ wantFfdkj;
+                    if (!singleMain || truncated || forcedCategory != null) {
+                      if (wantAme) {
+                        counts = await AmenoriraManager.instance
+                            .categoryCountsMulti(variants);
+                      } else if (wantFfdkj) {
+                        counts = await DictManager.instance
+                            .categoryCountsMulti([segment]);
+                      }
+                      if (stale()) return;
+                    }
+                    final sugg = merged.values.toList();
+                    dictCache.put(queryKey, (sugg, counts));
+                    dictSuggestions = sugg;
+                    dictCounts = counts;
+                    dictVersion++;
+                    if (sheetContext.mounted) setSheet(() {});
+                  } catch (e) {
+                    AppLog.instance.warn('补全', '词库查询失败：$e');
                   }
-                }
-                dictSuggestions = merged.values.toList();
-                dictCounts = counts;
-                if (sheetContext.mounted) setSheet(() {});
-              }).catchError((Object e) {
-                AppLog.instance.warn('补全', '词库查询失败：$e');
-              });
-            }
-            if (!showCompletion) {
-              dictQuery = '';
-              dictSuggestions = [];
-              dictCounts = {};
-            }
-            final mergedAll = <String, TagItem>{};
-            for (final t in liteAll) {
-              mergedAll[t.en] = t;
-            }
-            for (final t in dictSuggestions) {
-              mergedAll.putIfAbsent(t.en, () => t);
-            }
-            if (showCompletion && _settings.codexEnabled) {
-              for (final t in CodexManager.instance.searchAsTags(segment)) {
-                mergedAll.putIfAbsent('法典:${t.cn}', () => t);
+                });
               }
             }
-            if (showCompletion) {
+            if (!showCompletion) {
+              dictTimer?.cancel();
+              dictGen++;
+              if (dictQuery.isNotEmpty || dictSuggestions.isNotEmpty) {
+                dictQuery = '';
+                dictSuggestions = [];
+                dictCounts = {};
+                dictVersion++;
+              }
+            }
+            // 排序记忆化：输入/分类/词库结果/上下文都没变时（下滑分页、
+            // 悬浮窗拖动、键盘升降等重建）直接复用，不重跑
+            // 精简搜索+法典+联想+容错+全量排序
+            final rankMemoKey = showCompletion
+                ? '$segment|${effectiveCategory ?? -1}|$dictVersion|'
+                    '${writtenTags.join('\u0001')}|${_settings.codexEnabled}'
+                : '';
+            final List<TagItem> suggestions;
+            final Map<int, int> counts;
+            if (!showCompletion) {
+              suggestions = const <TagItem>[];
+              counts = const <int, int>{};
+            } else if (rankMemoKey == rankKey) {
+              suggestions = cachedSuggestions;
+              counts = cachedCounts;
+            } else {
+              rankKey = rankMemoKey;
+              final mergedAll = <String, TagItem>{};
+              for (final t in searchTags(segment, null)) {
+                mergedAll[t.en] = t;
+              }
+              for (final t in dictSuggestions) {
+                mergedAll.putIfAbsent(t.en, () => t);
+              }
+              if (_settings.codexEnabled) {
+                for (final t in CodexManager.instance.searchAsTags(segment)) {
+                  mergedAll.putIfAbsent('法典:${t.cn}', () => t);
+                }
+              }
               for (final t in associationSuggestions(
                   writtenTags, segment, writtenSet)) {
                 mergedAll.putIfAbsent(t.en, () => t);
@@ -6066,30 +6151,29 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
               for (final t in fuzzyLiteSearch(segment)) {
                 mergedAll.putIfAbsent(t.en, () => t);
               }
+              // 分类计数：词库全量 COUNT 为准，候选池只补大不缩小
+              final c = <int, int>{...dictCounts};
+              final poolCounts = <int, int>{};
+              for (final t in mergedAll.values) {
+                poolCounts[t.category] = (poolCounts[t.category] ?? 0) + 1;
+              }
+              poolCounts.forEach((k, v) {
+                if (v > (c[k] ?? 0)) c[k] = v;
+              });
+              counts = c;
+              suggestions = rankSuggestions(
+                  mergedAll.values
+                      .where((t) =>
+                          effectiveCategory == null ||
+                          t.category == effectiveCategory)
+                      .toList(),
+                  segment,
+                  writtenTags,
+                  writtenSet);
+              cachedSuggestions = suggestions;
+              cachedCounts = counts;
             }
-            // 分类计数：词库全量 COUNT 为准，候选池（含联想/法典）只补大不缩小
-            final counts = <int, int>{...dictCounts};
-            final poolCounts = <int, int>{};
-            for (final t in mergedAll.values) {
-              poolCounts[t.category] = (poolCounts[t.category] ?? 0) + 1;
-            }
-            poolCounts.forEach((k, v) {
-              if (v > (counts[k] ?? 0)) counts[k] = v;
-            });
             final showCompletionLayer = showCompletion;
-            // artist: 等前缀强制分类，优先于顶部手动分类筛选
-            final effectiveCategory = forcedCategory ?? category;
-            final suggestions = showCompletion
-                ? rankSuggestions(
-                    mergedAll.values
-                        .where((t) =>
-                            effectiveCategory == null ||
-                            t.category == effectiveCategory)
-                        .toList(),
-                    segment,
-                    writtenTags,
-                    writtenSet)
-                : const <TagItem>[];
             // 输入/分类变化时分页重置回首屏
             final curPageKey = '$segment|${effectiveCategory ?? -1}';
             if (curPageKey != pageKey) {
@@ -7010,7 +7094,11 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
           },
         );
       },
-    ).whenComplete(_saveIndex);
+    ).whenComplete(() {
+      dictTimer?.cancel();
+      dictGen++;
+      _saveIndex();
+    });
   }
 
   /// 中文同音容错：把输入汉字转全拼再查拼音索引（同音字也能命中）。

@@ -85,6 +85,28 @@ class AmenoriraManager {
     final rows = await _db!.rawQuery('SELECT COUNT(*) AS c FROM tags');
     _count = (rows.first['c'] as num?)?.toInt() ?? 0;
     _pinyinReady = false; // 新库需重建/复核拼音索引
+    // v0.8.60 性能：页缓存/内存临时表 + 补齐排序索引（后台建，不阻塞打开）。
+    // count 降序索引让 ORDER BY count DESC LIMIT 800 可边扫边停，
+    // 不必把全部命中行排序；category+count 服务 artist: 等强制分类。
+    try {
+      await _db!.execute('PRAGMA cache_size = -16000');
+      await _db!.execute('PRAGMA temp_store = MEMORY');
+      await _db!.execute('PRAGMA mmap_size = 268435456');
+    } catch (_) {}
+    _ensureIndexes(_db!);
+  }
+
+  Future<void> _ensureIndexes(Database db) async {
+    try {
+      await db.execute('CREATE INDEX IF NOT EXISTS idx_name ON tags(name)');
+      await db.execute('CREATE INDEX IF NOT EXISTS idx_zh ON tags(zh)');
+      await db.execute(
+          'CREATE INDEX IF NOT EXISTS idx_count ON tags(count DESC)');
+      await db.execute('CREATE INDEX IF NOT EXISTS idx_cat_count '
+          'ON tags(category, count DESC)');
+    } catch (e) {
+      AppLog.instance.warn('amenorira', '索引补齐失败：$e');
+    }
   }
 
   /// 检查更新：HEAD 五个文件对比 ETag，任一变化即有新版。
@@ -250,16 +272,24 @@ class AmenoriraManager {
     }
   }
 
+  /// LIKE 转义：查询里的 _ % 是字面量（如画师名 trn_8），
+  /// 不转义会当通配符误匹配且让前缀索引失效（v0.8.60）。
+  static String _esc(String s) =>
+      s.replaceAll(r'\', r'\\').replaceAll('%', r'\%').replaceAll('_', r'\_');
+
   (String, List<Object?>) _where(String q, int? category) {
-    final like = q.replaceAll(' ', '_');
+    final like = _esc(q.replaceAll(' ', '_'));
+    final eq = _esc(q);
+    const e = " ESCAPE '\\'";
     final where = StringBuffer(
-        '(name LIKE ? OR name LIKE ? OR zh LIKE ? OR aliases LIKE ?)');
-    final args = <Object?>['$like%', '%_$like%', '%$q%', '%$q%'];
+        '(name LIKE ?$e OR name LIKE ?$e OR zh LIKE ?$e OR aliases LIKE ?$e)');
+    // 词中匹配的分隔下划线是通配位（不转义），查询内部下划线已转义
+    final args = <Object?>['$like%', '%_$like%', '%$eq%', '%$eq%'];
     final isAscii = q.runes.every((r) => r < 128);
     if (_pinyinReady && isAscii && q.length >= 2) {
-      final pq = q.replaceAll(' ', '').replaceAll('ü', 'v');
+      final pq = _esc(q.replaceAll(' ', '').replaceAll('ü', 'v'));
       where.write(
-          ' OR py LIKE ? OR py LIKE ? OR pyi LIKE ? OR pyi LIKE ?');
+          ' OR py LIKE ?$e OR py LIKE ?$e OR pyi LIKE ?$e OR pyi LIKE ?$e');
       args.addAll(['$pq%', '% $pq%', '$pq%', '% $pq%']);
       final w = '($where)';
       where.clear();
@@ -272,12 +302,36 @@ class AmenoriraManager {
     return (where.toString(), args);
   }
 
+  /// 多变体合并一条 SQL（v0.8.60）：原词+同音拼音+双拼解码 OR 在一起
+  /// 只扫一遍表，旧实现三条查询各扫一遍 10 万行。
+  (String, List<Object?>) _whereMulti(List<String> queries, int? category) {
+    final seen = <String>{};
+    final parts = <String>[];
+    final args = <Object?>[];
+    for (final raw in queries) {
+      final q = raw.trim().toLowerCase();
+      if (q.isEmpty || !seen.add(q)) continue;
+      final (w, a) = _where(q, null);
+      parts.add(w);
+      args.addAll(a);
+    }
+    if (parts.isEmpty) return ('0', args);
+    var where = parts.length == 1 ? parts.first : '(${parts.join(' OR ')})';
+    if (category != null) {
+      where = '$where AND category = ?';
+      args.add(category);
+    }
+    return (where, args);
+  }
+
   /// 全量分类计数（补全顶部分类数字用，不受候选池上限影响）。
-  Future<Map<int, int>> categoryCounts(String query) async {
+  Future<Map<int, int>> categoryCounts(String query) =>
+      categoryCountsMulti([query]);
+
+  Future<Map<int, int>> categoryCountsMulti(List<String> queries) async {
     final db = _db;
-    final q = query.trim().toLowerCase();
-    if (db == null || q.isEmpty) return const {};
-    final (where, args) = _where(q, null);
+    if (db == null || queries.isEmpty) return const {};
+    final (where, args) = _whereMulti(queries, null);
     final rows = await db.rawQuery(
         'SELECT category, COUNT(*) AS c FROM tags WHERE $where GROUP BY category',
         args);
@@ -290,11 +344,15 @@ class AmenoriraManager {
 
   /// 查词库；未下载返回空。英文前缀/词中、中文、别名（中日英）均可匹配。
   Future<List<TagItem>> search(String query, int? category,
+          {int limit = 30}) =>
+      searchMulti([query], category, limit: limit);
+
+  /// 多变体一次查（原词/同音/双拼），结果按热度统一排序取 limit。
+  Future<List<TagItem>> searchMulti(List<String> queries, int? category,
       {int limit = 30}) async {
     final db = _db;
-    final q = query.trim().toLowerCase();
-    if (db == null || q.isEmpty) return const [];
-    final (where, args) = _where(q, category);
+    if (db == null || queries.isEmpty) return const [];
+    final (where, args) = _whereMulti(queries, category);
     final rows = await db.rawQuery(
       'SELECT name, category, zh, count, notes FROM tags '
       'WHERE $where ORDER BY count DESC LIMIT $limit',

@@ -218,4 +218,64 @@ void main() {
       expect(associationSuggestions(const [], '', const {}), isEmpty);
     });
   });
+
+  group('v0.8.60 性能优化', () {
+    test('CompletionCache LRU：命中刷新、超容淘汰最旧', () {
+      final c = CompletionCache<int>(3);
+      c.put('a', 1);
+      c.put('b', 2);
+      c.put('c', 3);
+      expect(c.get('a'), 1); // a 变最近使用
+      c.put('d', 4); // 淘汰最旧的 b
+      expect(c.get('b'), isNull);
+      expect(c.get('a'), 1);
+      expect(c.get('d'), 4);
+      expect(c.length, 3);
+      c.put('a', 10); // 同键更新不增容
+      expect(c.length, 3);
+      expect(c.get('a'), 10);
+    });
+
+    test('rankSuggestions 1600 候选排序基准（预计算分数）', () {
+      // 基准说明：旧实现 sort 比较器内反复 score()，1600 候选约
+      // 上万次 toLowerCase/log/历史查表；新实现每候选只算一次。
+      // 阈值放宽防 CI 抖动，只拦数量级退化。
+      final items = [
+        for (var i = 0; i < 1600; i++)
+          TagItem('tag_$i hair', '发$i', '', i % 6, 1600 - i)
+      ];
+      final sw = Stopwatch()..start();
+      late List<TagItem> ranked;
+      for (var r = 0; r < 20; r++) {
+        ranked = rankSuggestions(
+            items, 'hair', const ['maid', 'smile', 'night'], const {});
+      }
+      sw.stop();
+      expect(ranked.length, 1600);
+      // ignore: avoid_print
+      print('rank 1600x20: ${sw.elapsedMilliseconds}ms');
+      expect(sw.elapsedMilliseconds, lessThan(2000));
+    });
+
+    test('rankSuggestions 同分保持原序（稳定排序）', () {
+      TagItem t(String en) => TagItem(en, '', '', 0, 100);
+      final ranked =
+          rankSuggestions([t('aa'), t('ab'), t('ac')], 'a', const [], const {});
+      expect(ranked.map((e) => e.en).toList(), ['aa', 'ab', 'ac']);
+    });
+
+    test('fuzzyLiteSearch 容错仍命中且长度剪枝不误杀', () {
+      final out = fuzzyLiteSearch('smila');
+      expect(out.map((e) => e.en), contains('smile'));
+      expect(fuzzyLiteSearch('zzzzzz'), isEmpty);
+    });
+
+    test('searchTags 预计算索引结果不变', () {
+      expect(searchTags('silver', null).first.en, 'silver hair');
+      expect(searchTags('yinfa', null).map((e) => e.en),
+          contains('silver hair'));
+      expect(searchTags('yf', null).map((e) => e.en),
+          contains('silver hair'));
+    });
+  });
 }

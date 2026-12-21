@@ -198,15 +198,20 @@ class EcdictManager {
     if (db == null || q.isEmpty) return const [];
     final hasCjk = q.runes.any((r) => r >= 0x4E00 && r <= 0x9FFF);
     try {
+      // LIKE 转义（v0.8.60）：_ % 按字面量，前缀可走 idx_word
+      final eq = q
+          .replaceAll(r'\', r'\\')
+          .replaceAll('%', r'\%')
+          .replaceAll('_', r'\_');
       final rows = hasCjk
           ? await db.rawQuery(
               'SELECT word, phonetic, translation FROM words '
-              'WHERE translation LIKE ? ORDER BY LENGTH(word) ASC LIMIT $limit',
-              ['%$q%'])
+              "WHERE translation LIKE ? ESCAPE '\\' ORDER BY LENGTH(word) ASC LIMIT $limit",
+              ['%$eq%'])
           : await db.rawQuery(
               'SELECT word, phonetic, translation FROM words '
-              'WHERE word LIKE ? ORDER BY (word = ?) DESC, LENGTH(word) ASC LIMIT $limit',
-              ['$q%', q]);
+              "WHERE word LIKE ? ESCAPE '\\' ORDER BY (word = ?) DESC, LENGTH(word) ASC LIMIT $limit",
+              ['$eq%', q]);
       return rows.map(_toItem).toList();
     } catch (_) {
       return const [];
