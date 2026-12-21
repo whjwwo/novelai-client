@@ -17,6 +17,7 @@ import 'package:share_plus/share_plus.dart';
 
 import 'accounts.dart';
 import 'ai_assistant.dart';
+import 'ai_tavern_preset.dart';
 import 'artist_tray.dart';
 import 'background_gen.dart';
 import 'booru.dart';
@@ -87,14 +88,12 @@ void main() {
     };
     // 平台/引擎层异步错误也留堆栈，避免只剩一行无从定位
     ui.PlatformDispatcher.instance.onError = (error, stack) {
-      AppLog.instance
-          .error('异常', '平台未捕获异常: $error\n${_shortStack(stack)}');
+      AppLog.instance.error('异常', '平台未捕获异常: $error\n${_shortStack(stack)}');
       return true;
     };
     runApp(const NovelAiApp());
   }, (error, stack) {
-    AppLog.instance
-        .error('异常', '未捕获异常: $error\n${_shortStack(stack)}');
+    AppLog.instance.error('异常', '未捕获异常: $error\n${_shortStack(stack)}');
   });
 }
 
@@ -136,8 +135,7 @@ class NovelAiApp extends StatefulWidget {
   State<NovelAiApp> createState() => _NovelAiAppState();
 }
 
-class _NovelAiAppState extends State<NovelAiApp>
-    with WidgetsBindingObserver {
+class _NovelAiAppState extends State<NovelAiApp> with WidgetsBindingObserver {
   @override
   void initState() {
     super.initState();
@@ -203,10 +201,9 @@ class _SplashGateState extends State<_SplashGate> {
               onEnd: () {
                 if (_fading && mounted) setState(() => _splashDone = true);
               },
-              child: MascotSplash(
-                  onDone: () {
-                    if (mounted) setState(() => _fading = true);
-                  }),
+              child: MascotSplash(onDone: () {
+                if (mounted) setState(() => _fading = true);
+              }),
             ),
           ),
         ),
@@ -281,7 +278,8 @@ class GenImage {
         prompt: (j['prompt'] ?? '') as String,
         uc: (j['uc'] ?? '') as String,
         charPrompt: (j['charPrompt'] ?? '') as String,
-        characters: decodeCharacters(j['characters'], (j['charPrompt'] ?? '') as String),
+        characters: decodeCharacters(
+            j['characters'], (j['charPrompt'] ?? '') as String),
         seed: (j['seed'] as num?)?.toInt() ?? 0,
         model: (j['model'] ?? '') as String,
         width: (j['width'] as num?)?.toInt() ?? 832,
@@ -479,8 +477,7 @@ class _ModelPickerPanelState extends State<_ModelPickerPanel> {
                 Text(m.note,
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
-                    style:
-                        TextStyle(fontSize: 11.5, color: AppColors.ink2)),
+                    style: TextStyle(fontSize: 11.5, color: AppColors.ink2)),
               ],
             ),
           ),
@@ -864,7 +861,6 @@ class HighlightController extends TextEditingController {
   }
 }
 
-
 class _CharEditor {
   final HighlightController pos;
   final HighlightController neg;
@@ -877,8 +873,8 @@ class _CharEditor {
         x = d.x,
         y = d.y,
         enabled = d.enabled;
-  CharSlotData toData() =>
-      CharSlotData(prompt: pos.text, uc: neg.text, x: x, y: y, enabled: enabled);
+  CharSlotData toData() => CharSlotData(
+      prompt: pos.text, uc: neg.text, x: x, y: y, enabled: enabled);
   void dispose() {
     pos.dispose();
     neg.dispose();
@@ -922,9 +918,8 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     for (final e in _chars) {
       e.dispose();
     }
-    _chars = (list.isEmpty ? [CharSlotData()] : list)
-        .map(_CharEditor.new)
-        .toList();
+    _chars =
+        (list.isEmpty ? [CharSlotData()] : list).map(_CharEditor.new).toList();
   }
 
   int _steps = 23;
@@ -1067,6 +1062,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
       }
     });
   }
+
   // 生图后自动超分进程（局部刷新：主图胶囊/悬浮窗/生成按钮同步）
   final ValueNotifier<({String stage, double percent})?> _autoUpN =
       ValueNotifier(null);
@@ -1161,8 +1157,8 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
   void didChangeAppLifecycleState(AppLifecycleState state) {
     _appForeground = state == AppLifecycleState.resumed;
     if (_generating || _autoUpscaling) {
-      AppLog.instance.info(
-          '后台生成', '生命周期=$state 前台=$_appForeground 生成中=$_generating 自动超分=$_autoUpscaling');
+      AppLog.instance.info('后台生成',
+          '生命周期=$state 前台=$_appForeground 生成中=$_generating 自动超分=$_autoUpscaling');
     }
     // 回前台状态同步：生成结果已实时写入 _images，刷新界面即可
     if (_appForeground && mounted) setState(() {});
@@ -1185,7 +1181,9 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     _mascotTimer?.cancel();
     _prompt.dispose();
     _uc.dispose();
-    for (final e in _chars) { e.dispose(); }
+    for (final e in _chars) {
+      e.dispose();
+    }
     _zoomCtl.dispose();
     _zoomedN.dispose();
     super.dispose();
@@ -1282,8 +1280,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
       barrierDismissible: false,
       builder: (context) => AlertDialog(
         title: const Text('需要用到这些权限'),
-        content: const Text(
-            '通知：后台生成进度与完成提醒，切后台或锁屏也能知道结果。\n\n'
+        content: const Text('通知：后台生成进度与完成提醒，切后台或锁屏也能知道结果。\n\n'
             '相册：图生图、精确参考时选图，以及把作品保存到相册。\n\n'
             '点「去授权」会一次请求齐全；现在不给也没关系，之后可在设置里补开，不会反复弹窗。'),
         actions: [
@@ -1322,7 +1319,8 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
       if (attempt < 30) _maybeCheckUpdate(attempt: attempt + 1);
       return;
     }
-    final result = await UpdateChecker.checkDetailed(preview: _settings.previewUpdate);
+    final result =
+        await UpdateChecker.checkDetailed(preview: _settings.previewUpdate);
     if (!mounted) return;
     switch (result.status) {
       case UpdateCheckStatus.updateAvailable:
@@ -1341,7 +1339,8 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
   // ignore: unused_element
   Future<void> _manualCheckUpdate() async {
     _toast('正在检查更新…');
-    final result = await UpdateChecker.checkDetailed(preview: _settings.previewUpdate);
+    final result =
+        await UpdateChecker.checkDetailed(preview: _settings.previewUpdate);
     if (!mounted) return;
     switch (result.status) {
       case UpdateCheckStatus.updateAvailable:
@@ -1404,9 +1403,9 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
         title: Text('正在下载 ${info.tag}'),
         content: ValueListenableBuilder<double>(
           valueListenable: progress,
-          builder: (_, v, __) => Column(mainAxisSize: MainAxisSize.min, children: [
-            LinearProgressIndicator(
-                value: v > 0 ? v : null, color: kBlue),
+          builder: (_, v, __) =>
+              Column(mainAxisSize: MainAxisSize.min, children: [
+            LinearProgressIndicator(value: v > 0 ? v : null, color: kBlue),
             const SizedBox(height: 12),
             Text(v > 0 ? '${(v * 100).toStringAsFixed(0)}%' : '连接中…'),
           ]),
@@ -1743,8 +1742,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     await _ensureNotifyPermission();
     if (_settings.backgroundGenerate) {
       await BackgroundGen.start(
-          batch > 1 ? '批量生成中（共 $batch 张）' : '正在生成',
-          '生成进行中，可切到后台或锁屏等待');
+          batch > 1 ? '批量生成中（共 $batch 张）' : '正在生成', '生成进行中，可切到后台或锁屏等待');
     }
     for (var i = 1; i <= batch; i++) {
       if (_batchCancel) break;
@@ -1769,8 +1767,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
         }
         if (_genStep < _steps - 1) _genStep++; // 局部通知，不重建整页
         BackgroundGen.update(
-            batch > 1 ? '批量生成中 $i/$batch' : '正在生成',
-            '第 $_genStep/$_steps 步',
+            batch > 1 ? '批量生成中 $i/$batch' : '正在生成', '第 $_genStep/$_steps 步',
             progress: _steps == 0 ? -1 : (_genStep * 100 ~/ _steps));
       });
       try {
@@ -1800,8 +1797,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
               _genStep++;
             }
             BackgroundGen.update(
-                batch > 1 ? '批量生成中 $i/$batch' : '正在生成',
-                '第 $_genStep/$_steps 步',
+                batch > 1 ? '批量生成中 $i/$batch' : '正在生成', '第 $_genStep/$_steps 步',
                 progress: _steps == 0 ? -1 : (_genStep * 100 ~/ _steps));
           },
         );
@@ -1821,7 +1817,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
           prompt: _prompt.text,
           uc: _uc.text,
           charPrompt: _charPromptText,
-      characters: _charData,
+          characters: _charData,
           seed: seed,
           model: _model.id,
           width: _width,
@@ -1915,9 +1911,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
       if (completed > 0) {
         await BackgroundGen.notifyResult(
           batch > 1 ? '批量生成完成 $completed/$batch 张' : '生成完成',
-          autoUpDone > 0
-              ? '已自动超分 $autoUpDone 张，点按回到应用看图'
-              : '点按回到应用看图',
+          autoUpDone > 0 ? '已自动超分 $autoUpDone 张，点按回到应用看图' : '点按回到应用看图',
           imagePath: lastImagePath,
         );
       } else if (genFailure != null) {
@@ -1968,8 +1962,8 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
       final cur = _autoUpN.value;
       if (cur == null) return;
       final pct = cur.percent;
-      BackgroundGen.update('自动超分中',
-          '${cur.stage}${pct >= 0 ? ' ${(pct * 100).round()}%' : ''}',
+      BackgroundGen.update(
+          '自动超分中', '${cur.stage}${pct >= 0 ? ' ${(pct * 100).round()}%' : ''}',
           progress: pct >= 0 ? (pct * 100).round() : -1);
     }, onError: (_) {});
     try {
@@ -1986,7 +1980,9 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
       );
       await sub.cancel();
       if (_autoUpCancel) {
-        try { await File(result.outputPath).delete(); } catch (_) {}
+        try {
+          await File(result.outputPath).delete();
+        } catch (_) {}
         throw Exception('cancelled');
       }
       final up = GenImage(
@@ -2100,8 +2096,8 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                   ),
                 ),
                 Text('$count 张',
-                    style: TextStyle(
-                        color: kBlue, fontWeight: FontWeight.w600)),
+                    style:
+                        TextStyle(color: kBlue, fontWeight: FontWeight.w600)),
               ]),
               const SizedBox(height: 8),
               Align(
@@ -2254,7 +2250,8 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                     RepaintBoundary(
                       child: ValueListenableBuilder<Color>(
                         valueListenable: _ambientN,
-                        builder: (c, tone, _) => RepaintBoundary(child: _topBar(tone)),
+                        builder: (c, tone, _) =>
+                            RepaintBoundary(child: _topBar(tone)),
                       ),
                     ),
                   // 为悬浮的生成分辨率/种子胶囊预留条带，主图不再被顶部 UI 压住
@@ -2316,8 +2313,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                                       padding: const EdgeInsets.all(24),
                                       child: _settings.showMascot
                                           ? const MascotEmpty(
-                                              text:
-                                                  '还没有图片\n在设置里录入 Token 后点生成',
+                                              text: '还没有图片\n在设置里录入 Token 后点生成',
                                               height: 300)
                                           : Text(
                                               '还没有图片\n在设置里录入 Token 后点生成',
@@ -2341,7 +2337,8 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                     RepaintBoundary(
                       child: ValueListenableBuilder<Color>(
                         valueListenable: _ambientN,
-                        builder: (c, tone, _) => RepaintBoundary(child: _bottomBar(tone)),
+                        builder: (c, tone, _) =>
+                            RepaintBoundary(child: _bottomBar(tone)),
                       ),
                     ),
                 ],
@@ -2401,8 +2398,8 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                     blur: 8,
                     color: AmbientTone.capsule(tone),
                     borderRadius: BorderRadius.circular(99),
-                    border: Border.all(
-                        color: const Color(0x8CFFFFFF), width: 0.5),
+                    border:
+                        Border.all(color: const Color(0x8CFFFFFF), width: 0.5),
                     shadows: _capsuleShadow,
                     child: Container(
                       height: 24,
@@ -2422,8 +2419,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                                     ? Icons.lock
                                     : Icons.lock_open_outlined,
                                 size: 12,
-                                color:
-                                    _seedLocked ? kBlue : AppColors.ink3),
+                                color: _seedLocked ? kBlue : AppColors.ink3),
                             const SizedBox(width: 4),
                             Text('$_seed',
                                 style: TextStyle(
@@ -2776,8 +2772,8 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
   /// 生成凝聚成形：等待时模糊色块渐进清晰+光泽扫过；
   /// 完成时新图去模糊凝聚呈现。模糊只作用于小图层，保 120Hz。
   Widget _coalesceImage(GenImage img) {
-    final base = Image.file(File(img.path),
-        fit: BoxFit.cover, cacheWidth: 1080, errorBuilder: (c, e, st) {
+    final base = Image.file(File(img.path), fit: BoxFit.cover, cacheWidth: 1080,
+        errorBuilder: (c, e, st) {
       AppLog.instance.error('主页', '图片加载失败 ${img.path} $e');
       return Container(
         color: kCard,
@@ -2855,8 +2851,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                           alignment: Alignment.center,
                           decoration: BoxDecoration(
                               color: AppColors.fill, shape: BoxShape.circle),
-                          child:
-                              Icon(Icons.close, size: 14, color: kGray),
+                          child: Icon(Icons.close, size: 14, color: kGray),
                         ),
                       ),
                     ]),
@@ -3017,12 +3012,8 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                           : AppColors.line),
                 ),
                 child: Row(mainAxisSize: MainAxisSize.min, children: [
-                  Icon(
-                      img.favorite
-                          ? Icons.favorite
-                          : Icons.favorite_border,
-                      size: 15,
-                      color: img.favorite ? kBlue : kGray),
+                  Icon(img.favorite ? Icons.favorite : Icons.favorite_border,
+                      size: 15, color: img.favorite ? kBlue : kGray),
                   const SizedBox(width: 4),
                   Text(img.favorite ? '已收藏' : '收藏',
                       style: TextStyle(
@@ -3049,6 +3040,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
       ),
     );
   }
+
   Widget _dots() {
     if (_images.length < 2) return const SizedBox(height: 30);
     // 圆点窗口（默认 5）：随当前图滑动，当前胶囊尽量居中，
@@ -3124,23 +3116,20 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                           width: i == _current
                               ? 18
                               : ((i == start && start > 0) ||
-                                      (i == end - 1 &&
-                                          end < _images.length))
+                                      (i == end - 1 && end < _images.length))
                                   ? 4
                                   : 6,
                           height: i == _current
                               ? 6
                               : ((i == start && start > 0) ||
-                                      (i == end - 1 &&
-                                          end < _images.length))
+                                      (i == end - 1 && end < _images.length))
                                   ? 4
                                   : 6,
                           decoration: BoxDecoration(
                             color: i == _current
                                 ? (_scrubbing ? kBlue : kInk)
                                 : ((i == start && start > 0) ||
-                                        (i == end - 1 &&
-                                            end < _images.length))
+                                        (i == end - 1 && end < _images.length))
                                     ? const Color(0x471D1D1F)
                                     : const Color(0x8C1D1D1F),
                             borderRadius: BorderRadius.circular(99),
@@ -3354,10 +3343,8 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
               Row(
                 children: [
                   Expanded(
-                      child: _toolButton(
-                          Icons.image_outlined,
-                          _img2img != null ? '图生图·用' : '图生图',
-                          _openImg2ImgPanel,
+                      child: _toolButton(Icons.image_outlined,
+                          _img2img != null ? '图生图·用' : '图生图', _openImg2ImgPanel,
                           active: _img2img != null)),
                   const SizedBox(width: 5),
                   Expanded(
@@ -3383,8 +3370,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
               Row(
                 children: [
                   Expanded(
-                      child:
-                          _dockButton(Icons.tune, '提示词', _openPromptSheet)),
+                      child: _dockButton(Icons.tune, '提示词', _openPromptSheet)),
                   const SizedBox(width: 5),
                   Expanded(flex: 3, child: _generateButton(height: 46)),
                   const SizedBox(width: 5),
@@ -5522,8 +5508,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
           shape:
               RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
           title: const Text('这个画师测过啦'),
-          content: Text(
-              '$artist 已生成过 $tested 次，重复测试会消耗额度。\n还要填入替换位再测吗？'),
+          content: Text('$artist 已生成过 $tested 次，重复测试会消耗额度。\n还要填入替换位再测吗？'),
           actions: [
             TextButton(
                 onPressed: () => Navigator.pop(ctx, false),
@@ -5588,15 +5573,17 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
           borderRadius: BorderRadius.vertical(top: Radius.circular(22))),
       builder: (sheetCtx) => SafeArea(
         child: ConstrainedBox(
-          constraints:
-              BoxConstraints(maxHeight: MediaQuery.sizeOf(sheetCtx).height * 0.7),
+          constraints: BoxConstraints(
+              maxHeight: MediaQuery.sizeOf(sheetCtx).height * 0.7),
           child: Column(mainAxisSize: MainAxisSize.min, children: [
             Padding(
               padding: const EdgeInsets.fromLTRB(20, 16, 12, 4),
               child: Row(children: [
                 Text('已测画师',
                     style: TextStyle(
-                        fontSize: 17, fontWeight: FontWeight.w700, color: kInk)),
+                        fontSize: 17,
+                        fontWeight: FontWeight.w700,
+                        color: kInk)),
                 const SizedBox(width: 8),
                 Text('${rows.length} 位 · 生成历史自动检测',
                     style: TextStyle(fontSize: 12, color: kGray)),
@@ -5621,14 +5608,12 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                   itemBuilder: (_, i) => Padding(
                     padding: const EdgeInsets.symmetric(vertical: 5),
                     child: Row(children: [
-                      Icon(Icons.check_circle_outline,
-                          size: 16, color: kBlue),
+                      Icon(Icons.check_circle_outline, size: 16, color: kBlue),
                       const SizedBox(width: 9),
                       Expanded(
                           child: Text(names[rows[i].key] ?? rows[i].key,
                               overflow: TextOverflow.ellipsis,
-                              style: TextStyle(
-                                  fontSize: 13.5, color: kInk))),
+                              style: TextStyle(fontSize: 13.5, color: kInk))),
                       Text('已测 ×${rows[i].value}',
                           style: const TextStyle(
                               fontSize: 12, color: Color(0xFFB25E00))),
@@ -5760,8 +5745,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                                         width: 46,
                                         height: 46,
                                         color: AppColors.fillSolid,
-                                        child: Icon(
-                                            Icons.palette_outlined,
+                                        child: Icon(Icons.palette_outlined,
                                             color: kGray))
                                     : Image.network(it.previewUrl,
                                         width: 46,
@@ -5805,8 +5789,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                                       .remove(it.name);
                                   setSheet(() {});
                                 },
-                                icon: Icon(Icons.close,
-                                    size: 17, color: kGray),
+                                icon: Icon(Icons.close, size: 17, color: kGray),
                               ),
                             ]),
                           ),
@@ -6000,7 +5983,9 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
           _galleryVisible = false;
           _prompt.text = img.prompt;
           _uc.text = img.uc;
-          _setCharacters(img.characters.isNotEmpty ? img.characters : migrateLegacyChar(img.charPrompt));
+          _setCharacters(img.characters.isNotEmpty
+              ? img.characters
+              : migrateLegacyChar(img.charPrompt));
           _seed = img.seed;
           _seedLocked = true;
           _width = img.width;
@@ -6028,7 +6013,9 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
           _galleryVisible = false;
           _prompt.text = img.prompt;
           _uc.text = img.uc;
-          _setCharacters(img.characters.isNotEmpty ? img.characters : migrateLegacyChar(img.charPrompt));
+          _setCharacters(img.characters.isNotEmpty
+              ? img.characters
+              : migrateLegacyChar(img.charPrompt));
           _seed = img.seed;
           _seedLocked = true;
           _width = img.width;
@@ -6051,8 +6038,8 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     setState(() => _galleryVisible = true);
   }
 
-
-  Widget _charPositionPanel(_CharEditor e, void Function(void Function()) setSheet) {
+  Widget _charPositionPanel(
+      _CharEditor e, void Function(void Function()) setSheet) {
     const pts = [0.25, 0.5, 0.75];
     return Container(
       padding: const EdgeInsets.all(14),
@@ -6061,8 +6048,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
         borderRadius: BorderRadius.circular(14),
       ),
       child: Column(children: [
-        const Text('点选角色在画面中的位置（多角色时生效）',
-            style: TextStyle(fontSize: 12.5)),
+        const Text('点选角色在画面中的位置（多角色时生效）', style: TextStyle(fontSize: 12.5)),
         const SizedBox(height: 12),
         Expanded(
           child: AspectRatio(
@@ -6090,9 +6076,8 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                           border: Border.all(color: const Color(0x22000000)),
                         ),
                         child: Icon(Icons.person,
-                            color: (e.x == x && e.y == y)
-                                ? Colors.white
-                                : kGray),
+                            color:
+                                (e.x == x && e.y == y) ? Colors.white : kGray),
                       ),
                     ),
               ],
@@ -6100,8 +6085,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
           ),
         ),
         const SizedBox(height: 8),
-        Text('位置 x=${e.x} y=${e.y}',
-            style: const TextStyle(fontSize: 12)),
+        Text('位置 x=${e.x} y=${e.y}', style: const TextStyle(fontSize: 12)),
       ]),
     );
   }
@@ -6127,8 +6111,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     Timer? dictTimer;
     var dictGen = 0;
     var dictVersion = 0;
-    final dictCache =
-        CompletionCache<(List<TagItem>, Map<int, int>)>(24);
+    final dictCache = CompletionCache<(List<TagItem>, Map<int, int>)>(24);
     var rankKey = '';
     var cachedSuggestions = const <TagItem>[];
     var cachedCounts = const <int, int>{};
@@ -6221,15 +6204,13 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
               } else {
                 final gen = ++dictGen;
                 dictTimer?.cancel();
-                dictTimer =
-                    Timer(const Duration(milliseconds: 90), () async {
+                dictTimer = Timer(const Duration(milliseconds: 90), () async {
                   if (gen != dictGen || dictQuery != queryKey) return;
                   bool stale() => gen != dictGen || dictQuery != queryKey;
                   try {
                     // 同音/双拼只算一次，与原词合并成一条 SQL 扫一遍
                     final homo = wantAme ? _homophonePinyin(segment) : null;
-                    final shuang =
-                        wantAme ? decodeShuangpin(segment) : null;
+                    final shuang = wantAme ? decodeShuangpin(segment) : null;
                     final variants = <String>[
                       segment,
                       if (homo != null) homo,
@@ -6268,8 +6249,8 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                     // 候选池即全量，分类数由池内统计，省一次全表 COUNT；
                     // 截断/双源/强制分类仍走全量 COUNT 保证数字准
                     var counts = <int, int>{};
-                    final truncated = results.any(
-                        (r) => r is List<TagItem> && r.length >= 800);
+                    final truncated = results
+                        .any((r) => r is List<TagItem> && r.length >= 800);
                     final singleMain = wantAme ^ wantFfdkj;
                     if (!singleMain || truncated || forcedCategory != null) {
                       if (wantAme) {
@@ -6332,8 +6313,8 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                   mergedAll.putIfAbsent('法典:${t.cn}', () => t);
                 }
               }
-              for (final t in associationSuggestions(
-                  writtenTags, segment, writtenSet)) {
+              for (final t
+                  in associationSuggestions(writtenTags, segment, writtenSet)) {
                 mergedAll.putIfAbsent(t.en, () => t);
               }
               for (final t in fuzzyLiteSearch(segment)) {
@@ -6368,8 +6349,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
               pageKey = curPageKey;
               visibleCount = 40;
             }
-            final visibleSuggestions =
-                suggestions.take(visibleCount).toList();
+            final visibleSuggestions = suggestions.take(visibleCount).toList();
             // 短标签单行紧凑（标签+翻译同行），长标签两行完整显示翻译
             bool isCompactTag(TagItem t) =>
                 !_settings.showCnName ||
@@ -6407,14 +6387,11 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
 
             void insertMulti() {
               if (multiSelect.isEmpty) return;
-              final picked = suggestions
-                  .where((t) => multiSelect.contains(t.en))
-                  .toList();
+              final picked =
+                  suggestions.where((t) => multiSelect.contains(t.en)).toList();
               // 多选：首个词承接已有外壳（1::artist:），其余各自带分类前缀
-              final tagPrefix = RegExp(r'([A-Za-z]+:)$')
-                      .firstMatch(shell.$2)
-                      ?.group(1) ??
-                  '';
+              final tagPrefix =
+                  RegExp(r'([A-Za-z]+:)$').firstMatch(shell.$2)?.group(1) ?? '';
               final parts = picked
                   .map((t) => t.category == 1
                       ? 'artist:${t.en}'
@@ -6477,8 +6454,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                             IconButton(
                               tooltip: '提示词预设',
                               onPressed: _openPresets,
-                              icon: Icon(Icons.bookmark_outline,
-                                  color: kBlue),
+                              icon: Icon(Icons.bookmark_outline, color: kBlue),
                             ),
                             if (_settings.promptFloatPreview &&
                                 floatHidden &&
@@ -6486,8 +6462,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                               IconButton(
                                 onPressed: () =>
                                     setSheet(() => floatHidden = false),
-                                icon: Icon(Icons.image_outlined,
-                                    color: kBlue),
+                                icon: Icon(Icons.image_outlined, color: kBlue),
                               ),
                             IconButton(
                               onPressed: () => Navigator.pop(context),
@@ -6776,18 +6751,15 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                                                 onPressed: _chars.length >= 6
                                                     ? null
                                                     : () => setSheet(() {
-                                                          _chars.add(
-                                                              _CharEditor(
-                                                                  CharSlotData(
-                                                                      x: _chars
-                                                                              .length %
-                                                                          2 ==
+                                                          _chars.add(_CharEditor(
+                                                              CharSlotData(
+                                                                  x: _chars.length %
+                                                                              2 ==
                                                                           0
-                                                                          ? 0.25
-                                                                          : 0.75)));
+                                                                      ? 0.25
+                                                                      : 0.75)));
                                                           charIx =
-                                                              _chars.length -
-                                                                  1;
+                                                              _chars.length - 1;
                                                           charSub = 0;
                                                           completionArmed =
                                                               false;
@@ -6810,8 +6782,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                                               child: ChoiceChip(
                                                 label: Text(label),
                                                 selected: charSub == v,
-                                                onSelected: (_) =>
-                                                    setSheet(() {
+                                                onSelected: (_) => setSheet(() {
                                                   charSub = v;
                                                   completionArmed = false;
                                                 }),
@@ -6821,8 +6792,8 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                                           const Text('启用',
                                               style: TextStyle(fontSize: 12)),
                                           Switch(
-                                            value: _chars[charIx
-                                                    .clamp(0, _chars.length - 1)]
+                                            value: _chars[charIx.clamp(
+                                                    0, _chars.length - 1)]
                                                 .enabled,
                                             onChanged: (v) => setSheet(() {
                                               _chars[charIx.clamp(
@@ -6840,8 +6811,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                                                           .removeAt(charIx)
                                                           .dispose();
                                                       charIx = charIx.clamp(
-                                                          0,
-                                                          _chars.length - 1);
+                                                          0, _chars.length - 1);
                                                       _saveIndex();
                                                     }),
                                             icon: const Icon(
@@ -6858,119 +6828,137 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                                                     0, _chars.length - 1)],
                                                 setSheet)
                                             : Container(
-                                          padding: const EdgeInsets.symmetric(
-                                              horizontal: 13, vertical: 11),
-                                          decoration: BoxDecoration(
-                                            color: const Color(0xD9F5F5F7),
-                                            borderRadius:
-                                                BorderRadius.circular(14),
-                                          ),
-                                          child: TextField(
-                                            controller: controller,
-                                            maxLines: null,
-                                            expands: true,
-                                            textAlignVertical:
-                                                TextAlignVertical.top,
-                                            style: TextStyle(
-                                                fontSize: 12.5,
-                                                height: 1.78,
-                                                letterSpacing: -0.125,
-                                                color: kInk),
-                                            decoration: InputDecoration(
-                                              border: InputBorder.none,
-                                              hintText: tab == 0
-                                                  ? '正面提示词（支持中文/拼音补全）'
-                                                  : tab == 1
-                                                      ? '负面提示词'
-                                                      : charSub == 1
-                                                          ? '角色${charIx + 1} 负面提示词'
-                                                          : '角色${charIx + 1} 正面（自动加 girl 前缀）',
-                                              hintStyle: TextStyle(
-                                                  color: kGray, fontSize: 13),
-                                            ),
-                                            onChanged: (_) => setSheet(() {
-                                              completionArmed = true;
-                                              completionDismissed = false;
-                                            }),
-                                            contextMenuBuilder:
-                                                (ctx, editableState) {
-                                              final sel = controller.selection;
-                                              final hasSel = tab == 0 &&
-                                                  sel.isValid &&
-                                                  !sel.isCollapsed;
-                                              final items =
-                                                  <ContextMenuButtonItem>[
-                                                if (hasSel && _fixedMode)
-                                                  ContextMenuButtonItem(
-                                                    label: '设为固定标签',
-                                                    onPressed: () {
-                                                      final a = sel.start.clamp(
-                                                          0,
-                                                          controller
-                                                              .text.length);
-                                                      final b = sel.end.clamp(
-                                                          0,
-                                                          controller
-                                                              .text.length);
-                                                      if (b > a) {
-                                                        _addFixed(a, b);
-                                                        _toast(
-                                                            '已固定该段，填入/速测不会影响它');
-                                                      }
-                                                      editableState
-                                                          .hideToolbar();
-                                                      setSheet(() {});
-                                                    },
+                                                padding:
+                                                    const EdgeInsets.symmetric(
+                                                        horizontal: 13,
+                                                        vertical: 11),
+                                                decoration: BoxDecoration(
+                                                  color:
+                                                      const Color(0xD9F5F5F7),
+                                                  borderRadius:
+                                                      BorderRadius.circular(14),
+                                                ),
+                                                child: TextField(
+                                                  controller: controller,
+                                                  maxLines: null,
+                                                  expands: true,
+                                                  textAlignVertical:
+                                                      TextAlignVertical.top,
+                                                  style: TextStyle(
+                                                      fontSize: 12.5,
+                                                      height: 1.78,
+                                                      letterSpacing: -0.125,
+                                                      color: kInk),
+                                                  decoration: InputDecoration(
+                                                    border: InputBorder.none,
+                                                    hintText: tab == 0
+                                                        ? '正面提示词（支持中文/拼音补全）'
+                                                        : tab == 1
+                                                            ? '负面提示词'
+                                                            : charSub == 1
+                                                                ? '角色${charIx + 1} 负面提示词'
+                                                                : '角色${charIx + 1} 正面（自动加 girl 前缀）',
+                                                    hintStyle: TextStyle(
+                                                        color: kGray,
+                                                        fontSize: 13),
                                                   ),
-                                                if (hasSel &&
-                                                    _fixedMode &&
-                                                    _fixedSegs.any((e) =>
-                                                        sel.start < e.end &&
-                                                        sel.end > e.start))
-                                                  ContextMenuButtonItem(
-                                                    label: '取消固定',
-                                                    onPressed: () {
-                                                      _removeFixedOverlapping(
-                                                          sel.start, sel.end);
-                                                      editableState
-                                                          .hideToolbar();
-                                                      setSheet(() {});
-                                                    },
-                                                  ),
-                                                if (hasSel && _artistTestMode)
-                                                  ContextMenuButtonItem(
-                                                    label: '设为画师替换位',
-                                                    onPressed: () {
-                                                      final a = sel.start.clamp(
-                                                          0,
-                                                          controller
-                                                              .text.length);
-                                                      final b = sel.end.clamp(
-                                                          0,
-                                                          controller
-                                                              .text.length);
-                                                      if (b > a) {
-                                                        _setSlot(a, b);
-                                                        _toast(
-                                                            '已设为画师替换位：$_slotText');
-                                                      }
-                                                      editableState
-                                                          .hideToolbar();
-                                                      setSheet(() {});
-                                                    },
-                                                  ),
-                                                ...editableState
-                                                    .contextMenuButtonItems,
-                                              ];
-                                              return AdaptiveTextSelectionToolbar
-                                                  .buttonItems(
-                                                anchors: editableState
-                                                    .contextMenuAnchors,
-                                                buttonItems: items,
-                                              );
-                                            },
-                                          ),
-                                        ),
+                                                  onChanged: (_) =>
+                                                      setSheet(() {
+                                                    completionArmed = true;
+                                                    completionDismissed = false;
+                                                  }),
+                                                  contextMenuBuilder:
+                                                      (ctx, editableState) {
+                                                    final sel =
+                                                        controller.selection;
+                                                    final hasSel = tab == 0 &&
+                                                        sel.isValid &&
+                                                        !sel.isCollapsed;
+                                                    final items =
+                                                        <ContextMenuButtonItem>[
+                                                      if (hasSel && _fixedMode)
+                                                        ContextMenuButtonItem(
+                                                          label: '设为固定标签',
+                                                          onPressed: () {
+                                                            final a = sel.start
+                                                                .clamp(
+                                                                    0,
+                                                                    controller
+                                                                        .text
+                                                                        .length);
+                                                            final b = sel.end
+                                                                .clamp(
+                                                                    0,
+                                                                    controller
+                                                                        .text
+                                                                        .length);
+                                                            if (b > a) {
+                                                              _addFixed(a, b);
+                                                              _toast(
+                                                                  '已固定该段，填入/速测不会影响它');
+                                                            }
+                                                            editableState
+                                                                .hideToolbar();
+                                                            setSheet(() {});
+                                                          },
+                                                        ),
+                                                      if (hasSel &&
+                                                          _fixedMode &&
+                                                          _fixedSegs.any((e) =>
+                                                              sel.start <
+                                                                  e.end &&
+                                                              sel.end >
+                                                                  e.start))
+                                                        ContextMenuButtonItem(
+                                                          label: '取消固定',
+                                                          onPressed: () {
+                                                            _removeFixedOverlapping(
+                                                                sel.start,
+                                                                sel.end);
+                                                            editableState
+                                                                .hideToolbar();
+                                                            setSheet(() {});
+                                                          },
+                                                        ),
+                                                      if (hasSel &&
+                                                          _artistTestMode)
+                                                        ContextMenuButtonItem(
+                                                          label: '设为画师替换位',
+                                                          onPressed: () {
+                                                            final a = sel.start
+                                                                .clamp(
+                                                                    0,
+                                                                    controller
+                                                                        .text
+                                                                        .length);
+                                                            final b = sel.end
+                                                                .clamp(
+                                                                    0,
+                                                                    controller
+                                                                        .text
+                                                                        .length);
+                                                            if (b > a) {
+                                                              _setSlot(a, b);
+                                                              _toast(
+                                                                  '已设为画师替换位：$_slotText');
+                                                            }
+                                                            editableState
+                                                                .hideToolbar();
+                                                            setSheet(() {});
+                                                          },
+                                                        ),
+                                                      ...editableState
+                                                          .contextMenuButtonItems,
+                                                    ];
+                                                    return AdaptiveTextSelectionToolbar
+                                                        .buttonItems(
+                                                      anchors: editableState
+                                                          .contextMenuAnchors,
+                                                      buttonItems: items,
+                                                    );
+                                                  },
+                                                ),
+                                              ),
                                       ),
                                       if (findGluedArtists(controller.text)
                                           .isNotEmpty) ...[
@@ -7079,8 +7067,8 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                                                     ? _completionEmptyGuide(
                                                         segment,
                                                         (tag) => insertTag(
-                                                            TagItem(tag, '', '', 0, 0)))
-
+                                                            TagItem(tag, '', '',
+                                                                0, 0)))
                                                     : NotificationListener<
                                                         ScrollNotification>(
                                                         onNotification: (n) {
@@ -7130,67 +7118,107 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                                                             final t =
                                                                 visibleSuggestions[
                                                                     i];
-                                                          final isWritten =
-                                                              writtenSet.contains(
-                                                                  t.en.toLowerCase());
-                                                          final isPicked =
-                                                              multiSelect
-                                                                  .contains(t.en);
-                                                          return InkWell(
-                                                            onTap: () {
-                                                              if (multiSelect
-                                                                  .isNotEmpty) {
-                                                                setSheet(() {
-                                                                  isPicked
-                                                                      ? multiSelect.remove(t.en)
-                                                                      : multiSelect.add(t.en);
-                                                                });
-                                                              } else {
-                                                                insertTag(t);
-                                                              }
-                                                            },
-                                                            onLongPress: () =>
-                                                                setSheet(() {
-                                                              isPicked
-                                                                  ? multiSelect.remove(t.en)
-                                                                  : multiSelect.add(t.en);
-                                                            }),
-                                                            child: SizedBox(
-                                                              height: tagRowHeight(t),
-                                                              child: Padding(
-                                                                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-                                                                child: Column(
-                                                                  mainAxisAlignment: MainAxisAlignment.center,
-                                                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                                                  children: [
-                                                                    Row(children: [
-                                                                      Container(width: 7, height: 7, decoration: BoxDecoration(color: _catColor(t.category), shape: BoxShape.circle)),
-                                                                      const SizedBox(width: 8),
-                                                                      Flexible(child: Text(t.en, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600, letterSpacing: -0.25, color: kInk))),
-                                                                      if (isCompactTag(t) && _settings.showCnName && t.cn.isNotEmpty) ...[
-                                                                        const SizedBox(width: 8),
-                                                                        Expanded(child: Text(t.cn, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 11.5, color: kGray))),
-                                                                      ] else
-                                                                        const Spacer(),
-                                                                      if (_settings.showHeat) Text(t.count >= 1000 ? '${(t.count / 1000).round()}k' : '${t.count}', style: TextStyle(fontSize: 10.5, color: AppColors.ink3)),
-                                                                      const SizedBox(width: 6),
-                                                                      if (isWritten || isPicked)
-                                                                        Container(
-                                                                          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                                                                          decoration: BoxDecoration(color: AppColors.fill, borderRadius: BorderRadius.circular(99)),
-                                                                          child: Text(isWritten ? '已写' : '已选', style: TextStyle(fontSize: 10, fontWeight: FontWeight.w700, color: kGray)),
+                                                            final isWritten =
+                                                                writtenSet
+                                                                    .contains(t
+                                                                        .en
+                                                                        .toLowerCase());
+                                                            final isPicked =
+                                                                multiSelect
+                                                                    .contains(
+                                                                        t.en);
+                                                            return InkWell(
+                                                              onTap: () {
+                                                                if (multiSelect
+                                                                    .isNotEmpty) {
+                                                                  setSheet(() {
+                                                                    isPicked
+                                                                        ? multiSelect.remove(t
+                                                                            .en)
+                                                                        : multiSelect
+                                                                            .add(t.en);
+                                                                  });
+                                                                } else {
+                                                                  insertTag(t);
+                                                                }
+                                                              },
+                                                              onLongPress: () =>
+                                                                  setSheet(() {
+                                                                isPicked
+                                                                    ? multiSelect
+                                                                        .remove(t
+                                                                            .en)
+                                                                    : multiSelect
+                                                                        .add(t
+                                                                            .en);
+                                                              }),
+                                                              child: SizedBox(
+                                                                height:
+                                                                    tagRowHeight(
+                                                                        t),
+                                                                child: Padding(
+                                                                  padding: const EdgeInsets
+                                                                      .symmetric(
+                                                                      horizontal:
+                                                                          8,
+                                                                      vertical:
+                                                                          4),
+                                                                  child: Column(
+                                                                    mainAxisAlignment:
+                                                                        MainAxisAlignment
+                                                                            .center,
+                                                                    crossAxisAlignment:
+                                                                        CrossAxisAlignment
+                                                                            .start,
+                                                                    children: [
+                                                                      Row(
+                                                                          children: [
+                                                                            Container(
+                                                                                width: 7,
+                                                                                height: 7,
+                                                                                decoration: BoxDecoration(color: _catColor(t.category), shape: BoxShape.circle)),
+                                                                            const SizedBox(width: 8),
+                                                                            Flexible(child: Text(t.en, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600, letterSpacing: -0.25, color: kInk))),
+                                                                            if (isCompactTag(t) &&
+                                                                                _settings.showCnName &&
+                                                                                t.cn.isNotEmpty) ...[
+                                                                              const SizedBox(width: 8),
+                                                                              Expanded(child: Text(t.cn, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 11.5, color: kGray))),
+                                                                            ] else
+                                                                              const Spacer(),
+                                                                            if (_settings.showHeat)
+                                                                              Text(t.count >= 1000 ? '${(t.count / 1000).round()}k' : '${t.count}', style: TextStyle(fontSize: 10.5, color: AppColors.ink3)),
+                                                                            const SizedBox(width: 6),
+                                                                            if (isWritten ||
+                                                                                isPicked)
+                                                                              Container(
+                                                                                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                                                                                decoration: BoxDecoration(color: AppColors.fill, borderRadius: BorderRadius.circular(99)),
+                                                                                child: Text(isWritten ? '已写' : '已选', style: TextStyle(fontSize: 10, fontWeight: FontWeight.w700, color: kGray)),
+                                                                              ),
+                                                                          ]),
+                                                                      if (!isCompactTag(
+                                                                              t) &&
+                                                                          _settings
+                                                                              .showCnName &&
+                                                                          t.cn.isNotEmpty)
+                                                                        Padding(
+                                                                          padding: const EdgeInsets
+                                                                              .only(
+                                                                              left: 15,
+                                                                              top: 2),
+                                                                          child: Text(
+                                                                              t.cn,
+                                                                              maxLines: 2,
+                                                                              overflow: TextOverflow.visible,
+                                                                              softWrap: true,
+                                                                              style: TextStyle(fontSize: 11.5, height: 1.15, color: kGray)),
                                                                         ),
-                                                                    ]),
-                                                                    if (!isCompactTag(t) && _settings.showCnName && t.cn.isNotEmpty)
-                                                                      Padding(
-                                                                        padding: const EdgeInsets.only(left: 15, top: 2),
-                                                                        child: Text(t.cn, maxLines: 2, overflow: TextOverflow.visible, softWrap: true, style: TextStyle(fontSize: 11.5, height: 1.15, color: kGray)),
-                                                                      ),
-                                                                  ],
+                                                                    ],
+                                                                  ),
                                                                 ),
                                                               ),
-                                                            ),
-                                                          );
+                                                            );
                                                           },
                                                         ),
                                                       ),
@@ -7550,9 +7578,8 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
         color: AppColors.fill,
         borderRadius: BorderRadius.circular(11),
       ),
-      child: Text(text,
-          style: TextStyle(
-              fontSize: 11, color: kGray, height: 1.5)),
+      child:
+          Text(text, style: TextStyle(fontSize: 11, color: kGray, height: 1.5)),
     );
   }
 
@@ -7695,10 +7722,9 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
             child: Text('V4.5 官方无 Light 档，只有 Standard',
                 style: TextStyle(fontSize: 11, color: kGray)),
           ),
-        _presetPreview(
-            effectiveQuality(_model.id, _quality) == 'off'
-                ? '不添加官方正面质量词'
-                : '生成时拼到正面末尾：${officialQualitySuffix(_model.id, _quality)}'),
+        _presetPreview(effectiveQuality(_model.id, _quality) == 'off'
+            ? '不添加官方正面质量词'
+            : '生成时拼到正面末尾：${officialQualitySuffix(_model.id, _quality)}'),
         const SizedBox(height: 14),
         Text('官方质量预设 · 负面 UC', style: labelStyle),
         const SizedBox(height: 7),
@@ -7723,10 +7749,9 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
             child: Text('V4.5 Curated 官方无兽人聚焦档',
                 style: TextStyle(fontSize: 11, color: kGray)),
           ),
-        _presetPreview(
-            effectiveUcPreset(_model.id, _ucPreset) == 'none'
-                ? '不添加官方负面预设，只用你的负面文本'
-                : '生成时拼到负面最前：${officialUcPrefix(_model.id, _ucPreset)}'),
+        _presetPreview(effectiveUcPreset(_model.id, _ucPreset) == 'none'
+            ? '不添加官方负面预设，只用你的负面文本'
+            : '生成时拼到负面最前：${officialUcPrefix(_model.id, _ucPreset)}'),
         Padding(
           padding: EdgeInsets.only(top: 6),
           child: Text('预设只在生成时拼接，不改写你的提示词、负面与固定标签；选择会被记忆。',

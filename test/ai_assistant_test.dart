@@ -1,5 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:novelai_client/ai_assistant.dart';
+import 'package:novelai_client/ai_tavern_preset.dart';
 
 void main() {
   test('解析 JSON 合同', () {
@@ -150,8 +151,7 @@ void main() {
   });
 
   test('规则往返与启用状态', () {
-    final r = AiRule(
-        id: 'x', name: '我的规则', content: '内容', enabled: false);
+    final r = AiRule(id: 'x', name: '我的规则', content: '内容', enabled: false);
     final back = AiRule.fromJson(r.toJson());
     expect(back.name, '我的规则');
     expect(back.enabled, isFalse);
@@ -186,5 +186,87 @@ void main() {
     final back = AiConversation.fromJson(conv.toJson());
     expect(back.draft, '没发完');
     expect(back.messages.first.error, isTrue);
+  });
+
+  test('内置 SillyTavern 适配预设条目与槽位', () {
+    final preset = builtinAiTavernPreset();
+    expect(preset.builtin, isTrue);
+    expect(preset.entries.length, greaterThan(30));
+    expect(preset.entries.any((e) => e.marker == 'chatHistory'), isTrue);
+    final built = buildAiTavernMessages(preset);
+    expect(built.pre, isNotEmpty);
+    expect(built.post.map((m) => m['content']).join(), contains('JSON'));
+  });
+
+  test('导入 SillyTavern 预设保留顺序开关且忽略扩展', () {
+    final result = parseSillyTavernPreset({
+      'temperature': 1,
+      'top_p': 0.9,
+      'reasoning_effort': 'high',
+      'prompts': [
+        {'identifier': 'b', 'name': '后', 'role': 'system', 'content': 'B'},
+        {
+          'identifier': 'chatHistory',
+          'name': '聊天记录',
+          'role': 'system',
+          'marker': true
+        },
+        {
+          'identifier': 'a',
+          'name': '前',
+          'role': 'system',
+          'content': 'A {{user}}'
+        },
+        {'identifier': 'off', 'name': '关', 'role': 'system', 'content': 'OFF'},
+      ],
+      'prompt_order': [
+        {
+          'character_id': 100001,
+          'order': [
+            {'identifier': 'a', 'enabled': true},
+            {'identifier': 'chatHistory', 'enabled': true},
+            {'identifier': 'b', 'enabled': true},
+            {'identifier': 'off', 'enabled': false},
+          ],
+        }
+      ],
+      'extensions': {
+        'regex_scripts': [],
+        'tavern_helper': {'scripts': []},
+      },
+    }, name: '测试预设');
+    expect(result.preset.entries.map((e) => e.id),
+        ['a', 'chatHistory', 'b', 'off']);
+    expect(result.warnings.join(), contains('扩展未导入'));
+    final built = buildAiTavernMessages(result.preset);
+    expect(built.pre.single['content'], 'A 用户');
+    expect(built.post.single['content'], 'B');
+    expect(result.preset.toSillyTavernJson()['extensions'], isEmpty);
+  });
+
+  test('酒馆纯文本宏与变量', () {
+    final preset = builtinAiTavernPreset()
+      ..userName = '谢'
+      ..charName = '凌霜';
+    final vars = <String, String>{};
+    final out = expandTavernMacros(
+      '{{setvar::mood::冷}}{{user}}对{{char}}：{{getvar::mood}} {{unknown}}',
+      preset: preset,
+      variables: vars,
+    );
+    expect(out, '谢对凌霜：冷');
+    expect(vars['mood'], '冷');
+  });
+
+  test('预设往返保留采样与条目', () {
+    final preset = builtinAiTavernPreset()
+      ..temperature = 1.1
+      ..topP = 0.8
+      ..maxTokens = 4096;
+    final back = AiTavernPreset.fromJson(preset.toJson());
+    expect(back.temperature, 1.1);
+    expect(back.topP, 0.8);
+    expect(back.maxTokens, 4096);
+    expect(back.entries.length, preset.entries.length);
   });
 }

@@ -14,7 +14,8 @@ class SettingsPage extends StatefulWidget {
   State<SettingsPage> createState() => _SettingsPageState();
 }
 
-class _SettingsPageState extends State<SettingsPage> with WidgetsBindingObserver {
+class _SettingsPageState extends State<SettingsPage>
+    with WidgetsBindingObserver {
   final _secure = const FlutterSecureStorage();
   double? _dictProgress;
   String? _dictStatus;
@@ -32,6 +33,7 @@ class _SettingsPageState extends State<SettingsPage> with WidgetsBindingObserver
   bool _codexBusy = false;
   String? _codexStatus;
   BackgroundPermState? _bgPerm;
+  String _aiPresetSummary = '内置适配版 · 条目与采样可管理';
 
   AppSettings get _settings => SettingsStore.instance.settings;
 
@@ -41,12 +43,25 @@ class _SettingsPageState extends State<SettingsPage> with WidgetsBindingObserver
     WidgetsBinding.instance.addObserver(this);
     _loadBooruAccounts();
     _loadBgPerm();
+    _loadAiPresetSummary();
   }
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     // 从系统设置跳回来时刷新权限状态（通知/电池白名单可能刚改）
     if (state == AppLifecycleState.resumed) _loadBgPerm();
+  }
+
+  Future<void> _loadAiPresetSummary() async {
+    final store = AiTavernPresetStore.instance;
+    await store.load();
+    if (!mounted) return;
+    final active = store.active;
+    setState(() {
+      _aiPresetSummary = active == null
+          ? '当前未启用预设 · 点按导入或启用'
+          : '当前：${active.name} · ${active.enabledCount}/${active.entries.length} 条启用';
+    });
   }
 
   Future<void> _loadBgPerm() async {
@@ -78,8 +93,8 @@ class _SettingsPageState extends State<SettingsPage> with WidgetsBindingObserver
                           fontSize: 15, letterSpacing: -0.15, color: kInk)),
                   const SizedBox(height: 2),
                   Text(subtitle,
-                      style: TextStyle(
-                          fontSize: 12, height: 1.35, color: kGray)),
+                      style:
+                          TextStyle(fontSize: 12, height: 1.35, color: kGray)),
                 ],
               ),
             ),
@@ -127,7 +142,6 @@ class _SettingsPageState extends State<SettingsPage> with WidgetsBindingObserver
     _codexUrl.dispose();
     super.dispose();
   }
-
 
   /// 切换 API 站点：第三方需二次确认风险，确认后持久化并刷新额度。
   Future<void> _pickApiSite(String site) async {
@@ -184,7 +198,8 @@ class _SettingsPageState extends State<SettingsPage> with WidgetsBindingObserver
 
   Future<void> _manualCheckUpdate() async {
     showTopToast(context, '正在检查更新…');
-    final result = await UpdateChecker.checkDetailed(preview: _settings.previewUpdate);
+    final result =
+        await UpdateChecker.checkDetailed(preview: _settings.previewUpdate);
     if (!mounted) return;
     if (result.status != UpdateCheckStatus.updateAvailable) {
       showTopToast(
@@ -218,8 +233,7 @@ class _SettingsPageState extends State<SettingsPage> with WidgetsBindingObserver
               },
               child: const Text('忽略此版本')),
           TextButton(
-              onPressed: () => Navigator.pop(context),
-              child: const Text('稍后')),
+              onPressed: () => Navigator.pop(context), child: const Text('稍后')),
           FilledButton(
             style: FilledButton.styleFrom(backgroundColor: kBlue),
             onPressed: () {
@@ -676,12 +690,12 @@ class _SettingsPageState extends State<SettingsPage> with WidgetsBindingObserver
                   ),
                 ),
                 const SizedBox(height: 8),
-                Text(
-                    'Token 只保存在本机安全存储，界面掩码显示，不会上传第三方，也不会写进源码。长按账号胶囊拖动可切换。',
+                Text('Token 只保存在本机安全存储，界面掩码显示，不会上传第三方，也不会写进源码。长按账号胶囊拖动可切换。',
                     style: TextStyle(fontSize: 12, color: kGray)),
               ]),
           _section('API 站点', children: [
-            _pad(Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            _pad(
+                Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
               const Text('请求发送到', style: TextStyle(fontSize: 15)),
               const SizedBox(height: 4),
               Text('当前：${ApiSite.label}（${ApiSite.base}）',
@@ -710,8 +724,7 @@ class _SettingsPageState extends State<SettingsPage> with WidgetsBindingObserver
                         fontWeight: _settings.apiSite == site.$1
                             ? FontWeight.w600
                             : FontWeight.w500,
-                        color:
-                            _settings.apiSite == site.$1 ? kBlue : kGray),
+                        color: _settings.apiSite == site.$1 ? kBlue : kGray),
                     onSelected: (_) => _pickApiSite(site.$1),
                   ),
               ]),
@@ -804,7 +817,8 @@ class _SettingsPageState extends State<SettingsPage> with WidgetsBindingObserver
               },
             ),
             settingDivider,
-            _pad(Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            _pad(
+                Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
               const Text('圆点显示数量', style: TextStyle(fontSize: 15)),
               const SizedBox(height: 4),
               Text('圆点窗口随当前图滑动，当前胶囊居中',
@@ -1381,8 +1395,7 @@ class _SettingsPageState extends State<SettingsPage> with WidgetsBindingObserver
                       (CodexManager.instance.count > 0
                           ? '已导入 ${CodexManager.instance.count} 条词条，补全与预设可搜，带「法典」标'
                           : '词条与数据汇编有版权限制，本应用不内置、不打包分发；请自行下载数据包后在此导入'),
-                  style:
-                      TextStyle(fontSize: 12, height: 1.4, color: kGray)),
+                  style: TextStyle(fontSize: 12, height: 1.4, color: kGray)),
               const SizedBox(height: 10),
               _accountField(_codexUrl, '法典数据包 URL（JSON）',
                   hint: '粘贴你自行下载的数据包直链'),
@@ -1414,6 +1427,26 @@ class _SettingsPageState extends State<SettingsPage> with WidgetsBindingObserver
               ]),
             ])),
           ]),
+          _section('AI 助手', children: [
+            ListTile(
+              contentPadding: const EdgeInsets.fromLTRB(16, 6, 12, 6),
+              leading: Icon(Icons.tune_outlined, color: kBlue),
+              title: const Text('SillyTavern 预设管理',
+                  style: TextStyle(fontSize: 15)),
+              subtitle: Text(
+                  '$_aiPresetSummary\n内置水苍玉适配版；可导入酒馆 JSON，管理条目顺序、开关、资料槽位与采样参数。脚本和正则不会执行。',
+                  style: TextStyle(fontSize: 12, height: 1.45, color: kGray)),
+              trailing: Icon(Icons.chevron_right, color: kGray),
+              onTap: () async {
+                await Navigator.push<void>(
+                  context,
+                  MaterialPageRoute(
+                      builder: (_) => const AiTavernPresetsPage()),
+                );
+                await _loadAiPresetSummary();
+              },
+            ),
+          ]),
           _section('灵感图库',
               innerPadding: const EdgeInsets.fromLTRB(16, 14, 16, 14),
               children: [
@@ -1429,8 +1462,7 @@ class _SettingsPageState extends State<SettingsPage> with WidgetsBindingObserver
                 const SizedBox(height: 8),
                 Text(
                     'Danbooru ${_danSaved ? '已登录' : '未登录'} · Gelbooru ${_gelSaved ? '已登录' : '未登录'}。点头像可登录、同步收藏、退出；API Key 只存本机安全存储。',
-                    style: TextStyle(
-                        fontSize: 12, height: 1.5, color: kGray)),
+                    style: TextStyle(fontSize: 12, height: 1.5, color: kGray)),
                 const SizedBox(height: 14),
                 const Align(
                   alignment: Alignment.centerLeft,
@@ -1476,8 +1508,7 @@ class _SettingsPageState extends State<SettingsPage> with WidgetsBindingObserver
               children: [
                 ListTile(
                   contentPadding: EdgeInsets.zero,
-                  leading:
-                      Icon(Icons.receipt_long_outlined, color: kBlue),
+                  leading: Icon(Icons.receipt_long_outlined, color: kBlue),
                   title:
                       const Text('查看 / 导出日志', style: TextStyle(fontSize: 15)),
                   subtitle: Text('记录账户查询、生成与错误，可导出发给开发者修复；不含 Token 原文',
@@ -1514,8 +1545,7 @@ class _SettingsPageState extends State<SettingsPage> with WidgetsBindingObserver
                 settingDivider,
                 ListTile(
                   contentPadding: EdgeInsets.zero,
-                  leading: Icon(Icons.system_update_outlined,
-                      color: kBlue),
+                  leading: Icon(Icons.system_update_outlined, color: kBlue),
                   title: const Text('检查更新', style: TextStyle(fontSize: 15)),
                   subtitle: Text('当前 v$kAppVersion · 从 GitHub Release 下载安装',
                       style: TextStyle(fontSize: 12, color: kGray)),

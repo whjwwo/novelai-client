@@ -8,6 +8,7 @@ import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:path_provider/path_provider.dart';
 
 import 'ai_rules_builtin.dart';
+import 'ai_tavern_preset.dart';
 import 'app_log.dart';
 import 'app_settings.dart';
 import 'characters.dart';
@@ -29,6 +30,8 @@ import 'theme.dart';
 /// ai_assistant.json 的 rules 字段（旧数据无此字段时种子内置两条，
 /// 之后以用户保存为准，删光也不回退重种）。启用的规则全文拼进
 /// 系统提示词；一条都没启用时回退到下面的精简核心。
+/// v0.8.70 SillyTavern 预设适配：设置页管理条目/顺序/槽位/采样，
+/// 内置水苍玉适配版；导入只读 prompts/prompt_order，不执行脚本/正则。
 
 String _s(Object? v) => v is String ? v : (v == null ? '' : '$v');
 double _d(Object? v, double fallback) {
@@ -677,15 +680,20 @@ class AiAssistantClient {
     required String thinking,
     required double temperature,
     required bool stream,
+    double topP = 0,
+    double frequencyPenalty = 0,
+    double presencePenalty = 0,
+    int maxTokens = 0,
     required List<Map<String, String>> messages,
     void Function(String partial)? onDelta,
   }) async {
     final gen = ++_generation;
-    // 尝试序列：(流式, 带思考参数) → 去思考 → 去流式。
-    final attempts = <({bool stream, bool thinking})>[
-      (stream: stream, thinking: thinking != 'off'),
-      if (thinking != 'off') (stream: stream, thinking: false),
-      if (stream) (stream: false, thinking: false),
+    // 尝试序列：完整参数 → 去思考 → 去扩展采样 → 去流式。
+    final attempts = <({bool stream, bool thinking, bool sampling})>[
+      (stream: stream, thinking: thinking != 'off', sampling: true),
+      if (thinking != 'off') (stream: stream, thinking: false, sampling: true),
+      (stream: stream, thinking: false, sampling: false),
+      if (stream) (stream: false, thinking: false, sampling: false),
     ];
     Object? lastError;
     for (var i = 0; i < attempts.length; i++) {
@@ -700,6 +708,10 @@ class AiAssistantClient {
           thinking: a.thinking ? thinking : 'off',
           temperature: temperature,
           stream: a.stream,
+          topP: a.sampling ? topP : 0,
+          frequencyPenalty: a.sampling ? frequencyPenalty : 0,
+          presencePenalty: a.sampling ? presencePenalty : 0,
+          maxTokens: a.sampling ? maxTokens : 0,
           messages: messages,
           onDelta: onDelta,
         );
@@ -725,6 +737,10 @@ class AiAssistantClient {
     required String thinking,
     required double temperature,
     required bool stream,
+    double topP = 0,
+    double frequencyPenalty = 0,
+    double presencePenalty = 0,
+    int maxTokens = 0,
     required List<Map<String, String>> messages,
     void Function(String partial)? onDelta,
   }) async {
@@ -744,6 +760,10 @@ class AiAssistantClient {
         'model': model,
         'messages': messages,
         'temperature': temperature,
+        if (topP > 0) 'top_p': topP,
+        if (frequencyPenalty != 0) 'frequency_penalty': frequencyPenalty,
+        if (presencePenalty != 0) 'presence_penalty': presencePenalty,
+        if (maxTokens > 0) 'max_tokens': maxTokens,
         if (stream) 'stream': true,
         if (thinking != 'off') 'reasoning_effort': thinking,
       }));
@@ -964,8 +984,9 @@ class AiChatStore {
           ];
           activeId = _s(data['activeId']);
           presets = [
-            for (final p
-                in (data['presets'] is List ? data['presets'] as List : const []))
+            for (final p in (data['presets'] is List
+                ? data['presets'] as List
+                : const []))
               if (p is Map && _s(p['id']).isNotEmpty) AiPreset.fromJson(p)
           ];
           // rules 字段存在（哪怕空数组）就以保存为准；不存在才是
@@ -1020,7 +1041,8 @@ class AiChatStore {
           if (c.messages.length > maxMessagesPerConversation) {
             final drop = c.messages.length - maxMessagesPerConversation;
             c.messages = c.messages.sublist(drop);
-            c.contextStart = (c.contextStart - drop).clamp(0, c.messages.length);
+            c.contextStart =
+                (c.contextStart - drop).clamp(0, c.messages.length);
           }
         }
         final f = await _file();
@@ -1135,8 +1157,8 @@ class _AiRulesPageState extends State<AiRulesPage> {
                       Row(children: [
                         Text(
                             '${contentC.text.length} 字 · 约 ${tokenLabel(estimateTokens(contentC.text))}',
-                            style: TextStyle(
-                                fontSize: 12, color: AppColors.ink3)),
+                            style:
+                                TextStyle(fontSize: 12, color: AppColors.ink3)),
                         const Spacer(),
                         TextButton.icon(
                           icon: const Icon(Icons.content_paste_outlined,
@@ -1164,8 +1186,7 @@ class _AiRulesPageState extends State<AiRulesPage> {
                           maxLines: null,
                           minLines: null,
                           textAlignVertical: TextAlignVertical.top,
-                          style:
-                              const TextStyle(fontSize: 13, height: 1.5),
+                          style: const TextStyle(fontSize: 13, height: 1.5),
                           decoration: const InputDecoration(
                             hintText: '规则全文……支持 {{#nl}}…{{/nl}} 宏，'
                                 '附带自然语言时保留、关掉时剔除',
@@ -1223,7 +1244,10 @@ class _AiRulesPageState extends State<AiRulesPage> {
       ),
     );
     if (ok != true) return;
-    _store.rules = [for (final r in _store.rules) if (r.id != rule.id) r];
+    _store.rules = [
+      for (final r in _store.rules)
+        if (r.id != rule.id) r
+    ];
     _persist();
   }
 
@@ -1277,43 +1301,40 @@ class _AiRulesPageState extends State<AiRulesPage> {
       body: Column(children: [
         Padding(
           padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
-          child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  '已启用 $_enabledCount / ${_store.rules.length} 条 · '
-                  '每轮约多发 ${tokenLabel(enabledTokens)}',
-                  style: TextStyle(
-                      fontSize: 13,
-                      fontWeight: FontWeight.w600,
-                      color: AppColors.ink),
-                ),
-                const SizedBox(height: 4),
-                Text(
-                  '启用的规则全文会拼进系统提示词发给模型。两条内置规则是你的'
-                  ' NAI 规范+思维链原文，全开每轮 token 消耗大，'
-                  '额度紧时可以只开一条或全关（全关自动用精简核心）。',
-                  style: TextStyle(fontSize: 12, color: AppColors.ink2),
-                ),
-                const SizedBox(height: 10),
-                TextField(
-                  controller: _search,
-                  decoration: const InputDecoration(
-                      hintText: '搜索规则',
-                      prefixIcon: Icon(Icons.search, size: 18),
-                      isDense: true,
-                      border: OutlineInputBorder()),
-                  onChanged: (_) => setState(() {}),
-                ),
-              ]),
+          child:
+              Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Text(
+              '已启用 $_enabledCount / ${_store.rules.length} 条 · '
+              '每轮约多发 ${tokenLabel(enabledTokens)}',
+              style: TextStyle(
+                  fontSize: 13,
+                  fontWeight: FontWeight.w600,
+                  color: AppColors.ink),
+            ),
+            const SizedBox(height: 4),
+            Text(
+              '启用的规则全文会拼进系统提示词发给模型。两条内置规则是你的'
+              ' NAI 规范+思维链原文，全开每轮 token 消耗大，'
+              '额度紧时可以只开一条或全关（全关自动用精简核心）。',
+              style: TextStyle(fontSize: 12, color: AppColors.ink2),
+            ),
+            const SizedBox(height: 10),
+            TextField(
+              controller: _search,
+              decoration: const InputDecoration(
+                  hintText: '搜索规则',
+                  prefixIcon: Icon(Icons.search, size: 18),
+                  isDense: true,
+                  border: OutlineInputBorder()),
+              onChanged: (_) => setState(() {}),
+            ),
+          ]),
         ),
         Expanded(
           child: list.isEmpty
               ? Center(
                   child: Text(
-                      _store.rules.isEmpty
-                          ? '还没有规则，点右上角新增，或恢复内置规则'
-                          : '没有匹配的规则',
+                      _store.rules.isEmpty ? '还没有规则，点右上角新增，或恢复内置规则' : '没有匹配的规则',
                       style: TextStyle(color: AppColors.ink2)))
               : ListView.builder(
                   padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
@@ -1330,8 +1351,7 @@ class _AiRulesPageState extends State<AiRulesPage> {
                         border: Border.all(color: AppColors.line),
                       ),
                       child: ListTile(
-                        contentPadding:
-                            const EdgeInsets.fromLTRB(14, 6, 6, 6),
+                        contentPadding: const EdgeInsets.fromLTRB(14, 6, 6, 6),
                         title: Row(children: [
                           Flexible(
                             child: Text(r.name,
@@ -1360,60 +1380,55 @@ class _AiRulesPageState extends State<AiRulesPage> {
                           maxLines: 3,
                           overflow: TextOverflow.ellipsis,
                         ),
-                        trailing: Row(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              Switch(
-                                value: r.enabled,
-                                activeThumbColor: AppColors.blue,
-                                onChanged: (v) {
-                                  r.enabled = v;
-                                  r.updatedAt =
-                                      DateTime.now().millisecondsSinceEpoch;
-                                  _persist();
-                                },
-                              ),
-                              PopupMenuButton<String>(
-                                icon: const Icon(Icons.more_horiz),
-                                onSelected: (v) async {
-                                  if (v == 'edit') {
-                                    _editRule(r);
-                                  } else if (v == 'copy') {
-                                    await Clipboard.setData(
-                                        ClipboardData(text: r.content));
-                                    if (mounted) {
-                                      ScaffoldMessenger.of(context)
-                                          .showSnackBar(const SnackBar(
-                                              content: Text('规则全文已复制')));
-                                    }
-                                  } else if (v == 'duplicate') {
-                                    _store.rules = [
-                                      ..._store.rules,
-                                      AiRule(
-                                        id: 'rule-${DateTime.now().microsecondsSinceEpoch}',
-                                        name: '${r.name}（副本）',
-                                        content: r.content,
-                                        enabled: false,
-                                      ),
-                                    ];
-                                    _persist();
-                                  } else if (v == 'delete') {
-                                    _confirmDelete(r);
-                                  }
-                                },
-                                itemBuilder: (_) => const [
-                                  PopupMenuItem(
-                                      value: 'edit', child: Text('查看 / 编辑')),
-                                  PopupMenuItem(
-                                      value: 'copy', child: Text('复制全文')),
-                                  PopupMenuItem(
-                                      value: 'duplicate',
-                                      child: Text('复制为新规则')),
-                                  PopupMenuItem(
-                                      value: 'delete', child: Text('删除')),
-                                ],
-                              ),
-                            ]),
+                        trailing:
+                            Row(mainAxisSize: MainAxisSize.min, children: [
+                          Switch(
+                            value: r.enabled,
+                            activeThumbColor: AppColors.blue,
+                            onChanged: (v) {
+                              r.enabled = v;
+                              r.updatedAt =
+                                  DateTime.now().millisecondsSinceEpoch;
+                              _persist();
+                            },
+                          ),
+                          PopupMenuButton<String>(
+                            icon: const Icon(Icons.more_horiz),
+                            onSelected: (v) async {
+                              if (v == 'edit') {
+                                _editRule(r);
+                              } else if (v == 'copy') {
+                                await Clipboard.setData(
+                                    ClipboardData(text: r.content));
+                                if (mounted) {
+                                  ScaffoldMessenger.of(context).showSnackBar(
+                                      const SnackBar(content: Text('规则全文已复制')));
+                                }
+                              } else if (v == 'duplicate') {
+                                _store.rules = [
+                                  ..._store.rules,
+                                  AiRule(
+                                    id: 'rule-${DateTime.now().microsecondsSinceEpoch}',
+                                    name: '${r.name}（副本）',
+                                    content: r.content,
+                                    enabled: false,
+                                  ),
+                                ];
+                                _persist();
+                              } else if (v == 'delete') {
+                                _confirmDelete(r);
+                              }
+                            },
+                            itemBuilder: (_) => const [
+                              PopupMenuItem(
+                                  value: 'edit', child: Text('查看 / 编辑')),
+                              PopupMenuItem(value: 'copy', child: Text('复制全文')),
+                              PopupMenuItem(
+                                  value: 'duplicate', child: Text('复制为新规则')),
+                              PopupMenuItem(value: 'delete', child: Text('删除')),
+                            ],
+                          ),
+                        ]),
                         onTap: () => _editRule(r),
                       ),
                     );
@@ -1435,8 +1450,8 @@ class _AiRulesPageState extends State<AiRulesPage> {
               const SizedBox(width: 10),
               Expanded(
                 child: FilledButton.icon(
-                  style: FilledButton.styleFrom(
-                      backgroundColor: AppColors.blue),
+                  style:
+                      FilledButton.styleFrom(backgroundColor: AppColors.blue),
                   icon: const Icon(Icons.add, size: 18),
                   label: const Text('新增规则'),
                   onPressed: () => _editRule(null),
@@ -1463,6 +1478,7 @@ class AiAssistantPage extends StatefulWidget {
 
 class _AiAssistantPageState extends State<AiAssistantPage> {
   final _store = AiChatStore();
+  final _tavern = AiTavernPresetStore.instance;
   final _client = AiAssistantClient();
   final _input = TextEditingController();
   final _scroll = ScrollController();
@@ -1500,7 +1516,7 @@ class _AiAssistantPageState extends State<AiAssistantPage> {
       final pos = _scroll.position;
       _stickBottom = pos.maxScrollExtent - pos.pixels < 120;
     });
-    _store.load().then((_) {
+    Future.wait([_store.load(), _tavern.load()]).then((_) {
       if (!mounted) return;
       setState(() => _loading = false);
       _input.text = _store.active.draft;
@@ -1572,18 +1588,31 @@ class _AiAssistantPageState extends State<AiAssistantPage> {
     });
     try {
       final key = await _store.readKey();
+      final preset = _tavern.active;
+      final sampling = preset != null && preset.useSampling;
+      final presetMessages = buildAiTavernMessages(
+        preset,
+        lastUserMessage: text,
+        useNl: _settings.aiUseNl,
+      );
       final raw = await _client.chat(
         base: _settings.aiBaseUrl,
         key: key,
         model: _settings.aiModel,
-        thinking: _settings.aiThinking,
-        temperature: _settings.aiTemperature,
-        stream: _settings.aiStream,
+        thinking: sampling ? preset.reasoningEffort : _settings.aiThinking,
+        temperature: sampling ? preset.temperature : _settings.aiTemperature,
+        stream: sampling ? preset.stream : _settings.aiStream,
+        topP: sampling ? preset.topP : 0,
+        frequencyPenalty: sampling ? preset.frequencyPenalty : 0,
+        presencePenalty: sampling ? preset.presencePenalty : 0,
+        maxTokens: sampling ? preset.maxTokens : 0,
         messages: [
           {
             'role': 'system',
-            'content': aiSystemPrompt(useNl: _settings.aiUseNl, rules: _store.rules)
+            'content':
+                aiSystemPrompt(useNl: _settings.aiUseNl, rules: _store.rules)
           },
+          ...presetMessages.pre,
           if (conv.pinned.trim().isNotEmpty)
             {'role': 'system', 'content': '用户钉住的长期设定（每轮都遵守）：\n${conv.pinned}'},
           if (widget.homeContext.trim().isNotEmpty)
@@ -1593,6 +1622,7 @@ class _AiAssistantPageState extends State<AiAssistantPage> {
                   '${widget.homeContext}'
             },
           ...aiHistoryMessages(conv),
+          ...presetMessages.post,
         ],
         onDelta: (partial) {
           if (!mounted) return;
@@ -1654,6 +1684,14 @@ class _AiAssistantPageState extends State<AiAssistantPage> {
 
   void _stop() => _client.cancel();
 
+  Future<void> _openTavernPresets() async {
+    await Navigator.push<void>(
+      context,
+      MaterialPageRoute(builder: (_) => const AiTavernPresetsPage()),
+    );
+    if (mounted) setState(() {});
+  }
+
   Future<void> _openRules() async {
     await Navigator.push<void>(
       context,
@@ -1671,17 +1709,35 @@ class _AiAssistantPageState extends State<AiAssistantPage> {
       _input.clear();
     });
     _store.save();
-    ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('上下文已清空，提示词卡片都保留')));
+    ScaffoldMessenger.of(context)
+        .showSnackBar(const SnackBar(content: Text('上下文已清空，提示词卡片都保留')));
   }
 
   bool _pinnedExpanded = false;
 
   /// 下一轮预计发送的 token 明细（顶栏胶囊与明细弹窗共用）。
-  ({int system, int pinned, int home, int history, int draft, int total})
-      get _tokenBreakdown {
+  ({
+    int system,
+    int preset,
+    int pinned,
+    int home,
+    int history,
+    int draft,
+    int total
+  }) get _tokenBreakdown {
     final conv = _store.active;
-    final system = estimateTokens(aiSystemPrompt(useNl: _settings.aiUseNl, rules: _store.rules));
+    final system = estimateTokens(
+        aiSystemPrompt(useNl: _settings.aiUseNl, rules: _store.rules));
+    final preset = estimateTokens(
+        buildAiTavernMessages(_tavern.active, useNl: _settings.aiUseNl)
+            .pre
+            .map((m) => m['content'] ?? '')
+            .join('\n'));
+    final presetPost = estimateTokens(
+        buildAiTavernMessages(_tavern.active, useNl: _settings.aiUseNl)
+            .post
+            .map((m) => m['content'] ?? '')
+            .join('\n'));
     final pinned = estimateTokens(conv.pinned);
     final home = estimateTokens(widget.homeContext);
     final history = aiHistoryMessages(conv)
@@ -1689,11 +1745,12 @@ class _AiAssistantPageState extends State<AiAssistantPage> {
     final draft = estimateTokens(_input.text);
     return (
       system: system,
+      preset: preset + presetPost,
       pinned: pinned,
       home: home,
       history: history,
       draft: draft,
-      total: system + pinned + home + history + draft,
+      total: system + preset + presetPost + pinned + home + history + draft,
     );
   }
 
@@ -1722,7 +1779,9 @@ class _AiAssistantPageState extends State<AiAssistantPage> {
                     fontWeight: FontWeight.w700,
                     color: AppColors.ink)),
             const SizedBox(height: 10),
-            row('系统规则（启用 ${_store.rules.where((r) => r.enabled).length} 条）', b.system),
+            row('系统规则（启用 ${_store.rules.where((r) => r.enabled).length} 条）',
+                b.system),
+            row('SillyTavern 预设（${_tavern.active?.name ?? '未启用'}）', b.preset),
             row('钉住设定', b.pinned),
             row('主页当前提示词', b.home),
             row('对话历史（最近 20 条）', b.history),
@@ -1799,7 +1858,8 @@ class _AiAssistantPageState extends State<AiAssistantPage> {
                               overflow: TextOverflow.ellipsis),
                           subtitle: Text(c.fillPromptFor(_settings.aiUseNl),
                               maxLines: 2, overflow: TextOverflow.ellipsis),
-                          trailing: Row(mainAxisSize: MainAxisSize.min, children: [
+                          trailing:
+                              Row(mainAxisSize: MainAxisSize.min, children: [
                             IconButton(
                               icon: const Icon(Icons.copy_outlined, size: 18),
                               tooltip: '复制这组',
@@ -1835,8 +1895,7 @@ class _AiAssistantPageState extends State<AiAssistantPage> {
   /// 流式阶段（学 Aaalice 智能体按阶段显示在做什么）。
   String get _streamStage {
     if (_streaming.isEmpty) return '思考中';
-    if (_streaming.contains('"prompts"') ||
-        _streaming.contains('"baseTag"')) {
+    if (_streaming.contains('"prompts"') || _streaming.contains('"baseTag"')) {
       return '正在写提示词卡片';
     }
     if (_streaming.contains('"reply"')) return '正在组织说明';
@@ -2032,8 +2091,8 @@ class _AiAssistantPageState extends State<AiAssistantPage> {
                             context: ctx,
                             builder: (dctx) => AlertDialog(
                               title: const Text('预设名字'),
-                              content: TextField(
-                                  controller: nameC, autofocus: true),
+                              content:
+                                  TextField(controller: nameC, autofocus: true),
                               actions: [
                                 TextButton(
                                     onPressed: () => Navigator.pop(dctx),
@@ -2065,8 +2124,7 @@ class _AiAssistantPageState extends State<AiAssistantPage> {
                     ]),
                     if (_store.presets.isEmpty)
                       Text('把当前接口存成预设，之后一键切换（密钥单独安全存储）。',
-                          style:
-                              TextStyle(fontSize: 12, color: AppColors.ink3))
+                          style: TextStyle(fontSize: 12, color: AppColors.ink3))
                     else
                       Wrap(spacing: 8, runSpacing: 8, children: [
                         for (final p in _store.presets)
@@ -2728,12 +2786,16 @@ class _AiAssistantPageState extends State<AiAssistantPage> {
                         'high': '高'
                       }[_settings.aiThinking]}',
                       _openConfig),
-                  _capsule(tokenLabel(_tokenBreakdown.total),
-                      _openTokenDetail),
+                  _capsule(tokenLabel(_tokenBreakdown.total), _openTokenDetail),
                   _capsule(
                       '规则 ${_store.rules.where((r) => r.enabled).length}'
                       '/${_store.rules.length}',
                       _openRules),
+                  _capsule(
+                      _tavern.active == null
+                          ? '预设 关'
+                          : '预设 ${_tavern.active!.enabledCount}条',
+                      _openTavernPresets),
                 ]),
               ),
           ],
@@ -2963,8 +3025,7 @@ class _AiAssistantPageState extends State<AiAssistantPage> {
                               ),
                             ),
                           );
-                          if (i == conv.contextStart &&
-                              conv.contextStart > 0) {
+                          if (i == conv.contextStart && conv.contextStart > 0) {
                             return Column(children: [
                               Padding(
                                 padding:
@@ -3037,8 +3098,8 @@ class _AiAssistantPageState extends State<AiAssistantPage> {
                       ActionChip(
                         avatar:
                             const Icon(Icons.layers_clear_outlined, size: 15),
-                        label: const Text('清空上下文',
-                            style: TextStyle(fontSize: 12)),
+                        label:
+                            const Text('清空上下文', style: TextStyle(fontSize: 12)),
                         onPressed: _busy ? null : _clearContext,
                       ),
                     ],
