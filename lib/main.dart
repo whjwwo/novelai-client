@@ -5132,8 +5132,10 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
       if (_settings.aiLockFixedPrompt)
         '锁定固定正/负面已开启：用户固定的正面段与当前负面填入时保留不覆盖，'
             '卡片里不要重复或改写它们，只写其余构图与角色部分。',
+      if (_img2img != null) '主页当前开着图生图（强度 ${_img2img!.strength}）。',
+      if (_activeRefCount > 0)
+        '主页当前开着 $_activeRefCount 张精确参考（每张另扣 5 Anlas）。',
     ].join('\n');
-    final freeReason = _aiFreeBlockReason;
     Navigator.of(context).push(MaterialPageRoute(
       builder: (_) => AiAssistantPage(
         onApply: _applyAiCard,
@@ -5141,8 +5143,18 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
         homeContext: homeContext,
         currentWidth: _width,
         currentHeight: _height,
-        freeEligible: freeReason.isEmpty,
-        freeBlockReason: freeReason,
+        baseBlockReason: _aiBaseBlockReason,
+        quotaAvailable: _sub != null &&
+            (_sub!.usagePercent > 0 || _sub!.purchasedPercent > 0),
+        anlasBalance: _sub?.anlas ?? -1,
+        homeCostlyReason: _img2img != null
+            ? '图生图'
+            : _activeRefCount > 0
+                ? '$_activeRefCount 张精确参考'
+                : '',
+        homeCostPerImage: _img2img != null
+            ? (18 * _img2img!.strength).ceil().clamp(1, 99)
+            : _activeRefCount * 5,
       ),
     ));
   }
@@ -5152,19 +5164,30 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
   /// 只替换非固定部分），当前负面非空则原样保留、卡片负面不覆盖；
   /// 关闭时卡片是完整一组整组替换，负面/角色为空也清掉旧的防串图。
   /// nl 开关关时正面不带自然语言。生成仍是单张顺序走 _generate。
-  /// AI 自动生图的免费门槛：任一不满足都禁止审核确认，避免偷偷扣费。
-  String get _aiFreeBlockReason {
+  /// AI 自动生图的基础门槛（模型/步数）：不满足禁止审核确认。
+  /// 额度与参考图费用在审核页/整批生成时另行校验并明示，
+  /// 精确参考每张 5 Anlas、图生图按强度扣，用户审核确认才扣。
+  String get _aiBaseBlockReason {
     if (!_model.isV5) return '当前不是 V5 模型（${_model.label}）。';
     if (_steps > 28) return '当前步数 $_steps 超过免费上限 28。';
-    if (_img2img != null) return '当前开了图生图，会扣 Anlas。';
-    if (_activeRefCount > 0) {
-      return '当前开了 $_activeRefCount 张精确参考，每张扣 5 Anlas。';
-    }
-    if (_sub == null) return '还没读到订阅额度，无法确认免费。';
-    if (_sub!.usagePercent <= 0 && _sub!.purchasedPercent <= 0) {
-      return 'V5 额度已用完，继续生成会扣 Anlas。';
-    }
     return '';
+  }
+
+  bool get _aiQuotaAvailable =>
+      _sub != null && (_sub!.usagePercent > 0 || _sub!.purchasedPercent > 0);
+
+  /// 一批 AI 卡片另扣的 Anlas 合计（参考图计划优先，
+  /// 没计划的卡沿用主页已开的图生图/精确参考）。
+  int _aiPlanCost(List<AiPromptCard> cards) {
+    var total = 0;
+    for (final c in cards) {
+      final per = c.referencePlan?.costPerImage ??
+          (_img2img != null
+              ? (18 * _img2img!.strength).ceil().clamp(1, 99)
+              : _activeRefCount * 5);
+      total += per * c.count.clamp(1, 50);
+    }
+    return total;
   }
 
   /// 填入一张 AI 卡片（含分辨率：只接受免费尺寸，超免费不改并返回提示）。
@@ -5176,6 +5199,37 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
       currentWidth: _width,
       currentHeight: _height,
     );
+    // 参考图计划：对话参考图走主页精确参考/图生图现有流程，
+    // 替换主页当前参考设置；文件丢了的跳过并提示，不硬凑。
+    String? refNote;
+    final plan = card.referencePlan;
+    if (plan != null && plan.refs.isNotEmpty) {
+      final existing = [
+        for (final r in plan.refs)
+          if (File(r.path).existsSync()) r
+      ];
+      if (existing.isEmpty) {
+        refNote = '参考图文件找不到了，已跳过参考图';
+      } else if (plan.isImg2Img) {
+        _img2img = Img2ImgConfig(
+            path: existing.first.path, strength: plan.img2imgStrength);
+        _preciseRefs.clear();
+        refNote = '已按参考图「${existing.first.label}」开启图生图'
+            '（每张约扣 ${plan.costPerImage} Anlas）';
+      } else {
+        _img2img = null;
+        _preciseRefs
+          ..clear()
+          ..addAll([
+            for (final r in existing)
+              r.toPreciseRef(
+                  typeOverride: card.referenceType,
+                  strengthOverride: card.referenceStrength)
+          ]);
+        refNote = '已启用 ${existing.length} 张精确参考固定外貌'
+            '（每张另扣 ${existing.length * 5} Anlas）';
+      }
+    }
     setState(() {
       if (res.applied) {
         _width = res.width;
@@ -5202,11 +5256,18 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     });
     if (res.applied) _persistParams();
     _saveIndex();
-    return res.note;
+    return [res.note, refNote].whereType<String>().join('；').isEmpty
+        ? null
+        : [res.note, refNote].whereType<String>().join('；');
   }
 
   void _applyAiCard(AiPromptCard card, bool generate) {
+    final cost = _aiPlanCost([card.copyWithCount(1)]);
     final note = _fillAiCard(card);
+    if (generate && cost > 0 && _sub != null && cost > _sub!.anlas) {
+      _toast('已填入，但 Anlas 余额 ${_sub!.anlas} 不够参考图费用 $cost，未生成');
+      return;
+    }
     if (note != null) {
       _toast(note);
     } else {
@@ -5220,13 +5281,28 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
   /// 生成中途取消/失败则停整批，不再继续后面的卡。
   Future<void> _applyAiBatch(List<AiPromptCard> cards) async {
     if (_generating || cards.isEmpty) return;
-    final reason = _aiFreeBlockReason;
+    // 审核页已校验过，这里再兜底：基础门槛、免费额度（图生图
+    // 计划除外）、参考图 Anlas 余额，任一不过都不出图。
+    final reason = _aiBaseBlockReason;
     if (reason.isNotEmpty) {
-      _toast('不能免费生成：$reason');
+      _toast('不能按计划生成：$reason');
+      return;
+    }
+    final usesImg2Img =
+        cards.any((c) => c.referencePlan?.isImg2Img ?? false);
+    if (!usesImg2Img && !_aiQuotaAvailable) {
+      _toast('不能免费生成：V5 免费额度已用完或还没读到额度');
+      return;
+    }
+    final cost = _aiPlanCost(cards);
+    if (cost > 0 && (_sub == null || cost > _sub!.anlas)) {
+      _toast('Anlas 余额不足参考图费用 $cost，未生成');
       return;
     }
     final total = aiPlanTotal(cards);
-    _toast('审核通过，顺序生成 $total 张');
+    _toast(cost > 0
+        ? '审核通过，顺序生成 $total 张（另扣 $cost Anlas）'
+        : '审核通过，顺序生成 $total 张');
     for (final card in cards) {
       if (_batchCancel && _generating) break;
       final note = _fillAiCard(card);

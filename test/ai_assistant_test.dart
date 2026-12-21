@@ -433,4 +433,141 @@ void main() {
     expect(off, contains('关闭了 AI 自动生图'));
     expect(off, contains('关闭了一次张数上限'));
   });
+
+  test('参考图对话往返与旧数据兼容', () {
+    final conv = AiConversation(
+      id: '1',
+      referenceMode: 'img2img',
+      img2imgStrength: 0.7,
+      useReferences: false,
+      references: [
+        AiReferenceImage(
+            id: 'r1',
+            path: '/tmp/a.jpg',
+            name: '凌霜正脸',
+            type: 'character&style',
+            strength: 1.4,
+            preferOutfit: true),
+        AiReferenceImage(id: 'r2', path: '/tmp/b.jpg', enabled: false),
+      ],
+      messages: [
+        AiMessage(role: 'user', text: '照这张续图', images: ['/tmp/a.jpg']),
+      ],
+    );
+    final back = AiConversation.fromJson(conv.toJson());
+    expect(back.referenceMode, 'img2img');
+    expect(back.img2imgStrength, 0.7);
+    expect(back.useReferences, isFalse);
+    expect(back.references.length, 2);
+    expect(back.references.first.name, '凌霜正脸');
+    expect(back.references.first.type, 'character&style');
+    expect(back.references.first.strength, 1.4);
+    expect(back.enabledReferences.length, 1);
+    expect(back.messages.first.images, ['/tmp/a.jpg']);
+    // 旧数据没有参考图字段：默认精确参考、总开关开、无参考图。
+    final old = AiConversation.fromJson({'id': 'x', 'messages': []});
+    expect(old.referenceMode, 'precise');
+    expect(old.useReferences, isTrue);
+    expect(old.references, isEmpty);
+    expect(old.referencePlan(), isNull);
+  });
+
+  test('参考图费用与用不用判定', () {
+    expect(
+        aiReferenceCostPerImage(mode: 'precise', enabledCount: 2), 10);
+    expect(aiReferenceCostPerImage(mode: 'precise', enabledCount: 0), 0);
+    expect(
+        aiReferenceCostPerImage(
+            mode: 'img2img', enabledCount: 1, img2imgStrength: 0.55),
+        10);
+    expect(
+        resolveAiUseReference(
+            cardUse: null, conversationUse: true, enabledCount: 1),
+        isTrue);
+    expect(
+        resolveAiUseReference(
+            cardUse: false, conversationUse: true, enabledCount: 1),
+        isFalse);
+    expect(
+        resolveAiUseReference(
+            cardUse: true, conversationUse: false, enabledCount: 1),
+        isTrue);
+    expect(
+        resolveAiUseReference(
+            cardUse: true, conversationUse: true, enabledCount: 0),
+        isFalse);
+    final plan = AiReferencePlan(mode: 'precise', refs: [
+      AiReferenceImage(id: '1', path: '/a.jpg', name: '甲'),
+      AiReferenceImage(id: '2', path: '/b.jpg', name: '乙'),
+    ]);
+    expect(plan.costPerImage, 10);
+    expect(plan.summary, contains('精确参考 2 张'));
+    // 卡片类型/强度覆盖转精确参考。
+    final ref = plan.refs.first
+        .toPreciseRef(typeOverride: 'costume', strengthOverride: 2);
+    expect(ref.type, 'costume');
+    expect(ref.strength, 2);
+    expect(ref.captionFor(true), 'costume');
+  });
+
+  test('卡片解析 useReference 与顶层继承', () {
+    final r = parseAiReply(
+        '{"reply":"续图","useReference":true,"referenceType":"character",'
+        '"prompts":[{"title":"A","baseTag":"1girl","characters":[]},'
+        '{"title":"B","baseTag":"1girl","useReference":false,'
+        '"referenceStrength":1.6,"characters":[]}]}');
+    expect(r.cards.length, 2);
+    expect(r.cards[0].useReference, isTrue);
+    expect(r.cards[0].referenceType, 'character');
+    expect(r.cards[1].useReference, isFalse);
+    expect(r.cards[1].referenceStrength, 1.6);
+    // 没写就是 null，跟随对话默认；乱写类型不采纳。
+    final plain = parseAiReply(
+        '{"reply":"x","prompts":[{"baseTag":"1girl","referenceType":"bogus","characters":[]}]}');
+    expect(plain.cards.first.useReference, isNull);
+    expect(plain.cards.first.referenceType, '');
+  });
+
+  test('视觉 content 组装与去图降级', () {
+    final content = aiVisionContent('看图', ['data:image/jpeg;base64,AA==']);
+    expect(content.length, 2);
+    expect(content[1]['type'], 'image_url');
+    final messages = <Map<String, dynamic>>[
+      {'role': 'system', 'content': '规则'},
+      {'role': 'user', 'content': content},
+    ];
+    expect(aiMessagesHaveImages(messages), isTrue);
+    final stripped = stripAiMessageImages(messages);
+    expect(aiMessagesHaveImages(stripped), isFalse);
+    expect(stripped[1]['content'], contains('看图'));
+    expect(stripped[1]['content'], contains('不支持看图'));
+    expect(aiImageMimeFromBytes([0xFF, 0xD8, 0xFF, 0]), 'image/jpeg');
+    expect(aiImageMimeFromBytes([0x89, 0x50, 0x4E, 0x47]), 'image/png');
+    expect(
+        aiImageMimeFromBytes(
+            [0x52, 0x49, 0x46, 0x46, 0, 0, 0, 0, 0x57, 0x45, 0x42, 0x50]),
+        'image/webp');
+  });
+
+  test('视觉设置默认开且往返不回退', () {
+    expect(AppSettings().aiVision, isTrue);
+    final back =
+        AppSettings.fromJson(AppSettings(aiVision: false).toJson());
+    expect(back.aiVision, isFalse);
+    expect(AppSettings.fromJson({'aiModel': 'm'}).aiVision, isTrue);
+  });
+
+  test('系统提示词带视觉与参考图合同', () {
+    final withRefs = aiSystemPrompt(
+        useNl: true,
+        vision: true,
+        referenceLabels: ['「凌霜正脸」（角色）'],
+        referenceMode: 'precise');
+    expect(withRefs, contains('凌霜正脸'));
+    expect(withRefs, contains('useReference'));
+    expect(withRefs, contains('每张另扣 5 Anlas'));
+    final noVision = aiSystemPrompt(useNl: true, vision: false);
+    expect(noVision, contains('视觉已关闭'));
+    expect(noVision, contains('还没有参考图'));
+  });
 }

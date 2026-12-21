@@ -215,6 +215,10 @@ class AppSettings {
   /// AI 一次最多出图张数（开关开启时生效，1–50）。
   int aiMaxImages;
 
+  /// AI 视觉：把用户上传图与对话参考图发给模型看（模型不支持时
+  /// 自动去掉图片重试）。关掉则只发文字，参考图仍可用于生图固定外貌。
+  bool aiVision;
+
   AppSettings({
     this.cancelMode = CancelMode.tap,
     this.autoCollapseSheet = false,
@@ -276,6 +280,7 @@ class AppSettings {
     this.aiAutoGenerate = true,
     this.aiMaxImagesEnabled = true,
     this.aiMaxImages = 4,
+    this.aiVision = true,
   });
 
   AppSettings copyWith({
@@ -339,6 +344,7 @@ class AppSettings {
     bool? aiAutoGenerate,
     bool? aiMaxImagesEnabled,
     int? aiMaxImages,
+    bool? aiVision,
   }) {
     return AppSettings(
       cancelMode: cancelMode ?? this.cancelMode,
@@ -402,6 +408,7 @@ class AppSettings {
       aiAutoGenerate: aiAutoGenerate ?? this.aiAutoGenerate,
       aiMaxImagesEnabled: aiMaxImagesEnabled ?? this.aiMaxImagesEnabled,
       aiMaxImages: aiMaxImages ?? this.aiMaxImages,
+      aiVision: aiVision ?? this.aiVision,
     );
   }
 
@@ -466,6 +473,7 @@ class AppSettings {
         'aiAutoGenerate': aiAutoGenerate,
         'aiMaxImagesEnabled': aiMaxImagesEnabled,
         'aiMaxImages': aiMaxImages,
+        'aiVision': aiVision,
         'schemaVersion': SettingsStore.schemaVersion,
       };
 
@@ -624,6 +632,7 @@ class AppSettings {
       aiMaxImages: ((_parseInt(json['aiMaxImages']) ?? defaults.aiMaxImages)
               .clamp(1, 50))
           .toInt(),
+      aiVision: _parseBool(json['aiVision']) ?? defaults.aiVision,
     );
   }
 
