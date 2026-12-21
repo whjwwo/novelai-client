@@ -11,7 +11,7 @@ import 'app_log.dart';
 /// `--dart-define=APP_VERSION=x.y.z`，本地与未注入构建用下面的默认值。
 /// 改版本只改 pubspec.yaml 并同步这里的 defaultValue，不要在别处再写死版本号。
 const String kAppVersion =
-    String.fromEnvironment('APP_VERSION', defaultValue: '0.8.67');
+    String.fromEnvironment('APP_VERSION', defaultValue: '0.8.68');
 
 class ReleaseInfo {
   final String tag; // v0.8.52

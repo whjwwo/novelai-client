@@ -19,6 +19,10 @@ import 'theme.dart';
 /// 提炼为系统提示词（原文 85KB 全量发送每轮 token 过大，取其可执行核心）。
 /// v0.8.67 打磨：流式输出、历史带卡片上下文、取消状态机、容错解析、
 /// 接口兼容回退（思考参数/流式不支持自动降级）、人话错误、草稿与搜索。
+/// v0.8.68 参考哈基米提示词助手与 Aaalice_Pocket 的设计想法（不抄代码/
+/// 内置提示词）：顶栏模型/思考/token 胶囊、钉住展开条、本窗口提示词
+/// 清单与导出、下一组/随机灵感快捷动作、清空上下文保留卡片、接口预设
+/// 切换、流式阶段显示。
 
 String _s(Object? v) => v is String ? v : (v == null ? '' : '$v');
 double _d(Object? v, double fallback) {
@@ -177,12 +181,17 @@ class AiConversation {
   String pinned;
   String draft;
   int updatedAt;
+
+  /// 清空上下文分界：此下标之前的消息保留展示与卡片，但不再发给模型
+  /// （学 Aaalice 智能体 /clear：保留提示词、从空白上下文重新开始）。
+  int contextStart;
   List<AiMessage> messages;
   AiConversation({
     required this.id,
     this.title = '新对话',
     this.pinned = '',
     this.draft = '',
+    this.contextStart = 0,
     int? updatedAt,
     List<AiMessage>? messages,
   })  : updatedAt = updatedAt ?? DateTime.now().millisecondsSinceEpoch,
@@ -192,6 +201,7 @@ class AiConversation {
         'title': title,
         'pinned': pinned,
         'draft': draft,
+        'contextStart': contextStart,
         'updatedAt': updatedAt,
         'messages': [for (final m in messages) m.toJson()],
       };
@@ -200,6 +210,8 @@ class AiConversation {
         title: _s(j['title']).isEmpty ? '新对话' : _s(j['title']),
         pinned: _s(j['pinned']),
         draft: _s(j['draft']),
+        contextStart:
+            j['contextStart'] is num ? (j['contextStart'] as num).toInt() : 0,
         updatedAt: j['updatedAt'] is num ? (j['updatedAt'] as num).toInt() : 0,
         messages: [
           for (final m
@@ -348,8 +360,9 @@ String extractContentText(Object? content) {
 /// 最近 20 条且总长封顶（从最新往回保留）。
 List<Map<String, String>> aiHistoryMessages(AiConversation conv,
     {int maxMessages = 20, int maxChars = 24000}) {
+  final start = conv.contextStart.clamp(0, conv.messages.length);
   final usable = [
-    for (final m in conv.messages)
+    for (final m in conv.messages.sublist(start))
       if (!m.error && m.historyText.trim().isNotEmpty) m
   ];
   final tail = usable.length > maxMessages
@@ -364,6 +377,100 @@ List<Map<String, String>> aiHistoryMessages(AiConversation conv,
     out.add({'role': m.role, 'content': t});
   }
   return out.reversed.toList();
+}
+
+/// 粗估 token：中文约 1 字 1 token，英文约 4 字符 1 token。
+/// 只作顶栏胶囊的量级提示，不冒充接口的真实计费数。
+int estimateTokens(String text) {
+  var cjk = 0;
+  var other = 0;
+  for (final r in text.runes) {
+    if (r >= 0x2E80) {
+      cjk++;
+    } else if (r > 32) {
+      other++;
+    }
+  }
+  return cjk + (other / 4).ceil();
+}
+
+String tokenLabel(int tokens) => tokens >= 1000
+    ? '~${(tokens / 1000).toStringAsFixed(1)}k tok'
+    : '~$tokens tok';
+
+/// 本窗口全部提示词卡片（按出现顺序编号，清单/导出共用）。
+List<AiPromptCard> conversationCards(AiConversation conv) => [
+      for (final m in conv.messages) ...m.cards,
+    ];
+
+/// 导出清单：numbered=true 带 #编号标题，false 为纯单行 JSON（一行一条）。
+String exportCardsText(List<AiPromptCard> cards,
+    {required bool numbered, required bool useNl}) {
+  if (!numbered) {
+    return [
+      for (final c in cards)
+        jsonEncode({
+          'title': c.title,
+          'tag': c.fillPromptFor(useNl),
+          'negative': c.negative,
+          'characters': [
+            for (final ch in c.characters)
+              {
+                'name': ch.name,
+                'tag': c.characterText(ch, useNl),
+                'uc': ch.uc,
+                'x': ch.x,
+                'y': ch.y,
+              }
+          ],
+        })
+    ].join('\n');
+  }
+  return [
+    for (var i = 0; i < cards.length; i++)
+      '#${i + 1} ${cards[i].title.isEmpty ? '提示词' : cards[i].title}\n'
+          '${cards[i].copyText(useNl)}'
+  ].join('\n\n');
+}
+
+/// 随机灵感种子（自写通用场景/构图/情绪组合，不取任何内置库）。
+String randomInspiration(int seed) {
+  const scenes = [
+    '雨夜窗边',
+    '温泉水汽里',
+    '图书馆高窗下',
+    '海边黄昏',
+    '神社石阶',
+    '霓虹小巷',
+    '雪地木屋前',
+    '花房藤椅上',
+    '舞台追光里',
+    '列车车窗旁',
+  ];
+  const shots = [
+    '低机位仰拍',
+    '过肩近景',
+    '全身远景留白',
+    '俯拍构图',
+    '侧脸特写',
+    '回眸构图',
+    '镜面反射构图',
+    '前景遮挡的偷窥感构图',
+  ];
+  const moods = [
+    '强撑镇定却耳尖发红',
+    '慵懒餍足',
+    '羞恼瞪人',
+    '失神恍惚',
+    '挑衅勾手指',
+    '困倦打哈欠',
+    '含泪逞强',
+    '得意扬下巴',
+  ];
+  String pick(List<String> l, int salt) => l[(seed ~/ salt) % l.length];
+  return '随机灵感：${pick(scenes, 1)}，${pick(shots, 7)}，'
+      '情绪是${pick(moods, 13)}。按这个写一组，角色用钉住设定里的，'
+      '没有就原创一位成熟女性。';
 }
 
 class AiCancelled implements Exception {
@@ -659,12 +766,46 @@ class AiAssistantClient {
   }
 }
 
+/// 接口预设（学哈基米「切换接口预设/模型」）：一组 Base/模型/思考档，
+/// 密钥按预设 id 单独进安全存储，不落 JSON。
+class AiPreset {
+  String id;
+  String name;
+  String baseUrl;
+  String model;
+  String thinking;
+  AiPreset({
+    required this.id,
+    required this.name,
+    required this.baseUrl,
+    required this.model,
+    required this.thinking,
+  });
+  Map<String, dynamic> toJson() => {
+        'id': id,
+        'name': name,
+        'baseUrl': baseUrl,
+        'model': model,
+        'thinking': thinking,
+      };
+  factory AiPreset.fromJson(Map<dynamic, dynamic> j) => AiPreset(
+        id: _s(j['id']),
+        name: _s(j['name']).isEmpty ? '预设' : _s(j['name']),
+        baseUrl: _s(j['baseUrl']),
+        model: _s(j['model']),
+        thinking: const ['off', 'low', 'medium', 'high'].contains(j['thinking'])
+            ? _s(j['thinking'])
+            : 'medium',
+      );
+}
+
 class AiChatStore {
   static const _keyName = 'ai_assistant_api_key';
   static const maxConversations = 60;
   static const maxMessagesPerConversation = 300;
   final _secure = const FlutterSecureStorage();
   List<AiConversation> conversations = [];
+  List<AiPreset> presets = [];
   String activeId = '';
   Future<void> _saveChain = Future.value();
 
@@ -691,6 +832,11 @@ class AiChatStore {
               if (c is Map && _s(c['id']).isNotEmpty) AiConversation.fromJson(c)
           ];
           activeId = _s(data['activeId']);
+          presets = [
+            for (final p
+                in (data['presets'] is List ? data['presets'] as List : const []))
+              if (p is Map && _s(p['id']).isNotEmpty) AiPreset.fromJson(p)
+          ];
         }
       }
     } catch (e) {
@@ -732,8 +878,9 @@ class AiChatStore {
         }
         for (final c in conversations) {
           if (c.messages.length > maxMessagesPerConversation) {
-            c.messages = c.messages
-                .sublist(c.messages.length - maxMessagesPerConversation);
+            final drop = c.messages.length - maxMessagesPerConversation;
+            c.messages = c.messages.sublist(drop);
+            c.contextStart = (c.contextStart - drop).clamp(0, c.messages.length);
           }
         }
         final f = await _file();
@@ -741,6 +888,7 @@ class AiChatStore {
         await tmp.writeAsString(
             jsonEncode({
               'activeId': activeId,
+              'presets': [for (final p in presets) p.toJson()],
               'conversations': [for (final c in conversations) c.toJson()],
             }),
             flush: true);
@@ -750,6 +898,16 @@ class AiChatStore {
       }
     });
     return _saveChain;
+  }
+
+  Future<String> readPresetKey(String presetId) async =>
+      (await _secure.read(key: 'ai_preset_key_$presetId')) ?? '';
+  Future<void> writePresetKey(String presetId, String key) async {
+    if (key.trim().isEmpty) {
+      await _secure.delete(key: 'ai_preset_key_$presetId');
+    } else {
+      await _secure.write(key: 'ai_preset_key_$presetId', value: key.trim());
+    }
   }
 
   Future<String> readKey() async => (await _secure.read(key: _keyName)) ?? '';
@@ -857,6 +1015,10 @@ class _AiAssistantPageState extends State<AiAssistantPage> {
   Future<void> _send([String? preset]) async {
     final text = (preset ?? _input.text).trim();
     if (text.isEmpty || _busy) return;
+    if (text == '/clear' || text == '清空上下文') {
+      _clearContext();
+      return;
+    }
     if (!_configured) {
       _openConfig();
       return;
@@ -963,6 +1125,187 @@ class _AiAssistantPageState extends State<AiAssistantPage> {
   }
 
   void _stop() => _client.cancel();
+
+  /// 清空上下文：卡片与记录保留，之后的历史从分界处重新算。
+  void _clearContext() {
+    final conv = _store.active;
+    setState(() {
+      conv.contextStart = conv.messages.length;
+      conv.draft = '';
+      _input.clear();
+    });
+    _store.save();
+    ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('上下文已清空，提示词卡片都保留')));
+  }
+
+  bool _pinnedExpanded = false;
+
+  /// 下一轮预计发送的 token 明细（顶栏胶囊与明细弹窗共用）。
+  ({int system, int pinned, int home, int history, int draft, int total})
+      get _tokenBreakdown {
+    final conv = _store.active;
+    final system = estimateTokens(aiSystemPrompt(useNl: _settings.aiUseNl));
+    final pinned = estimateTokens(conv.pinned);
+    final home = estimateTokens(widget.homeContext);
+    final history = aiHistoryMessages(conv)
+        .fold(0, (sum, m) => sum + estimateTokens(m['content'] ?? ''));
+    final draft = estimateTokens(_input.text);
+    return (
+      system: system,
+      pinned: pinned,
+      home: home,
+      history: history,
+      draft: draft,
+      total: system + pinned + home + history + draft,
+    );
+  }
+
+  void _openTokenDetail() {
+    final b = _tokenBreakdown;
+    Widget row(String label, int v) => Padding(
+          padding: const EdgeInsets.symmetric(vertical: 4),
+          child: Row(children: [
+            Expanded(child: Text(label)),
+            Text(tokenLabel(v).replaceAll(' tok', ''),
+                style: TextStyle(color: AppColors.ink2)),
+          ]),
+        );
+    showModalBottomSheet<void>(
+      context: context,
+      backgroundColor: AppColors.cardSolid,
+      shape: const RoundedRectangleBorder(
+          borderRadius: BorderRadius.vertical(top: Radius.circular(22))),
+      builder: (ctx) => SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(20, 16, 20, 20),
+          child: Column(mainAxisSize: MainAxisSize.min, children: [
+            Text('下一轮预计发送（粗估）',
+                style: TextStyle(
+                    fontSize: 16,
+                    fontWeight: FontWeight.w700,
+                    color: AppColors.ink)),
+            const SizedBox(height: 10),
+            row('系统规则（NAI 规范+思维链）', b.system),
+            row('钉住设定', b.pinned),
+            row('主页当前提示词', b.home),
+            row('对话历史（最近 20 条）', b.history),
+            row('输入框草稿', b.draft),
+            const Divider(),
+            row('合计', b.total),
+            const SizedBox(height: 6),
+            Text('历史太长时可用「清空上下文」只保留卡片，钉住设定不受影响。',
+                style: TextStyle(fontSize: 12, color: AppColors.ink3)),
+          ]),
+        ),
+      ),
+    );
+  }
+
+  /// 本窗口提示词清单：编号列出全部卡片，可填入/生成/导出。
+  void _openCardList() {
+    final cards = conversationCards(_store.active);
+    showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: AppColors.cardSolid,
+      shape: const RoundedRectangleBorder(
+          borderRadius: BorderRadius.vertical(top: Radius.circular(22))),
+      builder: (ctx) => SafeArea(
+        child: ConstrainedBox(
+          constraints:
+              BoxConstraints(maxHeight: MediaQuery.of(ctx).size.height * 0.8),
+          child: Column(mainAxisSize: MainAxisSize.min, children: [
+            ListTile(
+              title: Text('本窗口提示词清单（${cards.length} 组）',
+                  style: const TextStyle(fontWeight: FontWeight.w700)),
+              subtitle: const Text('每个窗口清单严格隔离'),
+              trailing: PopupMenuButton<String>(
+                icon: const Icon(Icons.ios_share_outlined),
+                tooltip: '导出清单',
+                enabled: cards.isNotEmpty,
+                onSelected: (v) async {
+                  await Clipboard.setData(ClipboardData(
+                      text: exportCardsText(cards,
+                          numbered: v == 'numbered',
+                          useNl: _settings.aiUseNl)));
+                  if (mounted) {
+                    ScaffoldMessenger.of(context).showSnackBar(
+                        const SnackBar(content: Text('清单已复制，可粘贴存成 TXT')));
+                  }
+                },
+                itemBuilder: (_) => const [
+                  PopupMenuItem(value: 'numbered', child: Text('复制：带 #编号标题')),
+                  PopupMenuItem(value: 'json', child: Text('复制：纯单行 JSON')),
+                ],
+              ),
+            ),
+            const Divider(height: 1),
+            Flexible(
+              child: cards.isEmpty
+                  ? const ListTile(title: Text('这个窗口还没有提示词卡片'))
+                  : ListView.builder(
+                      shrinkWrap: true,
+                      itemCount: cards.length,
+                      itemBuilder: (_, i) {
+                        final c = cards[i];
+                        return ListTile(
+                          leading: CircleAvatar(
+                            radius: 14,
+                            backgroundColor: AppColors.blue.withOpacity(0.12),
+                            child: Text('${i + 1}',
+                                style: TextStyle(
+                                    fontSize: 12, color: AppColors.blue)),
+                          ),
+                          title: Text(
+                              c.title.isEmpty ? '提示词 ${i + 1}' : c.title,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis),
+                          subtitle: Text(c.fillPromptFor(_settings.aiUseNl),
+                              maxLines: 2, overflow: TextOverflow.ellipsis),
+                          trailing: Row(mainAxisSize: MainAxisSize.min, children: [
+                            IconButton(
+                              icon: const Icon(Icons.copy_outlined, size: 18),
+                              tooltip: '复制这组',
+                              onPressed: () => Clipboard.setData(ClipboardData(
+                                  text: c.copyText(_settings.aiUseNl))),
+                            ),
+                            IconButton(
+                              icon: const Icon(Icons.play_arrow_outlined,
+                                  size: 20),
+                              tooltip: '填入并生成',
+                              onPressed: () {
+                                Navigator.pop(ctx);
+                                widget.onApply(c, true);
+                                Navigator.pop(context);
+                              },
+                            ),
+                          ]),
+                          onTap: () {
+                            Navigator.pop(ctx);
+                            widget.onApply(c, false);
+                            Navigator.pop(context);
+                          },
+                        );
+                      },
+                    ),
+            ),
+          ]),
+        ),
+      ),
+    );
+  }
+
+  /// 流式阶段（学 Aaalice 智能体按阶段显示在做什么）。
+  String get _streamStage {
+    if (_streaming.isEmpty) return '思考中';
+    if (_streaming.contains('"prompts"') ||
+        _streaming.contains('"baseTag"')) {
+      return '正在写提示词卡片';
+    }
+    if (_streaming.contains('"reply"')) return '正在组织说明';
+    return '生成中';
+  }
 
   String get _streamPreview {
     if (_streaming.isEmpty) return '思考中…';
@@ -1135,6 +1478,87 @@ class _AiAssistantPageState extends State<AiAssistantPage> {
                         ),
                       ),
                     ],
+                    const SizedBox(height: 14),
+                    Row(children: [
+                      Text('接口预设',
+                          style:
+                              TextStyle(fontSize: 13, color: AppColors.ink2)),
+                      const Spacer(),
+                      TextButton.icon(
+                        icon: const Icon(Icons.bookmark_add_outlined, size: 16),
+                        label: const Text('存为预设'),
+                        onPressed: () async {
+                          final nameC = TextEditingController(
+                              text: modelC.text.trim().isEmpty
+                                  ? '我的接口'
+                                  : modelC.text.trim());
+                          final name = await showDialog<String>(
+                            context: ctx,
+                            builder: (dctx) => AlertDialog(
+                              title: const Text('预设名字'),
+                              content: TextField(
+                                  controller: nameC, autofocus: true),
+                              actions: [
+                                TextButton(
+                                    onPressed: () => Navigator.pop(dctx),
+                                    child: const Text('取消')),
+                                FilledButton(
+                                    style: FilledButton.styleFrom(
+                                        backgroundColor: AppColors.blue),
+                                    onPressed: () =>
+                                        Navigator.pop(dctx, nameC.text.trim()),
+                                    child: const Text('保存')),
+                              ],
+                            ),
+                          );
+                          if (name == null || name.isEmpty) return;
+                          final preset = AiPreset(
+                            id: '${DateTime.now().microsecondsSinceEpoch}',
+                            name: name,
+                            baseUrl:
+                                AiAssistantClient.normalizeBase(baseC.text),
+                            model: modelC.text.trim(),
+                            thinking: thinking,
+                          );
+                          _store.presets = [..._store.presets, preset];
+                          await _store.writePresetKey(preset.id, keyC.text);
+                          await _store.save();
+                          if (ctx.mounted) setSheet(() {});
+                        },
+                      ),
+                    ]),
+                    if (_store.presets.isEmpty)
+                      Text('把当前接口存成预设，之后一键切换（密钥单独安全存储）。',
+                          style:
+                              TextStyle(fontSize: 12, color: AppColors.ink3))
+                    else
+                      Wrap(spacing: 8, runSpacing: 8, children: [
+                        for (final p in _store.presets)
+                          InputChip(
+                            label: Text(p.name,
+                                style: const TextStyle(fontSize: 12)),
+                            selected: baseC.text.trim() == p.baseUrl &&
+                                modelC.text.trim() == p.model,
+                            onPressed: () async {
+                              baseC.text = p.baseUrl;
+                              modelC.text = p.model;
+                              thinking = p.thinking;
+                              keyC.text = await _store.readPresetKey(p.id);
+                              status = '已切到预设「${p.name}」，点保存生效。';
+                              statusBad = false;
+                              if (ctx.mounted) setSheet(() {});
+                            },
+                            onDeleted: () async {
+                              _store.presets = [
+                                for (final e in _store.presets)
+                                  if (e.id != p.id) e
+                              ];
+                              await _store.writePresetKey(p.id, '');
+                              await _store.save();
+                              if (ctx.mounted) setSheet(() {});
+                            },
+                          ),
+                      ]),
                     const SizedBox(height: 14),
                     Text('思考强度（接口不支持时自动降级）',
                         style: TextStyle(fontSize: 13, color: AppColors.ink2)),
@@ -1621,6 +2045,19 @@ class _AiAssistantPageState extends State<AiAssistantPage> {
             },
           ),
         ]),
+        Padding(
+          padding: const EdgeInsets.only(top: 6),
+          child: Wrap(spacing: 6, children: [
+            _capsule('Base 分区', () {}),
+            if (card.characters.isNotEmpty)
+              _capsule('角色 ${card.characters.length} 栏', () {}),
+            if (card.negative.trim().isNotEmpty) _capsule('负面', () {}),
+            if (useNl &&
+                (card.baseNl.trim().isNotEmpty ||
+                    card.characters.any((c) => c.nl.trim().isNotEmpty)))
+              _capsule('含 nl', () {}),
+          ]),
+        ),
         _section('正面', card.fillPromptFor(useNl), AppColors.blue),
         for (final ch in card.characters) ...[
           _section(
@@ -1712,6 +2149,21 @@ class _AiAssistantPageState extends State<AiAssistantPage> {
     );
   }
 
+  Widget _capsule(String label, VoidCallback onTap) => InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(999),
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+          decoration: BoxDecoration(
+            color: AppColors.fill,
+            borderRadius: BorderRadius.circular(999),
+            border: Border.all(color: AppColors.line),
+          ),
+          child: Text(label,
+              style: TextStyle(fontSize: 11, color: AppColors.ink2)),
+        ),
+      );
+
   @override
   Widget build(BuildContext context) {
     final conv = _loading ? null : _store.active;
@@ -1727,16 +2179,23 @@ class _AiAssistantPageState extends State<AiAssistantPage> {
           children: [
             Text(conv?.title ?? 'AI 助手',
                 maxLines: 1, overflow: TextOverflow.ellipsis),
-            if (_configured)
-              Text(
-                  '${_settings.aiModel} · 思考${const {
-                    'off': '关',
-                    'low': '低',
-                    'medium': '中',
-                    'high': '高'
-                  }[_settings.aiThinking]}'
-                  '${_settings.aiStream ? ' · 流式' : ''}',
-                  style: TextStyle(fontSize: 11, color: AppColors.ink3)),
+            if (_configured && conv != null)
+              Padding(
+                padding: const EdgeInsets.only(top: 3),
+                child: Wrap(spacing: 6, children: [
+                  _capsule(_settings.aiModel, _openConfig),
+                  _capsule(
+                      '思考${const {
+                        'off': '关',
+                        'low': '低',
+                        'medium': '中',
+                        'high': '高'
+                      }[_settings.aiThinking]}',
+                      _openConfig),
+                  _capsule(tokenLabel(_tokenBreakdown.total),
+                      _openTokenDetail),
+                ]),
+              ),
           ],
         ),
         actions: [
@@ -1750,6 +2209,10 @@ class _AiAssistantPageState extends State<AiAssistantPage> {
                       : null),
               tooltip: '钉住的设定',
               onPressed: _loading ? null : _openPinned),
+          IconButton(
+              icon: const Icon(Icons.list_alt_outlined),
+              tooltip: '本窗口提示词清单',
+              onPressed: _loading ? null : _openCardList),
           IconButton(
               icon: const Icon(Icons.forum_outlined),
               tooltip: '对话列表',
@@ -1771,8 +2234,45 @@ class _AiAssistantPageState extends State<AiAssistantPage> {
                         onPressed: _openConfig, child: const Text('去配置')),
                   ],
                 ),
+              if (conv!.pinned.trim().isNotEmpty)
+                InkWell(
+                  onTap: () =>
+                      setState(() => _pinnedExpanded = !_pinnedExpanded),
+                  onLongPress: _openPinned,
+                  child: Container(
+                    width: double.infinity,
+                    padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
+                    color: AppColors.orange.withOpacity(0.10),
+                    child: Row(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Icon(Icons.push_pin,
+                              size: 15, color: AppColors.orange),
+                          const SizedBox(width: 6),
+                          Expanded(
+                            child: Text(
+                              _pinnedExpanded
+                                  ? conv.pinned
+                                  : '已钉住（${conv.pinned.length} 字）· 每轮永久带上，长按编辑',
+                              maxLines: _pinnedExpanded ? null : 1,
+                              overflow: _pinnedExpanded
+                                  ? null
+                                  : TextOverflow.ellipsis,
+                              style: TextStyle(
+                                  fontSize: 12.5, color: AppColors.ink2),
+                            ),
+                          ),
+                          Icon(
+                              _pinnedExpanded
+                                  ? Icons.expand_less
+                                  : Icons.expand_more,
+                              size: 16,
+                              color: AppColors.ink3),
+                        ]),
+                  ),
+                ),
               Expanded(
-                child: conv!.messages.isEmpty
+                child: conv.messages.isEmpty
                     ? Center(
                         child: Padding(
                           padding: const EdgeInsets.all(28),
@@ -1840,8 +2340,8 @@ class _AiAssistantPageState extends State<AiAssistantPage> {
                                         const SizedBox(width: 10),
                                         Text(
                                             _elapsed > 2
-                                                ? '生成中 · ${_elapsed}s'
-                                                : '生成中…',
+                                                ? '$_streamStage · ${_elapsed}s'
+                                                : '$_streamStage…',
                                             style: TextStyle(
                                                 color: AppColors.ink2)),
                                         const Spacer(),
@@ -1863,7 +2363,7 @@ class _AiAssistantPageState extends State<AiAssistantPage> {
                           final m = conv.messages[i];
                           final mine = m.role == 'user';
                           final isLast = i == conv.messages.length - 1;
-                          return Align(
+                          final bubble = Align(
                             alignment: mine
                                 ? Alignment.centerRight
                                 : Alignment.centerLeft,
@@ -1919,9 +2419,87 @@ class _AiAssistantPageState extends State<AiAssistantPage> {
                               ),
                             ),
                           );
+                          if (i == conv.contextStart &&
+                              conv.contextStart > 0) {
+                            return Column(children: [
+                              Padding(
+                                padding:
+                                    const EdgeInsets.symmetric(vertical: 10),
+                                child: Row(children: [
+                                  const Expanded(child: Divider()),
+                                  Padding(
+                                    padding: const EdgeInsets.symmetric(
+                                        horizontal: 10),
+                                    child: Text('上下文已清空 · 以上不发给模型',
+                                        style: TextStyle(
+                                            fontSize: 11,
+                                            color: AppColors.ink3)),
+                                  ),
+                                  const Expanded(child: Divider()),
+                                ]),
+                              ),
+                              bubble,
+                            ]);
+                          }
+                          return bubble;
                         },
                       ),
               ),
+              if (_configured && conv.messages.isNotEmpty)
+                SizedBox(
+                  height: 40,
+                  child: ListView(
+                    scrollDirection: Axis.horizontal,
+                    padding: const EdgeInsets.symmetric(horizontal: 14),
+                    children: [
+                      for (final a in <(String, IconData, String)>[
+                        (
+                          '下一组',
+                          Icons.skip_next_outlined,
+                          '下一组：同一角色与设定，换构图、镜头和表情再写一组，不要和上一组雷同。'
+                        ),
+                        (
+                          '换构图',
+                          Icons.crop_rotate_outlined,
+                          '把上一组换个构图和镜头角度重写，其余身份锁与服装状态不变。'
+                        ),
+                        (
+                          '加强表情',
+                          Icons.face_outlined,
+                          '把上一组的表情强度升一档：表情栈、生理细节和视线都加强，其余不动。'
+                        ),
+                      ])
+                        Padding(
+                          padding: const EdgeInsets.only(right: 8),
+                          child: ActionChip(
+                            avatar: Icon(a.$2, size: 15),
+                            label: Text(a.$1,
+                                style: const TextStyle(fontSize: 12)),
+                            onPressed: _busy ? null : () => _send(a.$3),
+                          ),
+                        ),
+                      Padding(
+                        padding: const EdgeInsets.only(right: 8),
+                        child: ActionChip(
+                          avatar: const Icon(Icons.casino_outlined, size: 15),
+                          label: const Text('随机灵感',
+                              style: TextStyle(fontSize: 12)),
+                          onPressed: _busy
+                              ? null
+                              : () => _send(randomInspiration(
+                                  DateTime.now().microsecondsSinceEpoch)),
+                        ),
+                      ),
+                      ActionChip(
+                        avatar:
+                            const Icon(Icons.layers_clear_outlined, size: 15),
+                        label: const Text('清空上下文',
+                            style: TextStyle(fontSize: 12)),
+                        onPressed: _busy ? null : _clearContext,
+                      ),
+                    ],
+                  ),
+                ),
               SafeArea(
                 top: false,
                 child: Padding(

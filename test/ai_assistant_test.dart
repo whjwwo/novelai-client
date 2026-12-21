@@ -91,6 +91,56 @@ void main() {
     expect(humanizeAiError(const AiCancelled()), contains('停止'));
   });
 
+  test('token 粗估与标签', () {
+    expect(estimateTokens('凌霜'), 2);
+    expect(estimateTokens('girl, solo'), greaterThan(0));
+    expect(tokenLabel(500), '~500 tok');
+    expect(tokenLabel(2500), '~2.5k tok');
+  });
+
+  test('清空上下文后历史只剩分界之后', () {
+    final conv = AiConversation(id: '1', contextStart: 2, messages: [
+      AiMessage(role: 'user', text: '旧问题'),
+      AiMessage(role: 'assistant', text: '旧回答'),
+      AiMessage(role: 'user', text: '新问题'),
+    ]);
+    final h = aiHistoryMessages(conv);
+    expect(h.length, 1);
+    expect(h.first['content'], '新问题');
+    final back = AiConversation.fromJson(conv.toJson());
+    expect(back.contextStart, 2);
+  });
+
+  test('清单导出编号与单行 JSON', () {
+    final cards = [
+      AiPromptCard(title: 'A', baseTag: '1girl', negative: 'lowres'),
+      AiPromptCard(title: 'B', baseTag: '2girls'),
+    ];
+    final numbered = exportCardsText(cards, numbered: true, useNl: true);
+    expect(numbered, contains('#1 A'));
+    expect(numbered, contains('#2 B'));
+    final json = exportCardsText(cards, numbered: false, useNl: true);
+    expect(json.split('\n').length, 2);
+    expect(json, contains('"tag":"1girl"'));
+  });
+
+  test('随机灵感可复现且非空', () {
+    expect(randomInspiration(42), randomInspiration(42));
+    expect(randomInspiration(42), contains('随机灵感'));
+  });
+
+  test('接口预设往返', () {
+    final p = AiPreset(
+        id: '1',
+        name: '网关',
+        baseUrl: 'https://a.b/v1',
+        model: 'm',
+        thinking: 'high');
+    final back = AiPreset.fromJson(p.toJson());
+    expect(back.name, '网关');
+    expect(back.thinking, 'high');
+  });
+
   test('对话往返保留草稿与错误标记', () {
     final conv = AiConversation(id: '9', title: 'T', draft: '没发完', messages: [
       AiMessage(role: 'assistant', text: '坏了', error: true),
