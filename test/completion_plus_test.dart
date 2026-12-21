@@ -46,6 +46,56 @@ void main() {
     });
   });
 
+  group('parseCompletionSegment 分类前缀解析', () {
+    test('1::artist:trn_8 只查名字、强制画师分类、保留外壳', () {
+      expect(parseCompletionSegment('1::artist:trn_8'),
+          ('trn_8', '1::artist:', '', 1));
+    });
+
+    test('裸 artist: 与大小写/空格容忍', () {
+      expect(parseCompletionSegment('artist:wlop'), ('wlop', 'artist:', '', 1));
+      expect(parseCompletionSegment('Artist: wlop'),
+          ('wlop', 'artist:', '', 1));
+    });
+
+    test('其他分类前缀', () {
+      expect(parseCompletionSegment('character:sakuya').$4, 4);
+      expect(parseCompletionSegment('copyright:touhou').$4, 3);
+      expect(parseCompletionSegment('general:smile').$4, 0);
+      expect(parseCompletionSegment('meta:highres').$4, 5);
+    });
+
+    test('无前缀/未知前缀不强制分类', () {
+      expect(parseCompletionSegment('long hair'),
+          ('long hair', '', '', null));
+      expect(parseCompletionSegment('rating:safe'),
+          ('rating:safe', '', '', null));
+    });
+
+    test('括号外壳内 artist:', () {
+      expect(parseCompletionSegment('{{artist:wlop}}'),
+          ('wlop', '{{artist:', '}}', 1));
+    });
+  });
+
+  group('buildCompletionInsert 外壳保留插入', () {
+    test('光标在 :: 前：吞闭合符与逗号，不重复 artist:', () {
+      expect(
+          buildCompletionInsert('1::artist:', 'artist:trn_8', '', '::, smile'),
+          ('1::artist:trn_8::', 'smile'));
+    });
+
+    test('无闭合符时原样保留外壳', () {
+      expect(buildCompletionInsert('1::artist:', 'artist:trn_8', '', ''),
+          ('1::artist:trn_8', ''));
+    });
+
+    test('普通权重换词', () {
+      expect(buildCompletionInsert('1.2::', 'smile', '', '::, blush'),
+          ('1.2::smile::', 'blush'));
+    });
+  });
+
   group('editDistance 编辑距离', () {
     test('相同为 0', () {
       expect(editDistance('smile', 'smile'), 0);

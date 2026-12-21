@@ -212,6 +212,77 @@ const Map<String, List<String>> kAntonyms = {
   return (s, '', '');
 }
 
+/// 标签分类前缀：artist:/character:/copyright:/general:/meta: 等。
+/// 输入 `1::artist:trn_8` 时只拿 `trn_8` 查画师分类，替换时保留
+/// `1::artist:` 外壳；整串拿去查词库必然无结果（v0.8.59 修复）。
+const Map<String, int> kTagPrefixes = {
+  'artist': 1,
+  'character': 4,
+  'copyright': 3,
+  'general': 0,
+  'meta': 5,
+  'metadata': 5,
+};
+
+/// 解析当前段：权重外壳 + 分类前缀。
+/// 返回 (查询词, 前缀外壳, 后缀外壳, 强制分类或 null)。
+(String, String, String, int?) parseCompletionSegment(String segment) {
+  final shell = parseWeightShell(segment);
+  var inner = shell.$1;
+  var prefix = shell.$2;
+  final m = RegExp(r'^([A-Za-z]+):\s*(.*)$').firstMatch(inner);
+  if (m != null) {
+    final category = kTagPrefixes[m.group(1)!.toLowerCase()];
+    if (category != null) {
+      prefix = '$prefix${m.group(1)!.toLowerCase()}:';
+      inner = m.group(2)!.trim();
+      return (inner, prefix, shell.$3, category);
+    }
+  }
+  return (inner, prefix, shell.$3, null);
+}
+
+/// 补全插入文本组装：保留外壳、避免 artist: 重复、
+/// 光标在闭合符之前时吞掉光标后的闭合符与紧随的逗号，
+/// 避免 `1::artist:x, ::,` 之类残留。
+/// 返回 (插入文本, 光标后剩余文本)。
+(String, String) buildCompletionInsert(
+    String prefix, String base, String suffix, String after) {
+  var b = base;
+  if (prefix.toLowerCase().endsWith('artist:') &&
+      b.toLowerCase().startsWith('artist:')) {
+    b = b.substring('artist:'.length);
+  }
+  var rest = after;
+  var suf = suffix;
+  if (suf.isEmpty) {
+    String? closing;
+    if (RegExp(r'^-?\d+(?:\.\d+)?::').hasMatch(prefix)) {
+      closing = '::';
+    } else if (prefix.startsWith('{{')) {
+      closing = '}}';
+    } else if (prefix.startsWith('[[')) {
+      closing = ']]';
+    } else if (prefix.startsWith('((')) {
+      closing = '))';
+    } else if (prefix.startsWith('(')) {
+      final m = RegExp(r'^:\d+(?:\.\d+)?\)').firstMatch(rest) ??
+          RegExp(r'^\)').firstMatch(rest);
+      if (m != null) closing = m.group(0);
+    }
+    if (closing != null && rest.startsWith(closing)) {
+      suf = closing;
+      rest = rest.substring(closing.length);
+    }
+  }
+  // 闭合符后紧跟的逗号由插入分隔符代替，避免双逗号
+  final trimmed = rest.trimLeft();
+  if (trimmed.startsWith(',')) {
+    rest = trimmed.substring(1).trimLeft();
+  }
+  return ('$prefix$b$suf', rest);
+}
+
 /// 编辑距离（错字容错）。
 int editDistance(String a, String b) {
   if ((a.length - b.length).abs() > 2) return 99;

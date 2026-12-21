@@ -5967,15 +5967,16 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
             final before = text.substring(0, cursor.clamp(0, text.length));
             final segStart = before.lastIndexOf(',') + 1;
             final rawSegment = before.substring(segStart).trim();
-            final shell = parseWeightShell(rawSegment);
-            final segment = shell.$1; // 权重外壳内层，补全只查内层
+            // 权重外壳 + 分类前缀（artist: 等）都剥掉，只查内层名字，
+            // 替换时保留 1::artist: 外壳；强制分类只出该类候选
+            final shell = parseCompletionSegment(rawSegment);
+            final segment = shell.$1;
+            final forcedCategory = shell.$4;
             // 已写标签与上下文（联想/历史/意图用）
             final writtenTags = text
                 .split(',')
-                .map((e) => parseWeightShell(e.trim()).$1
-                    .replaceFirst('artist:', '')
-                    .trim()
-                    .toLowerCase())
+                .map((e) =>
+                    parseCompletionSegment(e.trim()).$1.trim().toLowerCase())
                 .where((e) => e.isNotEmpty && e != segment.toLowerCase())
                 .toList();
             final writtenSet = writtenTags.toSet();
@@ -6076,18 +6077,21 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
               if (v > (counts[k] ?? 0)) counts[k] = v;
             });
             final showCompletionLayer = showCompletion;
+            // artist: 等前缀强制分类，优先于顶部手动分类筛选
+            final effectiveCategory = forcedCategory ?? category;
             final suggestions = showCompletion
                 ? rankSuggestions(
                     mergedAll.values
                         .where((t) =>
-                            category == null || t.category == category)
+                            effectiveCategory == null ||
+                            t.category == effectiveCategory)
                         .toList(),
                     segment,
                     writtenTags,
                     writtenSet)
                 : const <TagItem>[];
             // 输入/分类变化时分页重置回首屏
-            final curPageKey = '$segment|${category ?? -1}';
+            final curPageKey = '$segment|${effectiveCategory ?? -1}';
             if (curPageKey != pageKey) {
               pageKey = curPageKey;
               visibleCount = 40;
@@ -6112,9 +6116,11 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
               final base = t.category == 1
                   ? 'artist:${t.en}'
                   : t.en; // 不自动加空格，粘连只检测提示、手动修复
-              // 保留权重外壳：1.2::旧:: 换词后仍是 1.2::新::
-              final insert = '${shell.$2}$base${shell.$3}';
-              final after = text.substring(cursor.clamp(0, text.length));
+              // 保留权重+前缀外壳：1::artist:旧 换词后仍是 1::artist:新::
+              final built = buildCompletionInsert(shell.$2, base, shell.$3,
+                  text.substring(cursor.clamp(0, text.length)));
+              final insert = built.$1;
+              final after = built.$2;
               final head = before.substring(0, segStart);
               final newText = '$head $insert, $after'.replaceAll('  ', ' ');
               controller.value = TextEditingValue(
@@ -6132,16 +6138,28 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
               final picked = suggestions
                   .where((t) => multiSelect.contains(t.en))
                   .toList();
+              // 多选：首个词承接已有外壳（1::artist:），其余各自带分类前缀
+              final tagPrefix = RegExp(r'([A-Za-z]+:)$')
+                      .firstMatch(shell.$2)
+                      ?.group(1) ??
+                  '';
               final parts = picked
-                  .map((t) => t.category == 1 ? 'artist:${t.en}' : t.en)
+                  .map((t) => t.category == 1
+                      ? 'artist:${t.en}'
+                      : (tagPrefix.isNotEmpty && tagPrefix != 'artist:'
+                          ? '$tagPrefix${t.en}'
+                          : t.en))
                   .join(', ');
-              final after = text.substring(cursor.clamp(0, text.length));
+              final built = buildCompletionInsert(shell.$2, parts, shell.$3,
+                  text.substring(cursor.clamp(0, text.length)));
+              final insert = built.$1;
+              final after = built.$2;
               final head = before.substring(0, segStart);
-              final newText = '$head $parts, $after'.replaceAll('  ', ' ');
+              final newText = '$head $insert, $after'.replaceAll('  ', ' ');
               controller.value = TextEditingValue(
                 text: newText,
                 selection: TextSelection.collapsed(
-                    offset: head.length + parts.length + 3),
+                    offset: head.length + insert.length + 3),
               );
               for (final t in picked) {
                 CompletionHistory.instance.record(t.en, writtenTags);
