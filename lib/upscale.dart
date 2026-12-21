@@ -12,6 +12,7 @@ import 'compare.dart';
 import 'metadata_guard.dart';
 import 'save_export.dart';
 import 'theme.dart';
+import 'upscale_logic.dart';
 
 Color _blue = AppColors.blue;
 Color _blueDark = AppColors.blueDeep;
@@ -23,13 +24,17 @@ class UpscaleModel {
   final String dirName; // assets/realsr 下的模型目录名
   final String label;
   final List<int> scales;
-  const UpscaleModel(this.dirName, this.label, this.scales);
+  final String desc;
+  const UpscaleModel(this.dirName, this.label, this.scales, this.desc);
 }
 
 const List<UpscaleModel> kUpscaleModels = [
-  UpscaleModel('models-Real-ESRGANv3-anime', 'v3-anime（推荐）', [2, 3, 4]),
-  UpscaleModel('models-Real-ESRGAN-anime', 'anime', [4]),
-  UpscaleModel('models-RealeSR-general-v3', 'general-v3', [4]),
+  UpscaleModel('models-Real-ESRGANv3-anime', 'v3-anime（推荐）', [2, 3, 4],
+      '动漫图通用，x2/x3/x4，速度与画质均衡'),
+  UpscaleModel('models-Real-ESRGAN-anime', 'anime', [4],
+      '旧版动漫模型，仅 x4，线条更锐但更慢'),
+  UpscaleModel('models-RealeSR-general-v3', 'general-v3', [4],
+      '通用/写实向，仅 x4，照片类更合适'),
 ];
 
 class UpscaleResult {
@@ -76,6 +81,58 @@ class RealsrEngine {
           );
 
   static Future<UpscaleResult> upscale({
+    required String inputPath,
+    required String outputPath,
+    required String modelDirName,
+    required int scale,
+    required bool stripMetadata,
+    required bool deepAntiWatermark,
+    bool customMetaEnabled = false,
+    String customMetaPositive = '',
+    String customMetaNegative = '',
+  }) async {
+    // 输入校验：格式魔数 + 输出尺寸上限，拦在引擎之前（防 OOM/磁盘爆）
+    final head = await _readHead(inputPath);
+    if (!isUpscaleInputSupported(head)) {
+      throw Exception('不支持的输入格式（仅 PNG/JPEG/WebP，GIF 请先转 PNG）');
+    }
+    final size = parseImageSizeHeader(head);
+    if (size != null) {
+      final check = checkUpscaleSize(size.$1, size.$2, scale);
+      if (!check.ok) throw Exception(check.reason);
+    }
+    try {
+      return await _upscaleInner(
+        inputPath: inputPath,
+        outputPath: outputPath,
+        modelDirName: modelDirName,
+        scale: scale,
+        stripMetadata: stripMetadata,
+        deepAntiWatermark: deepAntiWatermark,
+        customMetaEnabled: customMetaEnabled,
+        customMetaPositive: customMetaPositive,
+        customMetaNegative: customMetaNegative,
+      );
+    } catch (_) {
+      // 失败/取消清理半成品，避免孤儿文件占空间
+      try {
+        final f = File(outputPath);
+        if (await f.exists()) await f.delete();
+      } catch (_) {}
+      rethrow;
+    }
+  }
+
+  static Future<List<int>> _readHead(String path) async {
+    final raf = await File(path).open();
+    try {
+      return await raf.read(65536);
+    } finally {
+      await raf.close();
+    }
+  }
+
+  static Future<UpscaleResult> _upscaleInner({
     required String inputPath,
     required String outputPath,
     required String modelDirName,
@@ -160,6 +217,7 @@ class _UpscaleSheetState extends State<UpscaleSheet> {
   final TextEditingController _customNeg = TextEditingController();
   MetadataCheck? _check;
   bool _running = false;
+  bool _cancelling = false;
   bool? _supported;
   String _stage = '';
   double _percent = -1;
@@ -209,22 +267,32 @@ class _UpscaleSheetState extends State<UpscaleSheet> {
 
   Future<void> _readSize() async {
     try {
-      final bytes = await File(widget.inputPath).readAsBytes();
-      final codec = await ui.instantiateImageCodec(bytes);
-      final frame = await codec.getNextFrame();
-      if (mounted) {
+      // 只读文件头解析尺寸，不全图解码（大图省内存）
+      final raf = await File(widget.inputPath).open();
+      final head = await raf.read(65536);
+      await raf.close();
+      final size = parseImageSizeHeader(head);
+      if (size != null && mounted) {
         setState(() {
-          _inW = frame.image.width;
-          _inH = frame.image.height;
+          _inW = size.$1;
+          _inH = size.$2;
         });
+        return;
       }
-      frame.image.dispose();
+      final bytes = await File(widget.inputPath).readAsBytes();
+      final codec = await ui.instantiateImageCodec(bytes,
+          targetWidth: 1, targetHeight: 1);
       codec.dispose();
     } catch (_) {}
   }
 
   @override
   void dispose() {
+    // 面板关闭但任务在跑：取消引擎，避免孤儿进程/文件；
+    // 若恰好已完成，onDone 已在 _run 内先行通知入画廊。
+    if (_running) {
+      RealsrEngine.cancel();
+    }
     _sub?.cancel();
     _customPos.dispose();
     _customNeg.dispose();
@@ -276,8 +344,25 @@ class _UpscaleSheetState extends State<UpscaleSheet> {
   }
 
   Future<void> _run() async {
+    if (_running) return;
+    // 快照本次参数：运行中改 chip 不影响本次结果标记
+    final model = _model;
+    final scale = _scale;
+    final strip = _strip;
+    final deep = _deep;
+    final customMeta = _customMeta;
+    final customPos = _customPos.text;
+    final customNeg = _customNeg.text;
+    if (_inW > 0) {
+      final check = checkUpscaleSize(_inW, _inH, scale);
+      if (!check.ok) {
+        showTopToast(context, check.reason ?? '输出尺寸过大');
+        return;
+      }
+    }
     setState(() {
       _running = true;
+      _cancelling = false;
       _stage = '准备';
       _percent = -1;
     });
@@ -286,7 +371,7 @@ class _UpscaleSheetState extends State<UpscaleSheet> {
       final raw = (e['percent'] as num?)?.toDouble() ?? -1;
       final stage = e['stage'] as String? ?? _stage;
       // 原生层 percent 为 0-100（-1 未知），归一化到 0-1
-      final pct = raw < 0 ? -1.0 : (raw > 1 ? raw / 100 : raw).clamp(0.0, 1.0);
+      final pct = normalizePercent(raw);
       // 节流：阶段变化或进度变化>=1% 才重建面板，防高频事件整页 rebuild
       if (stage == _stage && (pct - _percent).abs() < 0.01 && pct < 1) {
         return;
@@ -300,41 +385,44 @@ class _UpscaleSheetState extends State<UpscaleSheet> {
       final result = await RealsrEngine.upscale(
         inputPath: widget.inputPath,
         outputPath: widget.outputPath,
-        modelDirName: _model.dirName,
-        scale: _scale,
-        stripMetadata: _strip,
-        deepAntiWatermark: _deep,
-        customMetaEnabled: _customMeta,
-        customMetaPositive: _customPos.text,
-        customMetaNegative: _customNeg.text,
+        modelDirName: model.dirName,
+        scale: scale,
+        stripMetadata: strip,
+        deepAntiWatermark: deep,
+        customMetaEnabled: customMeta,
+        customMetaPositive: customPos,
+        customMetaNegative: customNeg,
       );
       await _sub?.cancel();
-      if (!mounted) return;
-      AppLog.instance.info('超分', '成功 ${_model.label} x$_scale 擦除元数据=$_strip');
+      AppLog.instance.info('超分', '成功 ${model.label} x$scale 擦除元数据=$strip');
+      // P0-1：传实际检测结果 result.stripped，不是开关值；
+      // 面板已关闭也要通知入画廊，避免结果成孤儿。
       if (!_doneNotified) {
         _doneNotified = true;
-        widget.onDone(result, _model, _scale, _strip);
+        widget.onDone(result, model, scale, result.stripped);
       }
+      if (!mounted) return;
       setState(() {
         _running = false;
+        _cancelling = false;
         _result = result;
         _check = result.check;
         _stage = '完成';
         _percent = 1;
       });
-      if (_strip && result.check != null) {
+      if (strip && result.check != null) {
         showTopToast(context, result.check!.summary);
       }
     } on PlatformException catch (e) {
       await _sub?.cancel();
       if (!mounted) return;
-      setState(() => _running = false);
+      setState(() { _running = false; _cancelling = false; });
       AppLog.instance.error('超分', '失败 ${e.code} ${e.message}');
       showTopToast(context, '超分失败：${e.message ?? e.code}');
     } catch (e) {
       await _sub?.cancel();
       if (!mounted) return;
-      setState(() => _running = false);
+      setState(() { _running = false; _cancelling = false; });
       AppLog.instance.error('超分', '失败 $e');
       showTopToast(context, '超分失败：$e');
     }
@@ -371,11 +459,19 @@ class _UpscaleSheetState extends State<UpscaleSheet> {
               ]),
               if (_inW > 0) ...[
                 const SizedBox(height: 5),
-                Text('$_inW×$_inH → $outW×$outH',
+                Text(
+                    '$_inW×$_inH → $outW×$outH · 预计约 ${estimateUpscaleSeconds(_inW, _inH, _scale, strip: _strip, deep: _deep)} 秒',
                     style: TextStyle(
                         color: _blueDark,
                         fontSize: 12,
                         fontFeatures: [FontFeature.tabularFigures()])),
+                if (!checkUpscaleSize(_inW, _inH, _scale).ok)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 4),
+                    child: Text(checkUpscaleSize(_inW, _inH, _scale).reason ?? '',
+                        style: const TextStyle(
+                            color: Color(0xFFB25E00), fontSize: 12)),
+                  ),
               ],
               const SizedBox(height: 14),
               if (_supported == false)
@@ -579,7 +675,7 @@ class _UpscaleSheetState extends State<UpscaleSheet> {
                   alignment: Alignment.centerLeft,
                   child: Wrap(spacing: 7, runSpacing: 7, children: [
                     for (final m in kUpscaleModels)
-                      _chip(m.label, m == _model, () {
+                      _chip(m.label, m == _model, _running ? null : () {
                         setState(() {
                           _model = m;
                           if (!m.scales.contains(_scale)) {
@@ -590,6 +686,8 @@ class _UpscaleSheetState extends State<UpscaleSheet> {
                       }),
                   ]),
                 ),
+                const SizedBox(height: 6),
+                Text(_model.desc, style: TextStyle(color: _gray, fontSize: 12)),
                 const SizedBox(height: 14),
                 Row(children: [
                   Text('倍数',
@@ -604,7 +702,7 @@ class _UpscaleSheetState extends State<UpscaleSheet> {
                       child: _chip(
                         'x$s',
                         _scale == s,
-                        _model.scales.contains(s)
+                        _model.scales.contains(s) && !_running
                             ? () {
                                 setState(() => _scale = s);
                                 _persistChoice();
@@ -639,7 +737,7 @@ class _UpscaleSheetState extends State<UpscaleSheet> {
                     SettingSwitchRow(
                       compact: true,
                       title: '深度去水印',
-                      subtitle: '微裁剪重采样 + 感知抖动',
+                      subtitle: '默认开：微裁剪重采样 + 感知抖动，可能轻微糊化/色偏；关掉画质更原样',
                       value: _deep,
                       onChanged: _running || !_strip
                           ? null
@@ -772,11 +870,18 @@ class _UpscaleSheetState extends State<UpscaleSheet> {
                         minimumSize: const Size.fromHeight(46),
                         shape: RoundedRectangleBorder(
                             borderRadius: BorderRadius.circular(14))),
-                    onPressed: () async {
-                      await RealsrEngine.cancel();
-                      if (mounted) setState(() => _running = false);
-                    },
-                    child: const Text('取消超分'),
+                    onPressed: _cancelling
+                        ? null
+                        : () async {
+                            // 只发取消信号，_running 等任务真正结束才复位，
+                            // 避免重复开始撞 BUSY。
+                            setState(() {
+                              _cancelling = true;
+                              _stage = '取消中';
+                            });
+                            await RealsrEngine.cancel();
+                          },
+                    child: Text(_cancelling ? '取消中…' : '取消超分'),
                   ),
                 ] else
                   FilledButton(
@@ -785,8 +890,11 @@ class _UpscaleSheetState extends State<UpscaleSheet> {
                         minimumSize: const Size.fromHeight(46),
                         shape: RoundedRectangleBorder(
                             borderRadius: BorderRadius.circular(14))),
-                    onPressed: _supported == null ? null : _run,
-                    child: Text('开始超分 x$_scale'),
+                    onPressed: _supported == null ||
+                            (_inW > 0 && !checkUpscaleSize(_inW, _inH, _scale).ok)
+                        ? null
+                        : _run,
+                    child: Text(_supported == null ? '检测设备中…' : '开始超分 x$_scale'),
                   ),
               ],
             ]),

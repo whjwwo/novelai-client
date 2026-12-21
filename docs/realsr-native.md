@@ -45,7 +45,7 @@ magick → libc++_shared.so + libomp.so + 系统库。资产集内依赖齐全�
 走 Flutter assets（APK 内路径 `flutter_assets/assets/realsr/…`），
 首次使用释放到 `filesDir/realsr/`（带版本标记文件，之后跳过）。
 
-pubspec 的 assets 声明由 workflow 的 python 补丁注入（仓库 pubspec 未改）：
+pubspec 已声明 assets（workflow 补丁为兜底）：
 Flutter 目录型 asset 不含子目录，所以 `assets/realsr/` 与三个 `models-*/`
 各声明一行。
 
@@ -76,13 +76,12 @@ verifyReport:String`。`stripped=true` 表示擦除管线跑完且回读验证�
 （带引擎日志尾部 40 行）/ `CANCELLED` / `STRIP_FAILED` / `OOM` / `INTERNAL`。
 
 `cancel() -> Boolean`
-: 销毁当前进程（推理或 magick），返回是否有进程被销毁。擦除阶段在各步骤间
-检查取消标志。
+: 销毁当前进程（推理或 magick，3 秒宽限后强杀），返回是否有进程被销毁。擦除阶段逐行带检查取消标志。推理超时 10 分钟报 `TIMEOUT`；输出超上限报 `TOO_LARGE`；失败/取消清理半成品输出。
 
 ### EventChannel `novelai_client/realsr_progress`
 
 推送 Map：`stage:String`（`准备`/`推理`/`擦除`/`验证`/`完成`）、
-`percent:Double`（0–100，-1 表示未知）、`message:String`。
+`percent:Double`（0–1，-1 表示未知；Dart 兼容旧 0–100）、`message:String`。
 推理百分比从引擎 stdout 的 `xx%` 行解析；引擎不输出百分比时保持 -1，
 UI 应显示不确定进度。
 

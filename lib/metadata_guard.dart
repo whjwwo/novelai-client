@@ -98,8 +98,11 @@ class MetadataGuard {
       }
     }
 
-    // 2) Stealth alpha LSB 隐写扫描
-    final stealth = await _scanStealth(bytes);
+    // 2) Stealth alpha LSB 隐写扫描（超大图跳过 Dart 全图解码，以原生验证为准）
+    final dims = _pngDims(bytes);
+    final tooBig = dims != null && dims.$1 * dims.$2 > 20000000;
+    final stealth = tooBig ? '' : await _scanStealth(bytes);
+    if (tooBig) items.add('Stealth 隐写扫描：图片过大跳过 Dart 解码，以原生回读验证为准');
     if (stealth == null) {
       items.add('Stealth 隐写扫描：alpha LSB 无隐写头');
     } else if (stealth.isEmpty) {
@@ -154,7 +157,10 @@ class MetadataGuard {
   static Future<({bool hasMeta, String positive, String negative})?>
       readDisplay(String path) async {
     try {
-      final bytes = await File(path).readAsBytes();
+      // 只读头部 8MB 找文本块（元数据块在 IDAT 前），避免大图整文件读入
+      final raf = await File(path).open();
+      final bytes = await raf.read(8 * 1024 * 1024);
+      await raf.close();
       final chunks = _parseChunks(bytes);
       if (chunks == null) return null;
       String? description;
@@ -206,6 +212,7 @@ class MetadataGuard {
   /// 自定义元数据：Description=正面，Comment=JSON{prompt, uc}，
   /// 与 NovelAI 读图工具的解析格式一致，看到的是用户填写的内容。
   static Map<String, String> _expectedCustom(String pos, String neg) {
+    if (pos.isEmpty && neg.isEmpty) return {};
     return {
       if (pos.isNotEmpty) 'Description': pos,
       'Comment': jsonEncode({'prompt': pos, 'uc': neg}),
@@ -213,6 +220,12 @@ class MetadataGuard {
   }
 
   // ------------------------------------------------------------ PNG 块
+
+  static (int, int)? _pngDims(Uint8List b) {
+    if (b.length < 24) return null;
+    int be32(int o) => (b[o] << 24) | (b[o + 1] << 16) | (b[o + 2] << 8) | b[o + 3];
+    return (be32(16), be32(20));
+  }
 
   static const List<int> _signature = [
     0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A

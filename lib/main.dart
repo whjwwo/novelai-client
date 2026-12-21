@@ -31,6 +31,7 @@ import 'mascot.dart';
 import 'official_presets.dart';
 import 'metadata_guard.dart';
 import 'upscale.dart';
+import 'upscale_logic.dart';
 import 'compare.dart';
 import 'save_export.dart';
 import 'dict.dart';
@@ -1891,6 +1892,12 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     final scale = model.scales.contains(st.upscaleScale)
         ? st.upscaleScale
         : model.scales.first;
+    final sizeCheck = checkUpscaleSize(img.width, img.height, scale);
+    if (!sizeCheck.ok) {
+      AppLog.instance.warn('自动超分', '尺寸超限跳过：${sizeCheck.reason}');
+      _toast('自动超分跳过：${sizeCheck.reason}');
+      return false;
+    }
     if (!await RealsrEngine.isSupported()) {
       AppLog.instance.warn('自动超分', '设备不支持本地超分，跳过（原图保留）');
       _toast('自动超分跳过：设备不支持，原图保留');
@@ -1899,7 +1906,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     final outDir = Directory('${_docsDir!.path}/images');
     await outDir.create(recursive: true);
     final outputPath =
-        '${outDir.path}/sr_auto_${DateTime.now().millisecondsSinceEpoch}.png';
+        '${outDir.path}/${upscaleOutputName('sr_auto', DateTime.now().microsecondsSinceEpoch, img.seed ^ img.width)}';
     _autoUpscaling = true;
     _autoUpCancel = false;
     _autoUpN.value = (stage: '准备', percent: -1);
@@ -1909,7 +1916,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
       final raw = (e['percent'] as num?)?.toDouble() ?? -1;
       _autoUpN.value = (
         stage: e['stage'] as String? ?? _autoUpN.value?.stage ?? '推理',
-        percent: raw < 0 ? -1 : (raw > 1 ? raw / 100 : raw).clamp(0.0, 1.0),
+        percent: normalizePercent(raw),
       );
       final cur = _autoUpN.value;
       if (cur == null) return;
@@ -1931,13 +1938,17 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
         customMetaNegative: st.customMetaNegative,
       );
       await sub.cancel();
-      if (_autoUpCancel) throw Exception('cancelled');
+      if (_autoUpCancel) {
+        try { await File(result.outputPath).delete(); } catch (_) {}
+        throw Exception('cancelled');
+      }
       final up = GenImage(
         path: result.outputPath,
-        prompt: img.prompt,
-        uc: img.uc,
-        charPrompt: img.charPrompt,
-        seed: img.seed,
+        // 已擦除副本不把原始提示词/种子落盘到 index.json（隐私残留）
+        prompt: result.stripped ? '' : img.prompt,
+        uc: result.stripped ? '' : img.uc,
+        charPrompt: result.stripped ? '' : img.charPrompt,
+        seed: result.stripped ? 0 : img.seed,
         model: img.model,
         width: result.width > 0 ? result.width : img.width * scale,
         height: result.height > 0 ? result.height : img.height * scale,
@@ -3542,7 +3553,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     final outDir = Directory('${_docsDir!.path}/images');
     outDir.createSync(recursive: true);
     final outputPath =
-        '${outDir.path}/sr_${DateTime.now().millisecondsSinceEpoch}.png';
+        '${outDir.path}/${upscaleOutputName('sr', DateTime.now().microsecondsSinceEpoch, img.seed ^ img.height)}';
     showUpscaleSheet(
       context,
       inputPath: img.path,
@@ -3550,10 +3561,10 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
       onDone: (result, model, scale, stripped) {
         final up = GenImage(
           path: result.outputPath,
-          prompt: img.prompt,
-          uc: img.uc,
-          charPrompt: img.charPrompt,
-          seed: img.seed,
+          prompt: result.stripped ? '' : img.prompt,
+          uc: result.stripped ? '' : img.uc,
+          charPrompt: result.stripped ? '' : img.charPrompt,
+          seed: result.stripped ? 0 : img.seed,
           model: img.model,
           width: result.width > 0 ? result.width : img.width * scale,
           height: result.height > 0 ? result.height : img.height * scale,

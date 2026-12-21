@@ -106,13 +106,23 @@ class RealsrEngine(private val context: Context) {
 
     fun isSupported(): Boolean {
         val arm64 = Build.SUPPORTED_ABIS?.any { it == "arm64-v8a" } == true
-        return arm64 && File(nativeLibDir(), ENGINE_SO).exists()
+        val engine = File(nativeLibDir(), ENGINE_SO)
+        val magick = File(nativeLibDir(), MAGICK_SO)
+        // 引擎与 magick 都要在且可执行，避免假阳性到运行才失败
+        return arm64 && engine.exists() && engine.canExecute() &&
+            magick.exists() && magick.canExecute()
     }
 
     private fun cancelCurrent(): Boolean {
         cancelled = true
         val p = currentProcess
-        p?.destroy()
+        if (p != null) {
+            p.destroy()
+            // 宽限后强杀，避免引擎忽略 SIGTERM 一直占 busy
+            mainHandler.postDelayed({
+                try { if (p.isAlive) p.destroyForcibly() } catch (_: Exception) {}
+            }, 3000)
+        }
         return p != null
     }
 
@@ -145,7 +155,18 @@ class RealsrEngine(private val context: Context) {
     private fun ensureAssetsReleased(): File {
         val root = File(context.filesDir, "realsr")
         val marker = File(root, ".released_$ASSETS_VERSION")
-        if (marker.exists() && root.listFiles()?.any { it.isDirectory } == true) return root
+        // 校验关键模型文件齐全且非空，损坏/被删自动重新释放（自愈）
+        val expected = listOf(
+            "models-Real-ESRGANv3-anime/x2.param", "models-Real-ESRGANv3-anime/x2.bin",
+            "models-Real-ESRGANv3-anime/x3.param", "models-Real-ESRGANv3-anime/x3.bin",
+            "models-Real-ESRGANv3-anime/x4.param", "models-Real-ESRGANv3-anime/x4.bin",
+            "models-Real-ESRGAN-anime/x4.param", "models-Real-ESRGAN-anime/x4.bin",
+            "models-RealeSR-general-v3/x4.param", "models-RealeSR-general-v3/x4.bin",
+            "colors.xml", "delegates.xml"
+        )
+        if (marker.exists() && expected.all { val f = File(root, it); f.exists() && f.length() > 0 }) {
+            return root
+        }
 
         val assetRoot = listOf(
             "flutter_assets/assets/realsr", "assets/realsr", "realsr"
@@ -247,6 +268,16 @@ class RealsrEngine(private val context: Context) {
             )
         }
         if (!input.exists()) throw EngineException("BAD_ARGS", "输入文件不存在: ${input.path}")
+        // 输入格式与输出尺寸上限（与 Dart 层双重拦截）
+        val (inW, inH) = imageSize(input)
+        if (inW <= 0 || inH <= 0) {
+            throw EngineException("BAD_ARGS", "无法解码输入图片（仅支持 PNG/JPEG/WebP）")
+        }
+        val outW = inW.toLong() * scale
+        val outH = inH.toLong() * scale
+        if (outW > 8192 || outH > 8192 || outW * outH > 50000000L) {
+            throw EngineException("TOO_LARGE", "输出 ${outW}x$outH 超过上限，请降低倍数")
+        }
 
         emitProgress("准备", 0.0, "释放模型并准备引擎")
         val realsrHome = ensureAssetsReleased()
@@ -261,9 +292,10 @@ class RealsrEngine(private val context: Context) {
         }
 
         val tmpDir = File(context.cacheDir, "realsr_tmp").apply { mkdirs() }
-        val tmpOutput = File(tmpDir, "upscaled_${System.currentTimeMillis()}.png")
+        val tmpOutput = File(tmpDir, "upscaled_${System.nanoTime()}.png")
         output.parentFile?.mkdirs()
 
+        var success = false
         try {
             // ---------------- 推理 ----------------
             emitProgress("推理", -1.0, "RealSR 推理中（$modelDirName x$scale）")
@@ -292,6 +324,7 @@ class RealsrEngine(private val context: Context) {
             if (stripMetadata) stripped = stripped && verify.clean
 
             val (w, h) = imageSize(output)
+            success = true
             emitProgress("完成", 1.0, "完成 ${w}x$h")
             return mapOf(
                 "outputPath" to output.absolutePath,
@@ -302,6 +335,11 @@ class RealsrEngine(private val context: Context) {
             )
         } finally {
             tmpOutput.delete()
+            // 失败/取消清理半成品输出，避免孤儿文件
+            if (!success) {
+                try { if (output.exists()) output.delete() } catch (_: Exception) {}
+                try { File(output.parentFile, output.name + ".magick.png").delete() } catch (_: Exception) {}
+            }
         }
     }
 
@@ -323,7 +361,7 @@ class RealsrEngine(private val context: Context) {
             "-s", scale.toString()
         )
         val logTail = java.util.ArrayDeque<String>()
-        val exit = runProcess(cmd, timeoutMs = 0L) { line ->
+        val exit = runProcess(cmd, timeoutMs = 600_000L) { line ->
             if (logTail.size >= 40) logTail.removeFirst()
             logTail.addLast(line)
             PERCENT_REGEX.find(line)?.groupValues?.get(1)?.toDoubleOrNull()?.let { pct ->
@@ -331,6 +369,7 @@ class RealsrEngine(private val context: Context) {
             }
         }
         if (cancelled) throw EngineException("CANCELLED", "任务已取消")
+        if (exit == -1) throw EngineException("TIMEOUT", "推理超时（10 分钟），已终止引擎")
         if (exit != 0) {
             throw EngineException(
                 "ENGINE_FAILED",
@@ -369,9 +408,16 @@ class RealsrEngine(private val context: Context) {
         }
         currentProcess = process
         val finished = AtomicBoolean(false)
+        val timedOut = AtomicBoolean(false)
         if (timeoutMs > 0) {
             mainHandler.postDelayed({
-                if (!finished.get()) process.destroy()
+                if (!finished.get()) {
+                    timedOut.set(true)
+                    process.destroy()
+                    mainHandler.postDelayed({
+                        try { if (process.isAlive) process.destroyForcibly() } catch (_: Exception) {}
+                    }, 3000)
+                }
             }, timeoutMs)
         }
         try {
@@ -380,7 +426,7 @@ class RealsrEngine(private val context: Context) {
             }
             val exit = process.waitFor()
             finished.set(true)
-            return exit
+            return if (timedOut.get()) -1 else exit
         } finally {
             finished.set(true)
             if (currentProcess === process) currentProcess = null
@@ -409,7 +455,11 @@ class RealsrEngine(private val context: Context) {
         // 后续扫描/擦洗按行带（256 行）分块 getPixels/setPixels，避免再分配
         // 一整幅 IntArray。若实机 OOM，应改 BitmapRegionDecoder 分块解码+
         // 流式 PNG 编码，当前先靠行带分块把额外内存压到一带大小。
-        val decoded = BitmapFactory.decodeFile(tmpOutput.absolutePath)
+        val decodeOpts = BitmapFactory.Options().apply {
+            inMutable = true
+            inPreferredConfig = Bitmap.Config.ARGB_8888
+        }
+        val decoded = BitmapFactory.decodeFile(tmpOutput.absolutePath, decodeOpts)
             ?: throw EngineException("STRIP_FAILED", "无法解码推理输出 PNG")
         var bitmap: Bitmap = if (decoded.config == Bitmap.Config.ARGB_8888 && decoded.isMutable) {
             decoded
@@ -499,6 +549,7 @@ class RealsrEngine(private val context: Context) {
         val row = IntArray(w * min(bandRows, h))
         var y = 0
         while (y < h) {
+            checkCancelled()
             val rows = min(bandRows, h - y)
             bitmap.getPixels(row, 0, w, 0, y, w, rows)
             val count = w * rows
@@ -546,6 +597,7 @@ class RealsrEngine(private val context: Context) {
         val row = IntArray(w * min(bandRows, h))
         var y = 0
         while (y < h) {
+            checkCancelled()
             val rows = min(bandRows, h - y)
             bitmap.getPixels(row, 0, w, 0, y, w, rows)
             val count = w * rows
@@ -594,8 +646,14 @@ class RealsrEngine(private val context: Context) {
             when {
                 cancelled -> "magick 第二道：已取消，保留原生擦除结果"
                 exit == 0 && tmp.exists() && tmp.length() > 0 -> {
-                    tmp.copyTo(output, overwrite = true)
-                    "magick 第二道：-strip 成功"
+                    val before = imageSize(output)
+                    val after = imageSize(tmp)
+                    if (before == after && after.first > 0) {
+                        tmp.copyTo(output, overwrite = true)
+                        "magick 第二道：-strip 成功"
+                    } else {
+                        "magick 第二道：尺寸变化 $before->$after，保留原生擦除结果"
+                    }
                 }
                 else -> "magick 第二道：失败（退出码 $exit），保留原生擦除结果。日志：${log.toString().trim().take(500)}"
             }
