@@ -911,6 +911,11 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
   bool _galleryVisible = false;
   bool _exploreVisible = false;
   Widget? _galleryPageCache;
+  bool _galleryBuilt = false;
+  int _galleryCacheRev = -1;
+  final GlobalKey _galleryKey = GlobalKey();
+  final ValueNotifier<int> _galleryRev = ValueNotifier(0);
+  void _bumpGallery() => _galleryRev.value++;
   Widget? _explorePageCache;
   String? _lastTestedArtist;
   Map<String, int>? _testedCache;
@@ -1798,6 +1803,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
         lastImagePath = img.path;
         setState(() {
           _images.add(img);
+          _bumpGallery();
           _current = _images.length - 1;
           _genStep = _steps;
           _streamFrameN.value = null;
@@ -1948,6 +1954,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
       if (mounted) {
         setState(() {
           _images.add(up);
+          _bumpGallery();
           _current = _images.length - 1;
           _coalesceKey++;
         });
@@ -2394,12 +2401,26 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                 child: MascotCompanion(mood: _mascotMood),
               ),
             // 保活层：首次打开才建，之后只切显隐，状态不丢不重载
-            if (_galleryPageCache != null)
+            if (_galleryBuilt)
               Positioned.fill(
                 child: Offstage(
                   offstage: !_galleryVisible,
                   child: TickerMode(
-                      enabled: _galleryVisible, child: _galleryPageCache!),
+                    enabled: _galleryVisible,
+                    child: ValueListenableBuilder<int>(
+                      valueListenable: _galleryRev,
+                      builder: (c, rev, _) {
+                        // 同一 widget 实例会被 Flutter 跳过重建导致新图不刷新；
+                        // 版本号变化时用同 GlobalKey 新建 widget，State 保留、列表刷新
+                        if (_galleryPageCache == null ||
+                            _galleryCacheRev != rev) {
+                          _galleryCacheRev = rev;
+                          _galleryPageCache = _buildGalleryPage(rev);
+                        }
+                        return _galleryPageCache!;
+                      },
+                    ),
+                  ),
                 ),
               ),
             if (_explorePageCache != null)
@@ -3547,6 +3568,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
         );
         setState(() {
           _images.add(up);
+          _bumpGallery();
           _current = _images.length - 1;
         });
         _saveIndex();
@@ -3669,6 +3691,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     if (mounted) {
       setState(() {
         _images.add(out);
+        _bumpGallery();
         _current = _images.length - 1;
         _seed = seed;
       });
@@ -5783,6 +5806,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
       );
       setState(() {
         _images.add(img);
+        _bumpGallery();
         _current = _images.length - 1;
       });
       await _saveIndex();
@@ -5865,9 +5889,10 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     }
   }
 
-  void _openGallery() {
-    // 保活：首次建页后常驻，之后只显隐，筛选/滚动/多选状态全保留不重载
-    _galleryPageCache ??= GalleryPage(
+  Widget _buildGalleryPage(int rev) {
+    return GalleryPage(
+      key: _galleryKey,
+      revision: rev,
       images: _images,
       artistTestMode: _artistTestMode,
       testedArtistCount: _testedArtists().length,
@@ -5919,6 +5944,13 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
         _toast('已复用提示词并锁定种子');
       },
     );
+  }
+
+  void _openGallery() {
+    // 保活：首次建页后常驻，之后只显隐，筛选/滚动/多选状态全保留不重载；
+    // 打开时 bump 一次确保计数/新图/画师分页都是最新
+    _galleryBuilt = true;
+    _bumpGallery();
     setState(() => _galleryVisible = true);
   }
 

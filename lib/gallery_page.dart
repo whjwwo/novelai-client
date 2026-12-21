@@ -14,6 +14,7 @@ class GalleryPage extends StatefulWidget {
   final VoidCallback? onClose; // 保活模式关闭=隐藏不销毁
   final bool artistTestMode; // 画师测试开启时显示「画师」分页
   final int testedArtistCount; // 已测试画师数量
+  final int revision; // 图片增删版本号，变化时刷新列表
   const GalleryPage({
     super.key,
     required this.images,
@@ -27,6 +28,7 @@ class GalleryPage extends StatefulWidget {
     this.onClose,
     this.artistTestMode = false,
     this.testedArtistCount = 0,
+    this.revision = 0,
   });
   @override
   State<GalleryPage> createState() => _GalleryPageState();
@@ -51,6 +53,7 @@ class _GalleryPageState extends State<GalleryPage> {
   int _renderCount = 36;
   List<GenImage>? _filteredCache;
   String _filteredKey = '';
+  int _lastImageCount = -1;
 
   bool get _filterActive =>
       _query.isNotEmpty ||
@@ -68,6 +71,7 @@ class _GalleryPageState extends State<GalleryPage> {
   @override
   void initState() {
     super.initState();
+    _lastImageCount = widget.images.length;
     _scroll.addListener(_onScroll);
     _searchFocus.addListener(() {
       if (_searchFocus.hasFocus && _headerCollapsed) {
@@ -95,6 +99,22 @@ class _GalleryPageState extends State<GalleryPage> {
     } else if (delta < -6 && _headerCollapsed) {
       _headerCollapsed = false;
     }
+  }
+
+  @override
+  void didUpdateWidget(GalleryPage oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.revision != oldWidget.revision) {
+      _filteredCache = null;
+      _filteredKey = '';
+      // 有新图进来：回到顶部让最新图可见，渲染页数重置
+      if (_lastImageCount >= 0 && widget.images.length > _lastImageCount) {
+        _renderCount = 36;
+        if (_scroll.hasClients) _scroll.jumpTo(0);
+        _headerCollapsed = false;
+      }
+    }
+    _lastImageCount = widget.images.length;
   }
 
   @override
@@ -151,7 +171,7 @@ class _GalleryPageState extends State<GalleryPage> {
       controller: _scroll,
       physics: const AlwaysScrollableScrollPhysics(),
       padding: const EdgeInsets.fromLTRB(16, 10, 16, 22),
-      child: Row(crossAxisAlignment: CrossAxisAlignment.end, children: [
+      child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
         Expanded(child: _galleryColumn(cols[0])),
         const SizedBox(width: 10),
         Expanded(child: _galleryColumn(cols[1])),
