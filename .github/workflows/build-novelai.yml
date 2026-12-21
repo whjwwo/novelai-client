@@ -26,6 +26,8 @@ jobs:
           cp pubspec.yaml build_app/pubspec.yaml
           rm -rf build_app/lib
           cp -r lib build_app/lib
+          rm -rf build_app/test
+          cp -r test build_app/test
           cp -r android-overlay/android/. build_app/android/
           mkdir -p build_app/assets build_app/android/app/src/main/jniLibs/arm64-v8a
           if [ -d android-overlay/assets ]; then cp -r android-overlay/assets/. build_app/assets/; fi
@@ -111,9 +113,16 @@ jobs:
           flutter pub get
           dart run flutter_launcher_icons
           ls -l android/app/src/main/res/mipmap-xxxhdpi/ || true
+      - name: Analyze and test
+        working-directory: build_app
+        run: |
+          python3 ../tools/check_version.py
+          flutter analyze --no-fatal-infos
+          flutter test
+          
       - name: Build release APK
         working-directory: build_app
-        run: flutter build apk --release -v
+        run: V=$(awk '/^version:/ {print $2}' pubspec.yaml | cut -d+ -f1) && echo "APP_VERSION=$V" && flutter build apk --release -v --dart-define=APP_VERSION=$V
       - name: Verify APK (signature, INTERNET permission, native libs)
         run: |
           APK=$(find build_app/build/app/outputs -name '*.apk' | head -1)
