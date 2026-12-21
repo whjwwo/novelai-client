@@ -200,6 +200,9 @@ class AppSettings {
   /// AI 助手发散度 temperature 0–1.5。
   double aiTemperature;
 
+  /// AI 助手可调用内置标签词库查词（不确定标签时先查再写）。
+  bool aiTagLookup;
+
   AppSettings({
     this.cancelMode = CancelMode.tap,
     this.autoCollapseSheet = false,
@@ -256,6 +259,7 @@ class AppSettings {
     this.aiUseNl = true,
     this.aiStream = true,
     this.aiTemperature = 0.8,
+    this.aiTagLookup = true,
   });
 
   AppSettings copyWith({
@@ -314,6 +318,7 @@ class AppSettings {
     bool? aiUseNl,
     bool? aiStream,
     double? aiTemperature,
+    bool? aiTagLookup,
   }) {
     return AppSettings(
       cancelMode: cancelMode ?? this.cancelMode,
@@ -372,6 +377,7 @@ class AppSettings {
       aiUseNl: aiUseNl ?? this.aiUseNl,
       aiStream: aiStream ?? this.aiStream,
       aiTemperature: aiTemperature ?? this.aiTemperature,
+      aiTagLookup: aiTagLookup ?? this.aiTagLookup,
     );
   }
 
@@ -431,6 +437,7 @@ class AppSettings {
         'aiUseNl': aiUseNl,
         'aiStream': aiStream,
         'aiTemperature': aiTemperature,
+        'aiTagLookup': aiTagLookup,
         'schemaVersion': SettingsStore.schemaVersion,
       };
 
@@ -579,6 +586,7 @@ class AppSettings {
       aiTemperature:
           (_parseDouble(json['aiTemperature']) ?? defaults.aiTemperature)
               .clamp(0.0, 1.5),
+      aiTagLookup: _parseBool(json['aiTagLookup']) ?? defaults.aiTagLookup,
     );
   }
 

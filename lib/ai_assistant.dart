@@ -8,10 +8,12 @@ import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:path_provider/path_provider.dart';
 
 import 'ai_rules_builtin.dart';
+import 'amenorira.dart';
 import 'ai_tavern_preset.dart';
 import 'app_log.dart';
 import 'app_settings.dart';
 import 'characters.dart';
+import 'tags.dart';
 import 'theme.dart';
 
 /// AI 助手：对话产出 NovelAI 提示词卡片，填入现有生成流程。
@@ -30,8 +32,13 @@ import 'theme.dart';
 /// ai_assistant.json 的 rules 字段（旧数据无此字段时种子内置两条，
 /// 之后以用户保存为准，删光也不回退重种）。启用的规则全文拼进
 /// 系统提示词；一条都没启用时回退到下面的精简核心。
-/// v0.8.70 SillyTavern 预设适配：设置页管理条目/顺序/槽位/采样，
+/// v0.8.70 SillyTavern 预设适配：管理条目/顺序/槽位/采样，
 /// 内置水苍玉适配版；导入只读 prompts/prompt_order，不执行脚本/正则。
+/// v0.8.71 细心重设计：预设/规则/接口全部收进 AI 助手自己的设置页
+/// （客户端设置页不再放）；新增第三套内置规则「水苍玉客户端功能」
+/// 教 AI 用正面/负面/角色栏；助手可调用内置标签词库查词
+/// （tagQueries 协议，查完自动回喂再出卡片）；预设瘦身只删
+/// 文风/修辞/篇幅等生图无关项，破甲相关条目全部保留。
 
 String _s(Object? v) => v is String ? v : (v == null ? '' : '$v');
 double _d(Object? v, double fallback) {
@@ -147,18 +154,23 @@ class AiMessage {
 
   /// 错误/已停止提示：展示但不进模型历史，避免污染上下文。
   bool error;
+
+  /// 本轮助手调用标签词库查过的词（展示用，不进历史）。
+  List<String> tagLookups;
   int ts;
   AiMessage({
     required this.role,
     required this.text,
     this.cards = const [],
     this.error = false,
+    this.tagLookups = const [],
     int? ts,
   }) : ts = ts ?? DateTime.now().millisecondsSinceEpoch;
   Map<String, dynamic> toJson() => {
         'role': role,
         'text': text,
         'error': error,
+        'tagLookups': tagLookups,
         'ts': ts,
         'cards': [for (final c in cards) c.toJson()],
       };
@@ -166,6 +178,11 @@ class AiMessage {
         role: _s(j['role']).isEmpty ? 'assistant' : _s(j['role']),
         text: _s(j['text']),
         error: j['error'] == true,
+        tagLookups: [
+          for (final q
+              in (j['tagLookups'] is List ? j['tagLookups'] as List : const []))
+            if (_s(q).trim().isNotEmpty) _s(q).trim()
+        ],
         ts: j['ts'] is num ? (j['ts'] as num).toInt() : 0,
         cards: [
           for (final c in (j['cards'] is List ? j['cards'] as List : const []))
@@ -281,7 +298,8 @@ List<String> jsonObjectCandidates(String text) {
 
 /// 解析助手回复：优先 JSON 合同 {reply, prompts:[...]}，
 /// 兼容规范原格式 {tag, nl, characters} 与纯文本。
-({String reply, List<AiPromptCard> cards}) parseAiReply(String raw) {
+({String reply, List<AiPromptCard> cards, List<String> tagQueries})
+    parseAiReply(String raw) {
   var text = raw.trim();
   // 去掉 thinking 块（思维链规则要求先想后答，展示时只留结论）
   text = text
@@ -297,13 +315,14 @@ List<String> jsonObjectCandidates(String text) {
               d.containsKey('cards') ||
               d.containsKey('tag') ||
               d.containsKey('baseTag') ||
+              d.containsKey('tagQueries') ||
               d.containsKey('reply'))) {
         obj = Map<String, dynamic>.from(d);
         break;
       }
     } catch (_) {}
   }
-  if (obj == null) return (reply: text, cards: const []);
+  if (obj == null) return (reply: text, cards: const [], tagQueries: const []);
   final reply = _s(obj['reply'] ?? obj['message']);
   final cards = <AiPromptCard>[];
   final prompts = obj['prompts'] ?? obj['cards'];
@@ -314,6 +333,11 @@ List<String> jsonObjectCandidates(String text) {
   } else if (obj.containsKey('tag') || obj.containsKey('baseTag')) {
     cards.add(AiPromptCard.fromJson(obj));
   }
+  final tagQueries = <String>[
+    for (final q
+        in (obj['tagQueries'] is List ? obj['tagQueries'] as List : const []))
+      if (_s(q).trim().isNotEmpty) _s(q).trim(),
+  ].take(6).toList();
   cards.removeWhere((c) => c.isEmpty);
   if (cards.length > 6) cards.removeRange(6, cards.length);
   return (
@@ -321,6 +345,7 @@ List<String> jsonObjectCandidates(String text) {
         ? '已按规范写好 ${cards.length} 组提示词，点卡片填入或直接生成。'
         : reply.trim(),
     cards: cards,
+    tagQueries: tagQueries,
   );
 }
 
@@ -532,12 +557,17 @@ String humanizeAiError(Object e) {
 /// 系统提示词：有启用的规则时，规则全文（处理 nl 宏后）拼在前面，
 /// 后面跟本 App 的输出合同；一条规则都没启用时回退精简核心，
 /// 保证关掉规则助手照样能出卡片。
-String aiSystemPrompt({required bool useNl, List<AiRule> rules = const []}) {
+String aiSystemPrompt(
+    {required bool useNl,
+    List<AiRule> rules = const [],
+    bool tagLookup = false}) {
   final enabled = [
     for (final r in rules)
       if (r.enabled && r.content.trim().isNotEmpty) r
   ];
-  if (enabled.isEmpty) return aiCoreSystemPrompt(useNl: useNl);
+  if (enabled.isEmpty) {
+    return aiCoreSystemPrompt(useNl: useNl, tagLookup: tagLookup);
+  }
   final buf = StringBuffer()
     ..writeln('你是水苍玉的 NovelAI 提示词助手。用户用中文描述想要的画面，'
         '你严格按下面用户启用的提示词规则产出可直接生图的提示词。')
@@ -570,11 +600,14 @@ String aiSystemPrompt({required bool useNl, List<AiRule> rules = const []}) {
     ..writeln('用户只闲聊或问问题时 prompts 给空数组，reply 正常回答。'
         '用户要多组就给多组（默认 1 组，要几组给几组，最多 4 组）。'
         '不要在 tag 里加画师名和质量词，除非用户明确要求。');
+  if (tagLookup) {
+    buf.writeln(kTagLookupContract);
+  }
   return buf.toString();
 }
 
 /// 精简核心：两套规则的可执行提炼，一条规则都没启用时的回退。
-String aiCoreSystemPrompt({required bool useNl}) => '''
+String aiCoreSystemPrompt({required bool useNl, bool tagLookup = false}) => '''
 你是水苍玉的 NovelAI 提示词助手。用户用中文描述想要的画面，你按下面两套规则产出可直接生图的提示词：NAI 规范改进版（规则 1–32）与思维链改进版。
 
 先在心里过一遍：事实与状态账本（角色永久事实/临时状态/单帧表情分开，临时状态不无故恢复默认）；角色清点（谁在场、原创还是同人、体型档位逐部位）；构图与镜头（景别含核心接触点、视角与视线一致）；强度档位（表情栈随强度只升不降）。每个判断一次定死，不自问自答、不预写 tag 串。想完再输出。
@@ -596,7 +629,60 @@ ${useNl ? '- nl：Base 与每位角色各一段英文自然语言，与 tag 不�
 只输出一个 JSON 对象，不要代码围栏外的任何文字：
 {"reply":"给用户的中文简短说明（选了什么构图/表情/为什么）","prompts":[{"title":"这组的名字","baseTag":"Base 英文 tag 串","baseNl":"${useNl ? 'Base 英文自然语言' : ''}","negative":"负面 tag 串","characters":[{"name":"角色名","tag":"角色英文 tag 串","nl":"${useNl ? '角色英文自然语言' : ''}","uc":"该角色负面，可空","x":0.5,"y":0.5}]}]}
 用户只闲聊或问问题时 prompts 给空数组，reply 正常回答。用户要多组就给多组（默认 1 组，要几组给几组，最多 4 组）。不要在 tag 里加画师名和质量词，除非用户明确要求。
+${tagLookup ? kTagLookupContract : ''}
 ''';
+
+/// 标签词库调用合同：模型不确定某个 tag 是否真实存在/怎么写时，
+/// 先输出 tagQueries 查词，App 查本地词库后把结果回喂，模型再出卡片。
+const kTagLookupContract = '''
+【标签词库】你可以调用水苍玉内置标签词库（Danbooru 标签，含中文译名与热度）。
+当你对某个关键标签是否真实存在、准确拼写、角色/版权/画师名写法不确定时，
+不要编造：先只输出 {"reply":"查一下标签","prompts":[],"tagQueries":["关键词1","关键词2"]}
+（最多 6 个词，中英文都可，一次查全本轮不确定的词）。
+App 会把词库命中结果发回给你，你再按结果写最终卡片（prompts 非空、tagQueries 给空数组或省略）。
+确定的常用标签不用查；查不到的词不要硬用，改用查到的近义真实标签或写进 nl。
+''';
+
+/// 把词库命中压成回喂给模型的紧凑文本。
+String formatTagLookupResults(Map<String, List<TagItem>> results) {
+  final buf = StringBuffer('标签词库查询结果（en=可直接用的 tag，括号内中文/分类/热度）：');
+  results.forEach((query, items) {
+    buf.writeln();
+    if (items.isEmpty) {
+      buf.write('- 「$query」：无命中，不要编造这个标签。');
+    } else {
+      buf.write('- 「$query」：${items.map((t) => '${t.en}'
+          '${t.cn.isEmpty ? '' : '（${t.cn}）'}'
+          '[${categoryName(t.category)} ${t.count}]').join('；')}');
+    }
+  });
+  buf.writeln();
+  buf.write('现在按以上真实标签写最终卡片，只输出 JSON 合同，不要再查词。');
+  return buf.toString();
+}
+
+/// 查内置标签词库：优先 amenorira 全量库（已下载时），
+/// 再合并内置精简词库，去重后按热度取前 8。
+Future<Map<String, List<TagItem>>> lookupAiTags(List<String> queries) async {
+  final out = <String, List<TagItem>>{};
+  for (final q in queries.take(6)) {
+    final seen = <String>{};
+    final items = <TagItem>[];
+    try {
+      await AmenoriraManager.instance.init();
+      for (final t
+          in await AmenoriraManager.instance.search(q, null, limit: 12)) {
+        if (seen.add(t.en.toLowerCase())) items.add(t);
+      }
+    } catch (_) {}
+    for (final t in searchTags(q, null)) {
+      if (seen.add(t.en.toLowerCase())) items.add(t);
+    }
+    items.sort((a, b) => b.count.compareTo(a.count));
+    out[q] = items.take(8).toList();
+  }
+  return out;
+}
 
 class AiAssistantClient {
   HttpClient? _client;
@@ -837,7 +923,7 @@ class AiAssistantClient {
   }
 }
 
-/// 一条提示词规则。builtin=true 的两条是 Xie 的两套原文内置，
+/// 一条提示词规则。builtin=true 的是内置规则（两套原文+客户端功能），
 /// 编辑后以用户版本为准，可在管理页恢复原文。
 class AiRule {
   String id;
@@ -880,7 +966,29 @@ class AiRule {
       );
 }
 
-/// 内置两条规则（原文逐字）。id 固定，恢复原文/判重都靠它。
+/// 第三套内置规则：教 AI 使用水苍玉客户端本身的功能分工。
+/// 前两套管「怎么写提示词」，这一套管「写进客户端的哪个栏」。
+const kBuiltinClientGuideName = '水苍玉客户端功能规则';
+const kBuiltinClientGuide = '''
+你产出的卡片会被填进水苍玉的提示词面板直接生图，面板分四处，内容必须各归其位，不要串栏、不要重复：
+
+1. 正面（Base，baseTag/baseNl）：全图共享的东西才放这里——人数（1girl/2girls/solo）、场景与背景、构图与景别（cowboy shot/close-up/from above 等）、镜头视角（pov/from side/looking back）、光影氛围（rim light/night/rain）、共享互动与站位关系、画风质感词。单个角色的长相、身材、服装、表情、动作不要写进 Base。
+2. 角色栏（characters，最多 6 栏）：每位可见角色一栏，栏内只写这个人——身份/同人角色名、外貌（发色瞳色妆容）、体型、服装状态、表情栈、视线、她自己的动作与生理细节。客户端会自动给每栏补 girl/boy/other 前缀，你不要自己再写人数；同人角色第一词写 character name (copyright name)。多角色时每栏给位置 x/y（0–1，左上 0,0；左人 x≈0.3、右人 x≈0.7、单人 0.5,0.5），与 Base 的站位描述一致；位置只表达站位，不要用 tag 再重复一遍左右。
+3. 负面（negative）：全图刹车词放这里——画质（lowres, bad anatomy, bad hands, blurry, watermark, text）、年龄与体型刹车（loli, child, young, round face, flat chest, small breasts, slim, toned，按角色需要）、不想出现的元素。负面只写要排除的，不要把正面词反着再写一遍。
+4. 角色负面（每栏 uc）：只针对这一位角色的刹车，如某人不能变瘦、不能换发色、不能幼化；没有就给空串，不要把全图负面复制进每栏。
+
+客户端已有、你不要重复负责的：
+- 画师串与质量词由用户在固定标签/画师托盘里管理，卡片里不要加 artist: 和 masterpiece 等质量词，除非用户明确点名要。
+- 尺寸、步数、CFG、采样器、种子是面板参数，不写进任何 tag，也不要在 reply 里指挥用户改参数，除非他问。
+- 填入方式有两种：「填入提示词」只填不生成，「填入并生成」填完直接单张生成。卡片填入是完整替换正面/负面/角色栏，所以每组卡片必须自包含完整，不要写「同上」或只给改动部分；改上一组时也输出完整新卡片。
+- nl 开关由用户控制：给了 nl 就与 tag 分工（tag 管可枚举特征，nl 管空间关系、特殊颜色、比例锚点），关了就只给 tag。
+- 用户主页当前提示词会随消息附带，他说「改当前这组」时以它为底，只改点名部分，身份锁原样保留。
+- 钉住设定每轮都会带上，里面的角色档案/固定串是长期事实，不要每轮重新发明，也不要把钉住内容整段抄进卡片，只取本帧需要的。
+
+输出前自查：人数在 Base 且与角色栏数一致；每栏只有一个人；表情与视线在角色栏不在 Base；负面没有和正面打架的词；x/y 与站位一致；没有画师/质量词乱入。
+''';
+
+/// 内置规则：前两条原文逐字，第三条客户端功能规则。id 固定，恢复原文/判重都靠它。
 List<AiRule> builtinAiRules() => [
       AiRule(
         id: 'builtin-nai-spec',
@@ -892,6 +1000,12 @@ List<AiRule> builtinAiRules() => [
         id: 'builtin-nai-chain',
         name: kBuiltinRuleChainName,
         content: kBuiltinRuleChain,
+        builtin: true,
+      ),
+      AiRule(
+        id: 'builtin-client-guide',
+        name: kBuiltinClientGuideName,
+        content: kBuiltinClientGuide,
         builtin: true,
       ),
     ];
@@ -957,6 +1071,10 @@ class AiChatStore {
   /// 提示词规则（管理页维护）。旧数据没有 rules 字段时种子内置两条；
   /// 一旦保存过就以保存为准（删光也不重种，设置不回退）。
   List<AiRule> rules = builtinAiRules();
+
+  /// 内置规则种子版本：v1=两套原文，v2=加客户端功能规则。
+  /// 旧数据升级时只补一次新内置，之后删掉也不重种。
+  int rulesSeedVersion = 2;
   String activeId = '';
   Future<void> _saveChain = Future.value();
 
@@ -997,6 +1115,15 @@ class AiChatStore {
                   in (data['rules'] is List ? data['rules'] as List : const []))
                 if (r is Map && _s(r['id']).isNotEmpty) AiRule.fromJson(r)
             ];
+            rulesSeedVersion = data['rulesSeedVersion'] is num
+                ? (data['rulesSeedVersion'] as num).toInt()
+                : 1;
+            if (rulesSeedVersion < 2) {
+              if (!rules.any((r) => r.id == 'builtin-client-guide')) {
+                rules = [...rules, builtinAiRules().last];
+              }
+              rulesSeedVersion = 2;
+            }
           }
         }
       }
@@ -1052,6 +1179,7 @@ class AiChatStore {
               'activeId': activeId,
               'presets': [for (final p in presets) p.toJson()],
               'rules': [for (final r in rules) r.toJson()],
+              'rulesSeedVersion': rulesSeedVersion,
               'conversations': [for (final c in conversations) c.toJson()],
             }),
             flush: true);
@@ -1313,9 +1441,11 @@ class _AiRulesPageState extends State<AiRulesPage> {
             ),
             const SizedBox(height: 4),
             Text(
-              '启用的规则全文会拼进系统提示词发给模型。两条内置规则是你的'
-              ' NAI 规范+思维链原文，全开每轮 token 消耗大，'
-              '额度紧时可以只开一条或全关（全关自动用精简核心）。',
+              '启用的规则全文会拼进系统提示词发给模型。内置三条：'
+              'NAI 规范+思维链原文（管怎么写）与客户端功能规则'
+              '（管正面/负面/角色栏怎么分）。前两条全开 token 消耗大，'
+              '额度紧时可只开一条或全关（全关自动用精简核心）；'
+              '客户端功能规则很短，建议常开。',
               style: TextStyle(fontSize: 12, color: AppColors.ink2),
             ),
             const SizedBox(height: 10),
@@ -1465,6 +1595,281 @@ class _AiRulesPageState extends State<AiRulesPage> {
   }
 }
 
+/// AI 助手自己的设置页：接口与模型、提示词规则、SillyTavern 预设、
+/// 标签词库、输出选项全在这里管（客户端设置页不再放助手的东西）。
+class AiAssistantSettingsPage extends StatefulWidget {
+  final AiChatStore store;
+  final VoidCallback onOpenConfig;
+  const AiAssistantSettingsPage(
+      {super.key, required this.store, required this.onOpenConfig});
+  @override
+  State<AiAssistantSettingsPage> createState() =>
+      _AiAssistantSettingsPageState();
+}
+
+class _AiAssistantSettingsPageState extends State<AiAssistantSettingsPage> {
+  final _tavern = AiTavernPresetStore.instance;
+  final _tagQuery = TextEditingController();
+  List<TagItem> _tagResults = const [];
+  bool _tagSearched = false;
+  bool _tagBusy = false;
+
+  AppSettings get _settings => SettingsStore.instance.settings;
+
+  @override
+  void initState() {
+    super.initState();
+    _tavern.load().then((_) {
+      if (mounted) setState(() {});
+    });
+    AmenoriraManager.instance.init().then((_) {
+      if (mounted) setState(() {});
+    });
+  }
+
+  @override
+  void dispose() {
+    _tagQuery.dispose();
+    super.dispose();
+  }
+
+  Future<void> _saveSettings() async {
+    await SettingsStore.instance.save();
+    if (mounted) setState(() {});
+  }
+
+  Widget _sectionTitle(String text) => Padding(
+        padding: const EdgeInsets.fromLTRB(4, 18, 4, 8),
+        child: Text(text,
+            style: TextStyle(
+                fontSize: 13,
+                fontWeight: FontWeight.w700,
+                color: AppColors.ink2)),
+      );
+
+  Widget _card(List<Widget> children) => Container(
+        decoration: BoxDecoration(
+          color: AppColors.cardSolid,
+          borderRadius: BorderRadius.circular(18),
+          border: Border.all(color: AppColors.line),
+        ),
+        child: Column(children: children),
+      );
+
+  Widget _tile({
+    required IconData icon,
+    required String title,
+    required String subtitle,
+    required VoidCallback onTap,
+  }) =>
+      ListTile(
+        leading: Container(
+          width: 36,
+          height: 36,
+          decoration: BoxDecoration(
+            color: AppColors.blue.withOpacity(0.10),
+            borderRadius: BorderRadius.circular(10),
+          ),
+          child: Icon(icon, size: 19, color: AppColors.blue),
+        ),
+        title:
+            Text(title, style: TextStyle(fontSize: 15, color: AppColors.ink)),
+        subtitle: Text(subtitle,
+            style: TextStyle(fontSize: 12, height: 1.4, color: AppColors.ink2)),
+        trailing: Icon(Icons.chevron_right, color: AppColors.ink3),
+        onTap: onTap,
+      );
+
+  Future<void> _searchTags() async {
+    final q = _tagQuery.text.trim();
+    if (q.isEmpty || _tagBusy) return;
+    setState(() => _tagBusy = true);
+    final results = await lookupAiTags([q]);
+    if (!mounted) return;
+    setState(() {
+      _tagBusy = false;
+      _tagSearched = true;
+      _tagResults = results[q] ?? const [];
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final rulesOn = widget.store.rules.where((r) => r.enabled).length;
+    final preset = _tavern.active;
+    final lexicon = AmenoriraManager.instance;
+    return Scaffold(
+      backgroundColor: AppColors.bg,
+      appBar: AppBar(
+        backgroundColor: AppColors.bg,
+        foregroundColor: AppColors.ink,
+        elevation: 0,
+        title: const Text('AI 助手设置'),
+      ),
+      body: ListView(
+        padding: const EdgeInsets.fromLTRB(16, 4, 16, 28),
+        children: [
+          _sectionTitle('接口'),
+          _card([
+            _tile(
+              icon: Icons.cable_outlined,
+              title: '接口与模型',
+              subtitle: _settings.aiModel.isEmpty
+                  ? '还没配置：填网关 Base URL、Key 和模型'
+                  : '${_settings.aiModel} · 思考${const {
+                      'off': '关',
+                      'low': '低',
+                      'medium': '中',
+                      'high': '高'
+                    }[_settings.aiThinking]} · 发散度 ${_settings.aiTemperature.toStringAsFixed(1)}',
+              onTap: widget.onOpenConfig,
+            ),
+          ]),
+          _sectionTitle('提示词'),
+          _card([
+            _tile(
+              icon: Icons.menu_book_outlined,
+              title: '提示词规则',
+              subtitle:
+                  '已启用 $rulesOn/${widget.store.rules.length} 条 · NAI 规范+思维链+客户端功能规则',
+              onTap: () async {
+                await Navigator.push<void>(
+                  context,
+                  MaterialPageRoute(
+                      builder: (_) => AiRulesPage(store: widget.store)),
+                );
+                if (mounted) setState(() {});
+              },
+            ),
+            Divider(height: 1, indent: 68, color: AppColors.separator),
+            _tile(
+              icon: Icons.tune_outlined,
+              title: 'SillyTavern 预设管理',
+              subtitle: preset == null
+                  ? '当前未启用预设 · 点按导入或启用'
+                  : '当前：${preset.name} · ${preset.enabledCount}/${preset.entries.length} 条启用 · 可导入酒馆 JSON',
+              onTap: () async {
+                await Navigator.push<void>(
+                  context,
+                  MaterialPageRoute(
+                      builder: (_) => const AiTavernPresetsPage()),
+                );
+                if (mounted) setState(() {});
+              },
+            ),
+          ]),
+          _sectionTitle('标签词库'),
+          _card([
+            SwitchListTile(
+              secondary: Container(
+                width: 36,
+                height: 36,
+                decoration: BoxDecoration(
+                  color: AppColors.blue.withOpacity(0.10),
+                  borderRadius: BorderRadius.circular(10),
+                ),
+                child:
+                    Icon(Icons.sell_outlined, size: 19, color: AppColors.blue),
+              ),
+              title: Text('助手可调用标签词库',
+                  style: TextStyle(fontSize: 15, color: AppColors.ink)),
+              subtitle: Text(
+                '不确定标签时助手先查词再写卡片，不编造。'
+                '${lexicon.downloaded ? '全量词库 ${lexicon.count} 条已就绪。' : '当前用内置精简词库，下载全量词库后更准。'}',
+                style:
+                    TextStyle(fontSize: 12, height: 1.4, color: AppColors.ink2),
+              ),
+              value: _settings.aiTagLookup,
+              activeThumbColor: AppColors.blue,
+              onChanged: (v) {
+                _settings.aiTagLookup = v;
+                _saveSettings();
+              },
+            ),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 4, 16, 14),
+              child: Row(children: [
+                Expanded(
+                  child: TextField(
+                    controller: _tagQuery,
+                    decoration: const InputDecoration(
+                      hintText: '试查一个标签，如 丝袜 / maid / 卡芙卡',
+                      isDense: true,
+                      border: OutlineInputBorder(),
+                    ),
+                    onSubmitted: (_) => _searchTags(),
+                  ),
+                ),
+                const SizedBox(width: 10),
+                FilledButton(
+                  style:
+                      FilledButton.styleFrom(backgroundColor: AppColors.blue),
+                  onPressed: _tagBusy ? null : _searchTags,
+                  child: Text(_tagBusy ? '查中…' : '查标签'),
+                ),
+              ]),
+            ),
+            if (_tagSearched)
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 0, 16, 14),
+                child: _tagResults.isEmpty
+                    ? Text('词库里没有这个词，助手不会硬用它。',
+                        style: TextStyle(fontSize: 12.5, color: AppColors.ink2))
+                    : Wrap(spacing: 8, runSpacing: 8, children: [
+                        for (final t in _tagResults)
+                          ActionChip(
+                            label: Text(
+                                '${t.en}${t.cn.isEmpty ? '' : ' · ${t.cn}'}',
+                                style: const TextStyle(fontSize: 12)),
+                            onPressed: () {
+                              Clipboard.setData(ClipboardData(text: t.en));
+                              ScaffoldMessenger.of(context).showSnackBar(
+                                  SnackBar(content: Text('已复制 ${t.en}')));
+                            },
+                          ),
+                      ]),
+              ),
+          ]),
+          _sectionTitle('输出'),
+          _card([
+            SwitchListTile(
+              title: Text('附带自然语言（nl）',
+                  style: TextStyle(fontSize: 15, color: AppColors.ink)),
+              subtitle: Text('关掉则只要 tag，卡片填入也不带 nl',
+                  style: TextStyle(fontSize: 12, color: AppColors.ink2)),
+              value: _settings.aiUseNl,
+              activeThumbColor: AppColors.blue,
+              onChanged: (v) {
+                _settings.aiUseNl = v;
+                _saveSettings();
+              },
+            ),
+            Divider(height: 1, indent: 16, color: AppColors.separator),
+            SwitchListTile(
+              title: Text('流式输出',
+                  style: TextStyle(fontSize: 15, color: AppColors.ink)),
+              subtitle: Text('边写边显示；接口不支持会自动降级整包',
+                  style: TextStyle(fontSize: 12, color: AppColors.ink2)),
+              value: _settings.aiStream,
+              activeThumbColor: AppColors.blue,
+              onChanged: (v) {
+                _settings.aiStream = v;
+                _saveSettings();
+              },
+            ),
+          ]),
+          const SizedBox(height: 16),
+          Text(
+            '规则管怎么写、预设管场景取舍、客户端功能规则管正面/负面/角色栏分工，'
+            '三者都在助手里，不占客户端设置页。',
+            style: TextStyle(fontSize: 12, height: 1.5, color: AppColors.ink3),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
 class AiAssistantPage extends StatefulWidget {
   final AiApplyCallback onApply;
 
@@ -1564,7 +1969,7 @@ class _AiAssistantPageState extends State<AiAssistantPage> {
       return;
     }
     if (!_configured) {
-      _openConfig();
+      _openSettings();
       return;
     }
     final conv = _store.active;
@@ -1595,46 +2000,75 @@ class _AiAssistantPageState extends State<AiAssistantPage> {
         lastUserMessage: text,
         useNl: _settings.aiUseNl,
       );
-      final raw = await _client.chat(
-        base: _settings.aiBaseUrl,
-        key: key,
-        model: _settings.aiModel,
-        thinking: sampling ? preset.reasoningEffort : _settings.aiThinking,
-        temperature: sampling ? preset.temperature : _settings.aiTemperature,
-        stream: sampling ? preset.stream : _settings.aiStream,
-        topP: sampling ? preset.topP : 0,
-        frequencyPenalty: sampling ? preset.frequencyPenalty : 0,
-        presencePenalty: sampling ? preset.presencePenalty : 0,
-        maxTokens: sampling ? preset.maxTokens : 0,
-        messages: [
+      final messages = <Map<String, String>>[
+        {
+          'role': 'system',
+          'content': aiSystemPrompt(
+              useNl: _settings.aiUseNl,
+              rules: _store.rules,
+              tagLookup: _settings.aiTagLookup)
+        },
+        ...presetMessages.pre,
+        if (conv.pinned.trim().isNotEmpty)
+          {'role': 'system', 'content': '用户钉住的长期设定（每轮都遵守）：\n${conv.pinned}'},
+        if (widget.homeContext.trim().isNotEmpty)
           {
             'role': 'system',
-            'content':
-                aiSystemPrompt(useNl: _settings.aiUseNl, rules: _store.rules)
+            'content': '用户主页当前提示词与参数（他说改当前这组时以此为底）：\n'
+                '${widget.homeContext}'
           },
-          ...presetMessages.pre,
-          if (conv.pinned.trim().isNotEmpty)
-            {'role': 'system', 'content': '用户钉住的长期设定（每轮都遵守）：\n${conv.pinned}'},
-          if (widget.homeContext.trim().isNotEmpty)
-            {
-              'role': 'system',
-              'content': '用户主页当前提示词与参数（他说改当前这组时以此为底）：\n'
-                  '${widget.homeContext}'
+        ...aiHistoryMessages(conv),
+        ...presetMessages.post,
+      ];
+      Future<String> ask() => _client.chat(
+            base: _settings.aiBaseUrl,
+            key: key,
+            model: _settings.aiModel,
+            thinking: sampling ? preset.reasoningEffort : _settings.aiThinking,
+            temperature:
+                sampling ? preset.temperature : _settings.aiTemperature,
+            stream: sampling ? preset.stream : _settings.aiStream,
+            topP: sampling ? preset.topP : 0,
+            frequencyPenalty: sampling ? preset.frequencyPenalty : 0,
+            presencePenalty: sampling ? preset.presencePenalty : 0,
+            maxTokens: sampling ? preset.maxTokens : 0,
+            messages: messages,
+            onDelta: (partial) {
+              if (!mounted) return;
+              setState(() => _streaming = partial);
+              _jumpBottom();
             },
-          ...aiHistoryMessages(conv),
-          ...presetMessages.post,
-        ],
-        onDelta: (partial) {
-          if (!mounted) return;
-          setState(() => _streaming = partial);
-          _jumpBottom();
-        },
-      );
-      final parsed = parseAiReply(raw);
+          );
+      var raw = await ask();
+      var parsed = parseAiReply(raw);
+      // 标签词库调用：模型给出 tagQueries 时查本地词库回喂再问，
+      // 最多两轮查词，防止模型无限查下去。
+      final lookedUp = <String>[];
+      for (var round = 0;
+          round < 2 &&
+              _settings.aiTagLookup &&
+              parsed.tagQueries.isNotEmpty &&
+              parsed.cards.isEmpty;
+          round++) {
+        lookedUp.addAll(parsed.tagQueries);
+        if (mounted) {
+          setState(() => _streaming = '正在查标签词库：${parsed.tagQueries.join('、')}');
+        }
+        final results = await lookupAiTags(parsed.tagQueries);
+        messages.add({'role': 'assistant', 'content': raw});
+        messages
+            .add({'role': 'user', 'content': formatTagLookupResults(results)});
+        if (mounted) setState(() => _streaming = '');
+        raw = await ask();
+        parsed = parseAiReply(raw);
+      }
       if (!mounted) return;
       setState(() {
         conv.messages.add(AiMessage(
-            role: 'assistant', text: parsed.reply, cards: parsed.cards));
+            role: 'assistant',
+            text: parsed.reply,
+            cards: parsed.cards,
+            tagLookups: lookedUp));
         conv.touch();
         _busy = false;
         _streaming = '';
@@ -1692,6 +2126,16 @@ class _AiAssistantPageState extends State<AiAssistantPage> {
     if (mounted) setState(() {});
   }
 
+  Future<void> _openSettings() async {
+    await Navigator.push<void>(
+      context,
+      MaterialPageRoute(
+          builder: (_) => AiAssistantSettingsPage(
+              store: _store, onOpenConfig: _openConfig)),
+    );
+    if (mounted) setState(() {});
+  }
+
   Future<void> _openRules() async {
     await Navigator.push<void>(
       context,
@@ -1726,8 +2170,10 @@ class _AiAssistantPageState extends State<AiAssistantPage> {
     int total
   }) get _tokenBreakdown {
     final conv = _store.active;
-    final system = estimateTokens(
-        aiSystemPrompt(useNl: _settings.aiUseNl, rules: _store.rules));
+    final system = estimateTokens(aiSystemPrompt(
+        useNl: _settings.aiUseNl,
+        rules: _store.rules,
+        tagLookup: _settings.aiTagLookup));
     final preset = estimateTokens(
         buildAiTavernMessages(_tavern.active, useNl: _settings.aiUseNl)
             .pre
@@ -1894,6 +2340,7 @@ class _AiAssistantPageState extends State<AiAssistantPage> {
 
   /// 流式阶段（学 Aaalice 智能体按阶段显示在做什么）。
   String get _streamStage {
+    if (_streaming.startsWith('正在查标签词库')) return '查标签词库';
     if (_streaming.isEmpty) return '思考中';
     if (_streaming.contains('"prompts"') || _streaming.contains('"baseTag"')) {
       return '正在写提示词卡片';
@@ -1903,6 +2350,7 @@ class _AiAssistantPageState extends State<AiAssistantPage> {
   }
 
   String get _streamPreview {
+    if (_streaming.startsWith('正在查标签词库')) return _streaming;
     if (_streaming.isEmpty) return '思考中…';
     // 流式中途是半截 JSON，只把 reply 字段已收到的部分露出来。
     final m =
@@ -2482,9 +2930,16 @@ class _AiAssistantPageState extends State<AiAssistantPage> {
       padding: const EdgeInsets.only(top: 8),
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
         Row(children: [
-          Text(label,
-              style: TextStyle(
-                  fontSize: 12, fontWeight: FontWeight.w600, color: color)),
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+            decoration: BoxDecoration(
+              color: color.withOpacity(0.10),
+              borderRadius: BorderRadius.circular(999),
+            ),
+            child: Text(label,
+                style: TextStyle(
+                    fontSize: 11.5, fontWeight: FontWeight.w700, color: color)),
+          ),
           const Spacer(),
           InkWell(
             onTap: () {
@@ -2652,16 +3107,16 @@ class _AiAssistantPageState extends State<AiAssistantPage> {
               _capsule('含 nl', () {}),
           ]),
         ),
-        _section('正面', card.fillPromptFor(useNl), AppColors.blue),
+        _section('正面 · Base', card.fillPromptFor(useNl), AppColors.blue),
         for (final ch in card.characters) ...[
           _section(
               '${ch.name.isEmpty ? '角色' : ch.name}'
               '${(ch.x != 0.5 || ch.y != 0.5) ? ' · 位置 ${ch.x.toStringAsFixed(2)},${ch.y.toStringAsFixed(2)}' : ''}',
               card.characterText(ch, useNl),
               AppColors.blue),
-          _section('角色负面', ch.uc, AppColors.red),
+          _section('角色负面 · uc', ch.uc, AppColors.red),
         ],
-        _section('负面', card.negative, AppColors.red),
+        _section('负面 · 全图', card.negative, AppColors.red),
         const SizedBox(height: 12),
         Row(children: [
           Expanded(
@@ -2777,7 +3232,7 @@ class _AiAssistantPageState extends State<AiAssistantPage> {
               Padding(
                 padding: const EdgeInsets.only(top: 3),
                 child: Wrap(spacing: 6, children: [
-                  _capsule(_settings.aiModel, _openConfig),
+                  _capsule(_settings.aiModel, _openSettings),
                   _capsule(
                       '思考${const {
                         'off': '关',
@@ -2785,7 +3240,7 @@ class _AiAssistantPageState extends State<AiAssistantPage> {
                         'medium': '中',
                         'high': '高'
                       }[_settings.aiThinking]}',
-                      _openConfig),
+                      _openSettings),
                   _capsule(tokenLabel(_tokenBreakdown.total), _openTokenDetail),
                   _capsule(
                       '规则 ${_store.rules.where((r) => r.enabled).length}'
@@ -2820,13 +3275,9 @@ class _AiAssistantPageState extends State<AiAssistantPage> {
               tooltip: '对话列表',
               onPressed: _loading ? null : _openConversations),
           IconButton(
-              icon: const Icon(Icons.menu_book_outlined),
-              tooltip: '提示词规则',
-              onPressed: _loading ? null : _openRules),
-          IconButton(
               icon: const Icon(Icons.settings_outlined),
-              tooltip: '接口与模型',
-              onPressed: _openConfig),
+              tooltip: 'AI 助手设置',
+              onPressed: _loading ? null : _openSettings),
         ],
       ),
       body: _loading
@@ -2837,7 +3288,7 @@ class _AiAssistantPageState extends State<AiAssistantPage> {
                   content: const Text('还没配置接口：填你的网关 Base URL、Key 和模型就能对话写提示词。'),
                   actions: [
                     TextButton(
-                        onPressed: _openConfig, child: const Text('去配置')),
+                        onPressed: _openSettings, child: const Text('去配置')),
                   ],
                 ),
               if (conv!.pinned.trim().isNotEmpty)
@@ -2885,8 +3336,19 @@ class _AiAssistantPageState extends State<AiAssistantPage> {
                           child: Column(
                             mainAxisSize: MainAxisSize.min,
                             children: [
+                              Container(
+                                width: 52,
+                                height: 52,
+                                decoration: BoxDecoration(
+                                  color: AppColors.blue.withOpacity(0.10),
+                                  borderRadius: BorderRadius.circular(16),
+                                ),
+                                child: Icon(Icons.auto_awesome_outlined,
+                                    size: 26, color: AppColors.blue),
+                              ),
+                              const SizedBox(height: 14),
                               Text(
-                                '描述你想要的画面，我按 NAI 规范+思维链写成提示词卡片。',
+                                '描述你想要的画面，我按规则写成正面/负面/角色栏分好的提示词卡片，不确定的标签会先查词库。',
                                 textAlign: TextAlign.center,
                                 style: TextStyle(
                                     fontSize: 14,
@@ -3004,6 +3466,28 @@ class _AiAssistantPageState extends State<AiAssistantPage> {
                                                 color: m.error
                                                     ? AppColors.red
                                                     : AppColors.ink)),
+                                      if (m.tagLookups.isNotEmpty)
+                                        Padding(
+                                          padding:
+                                              const EdgeInsets.only(top: 6),
+                                          child: Row(
+                                              crossAxisAlignment:
+                                                  CrossAxisAlignment.start,
+                                              children: [
+                                                Icon(Icons.sell_outlined,
+                                                    size: 13,
+                                                    color: AppColors.ink3),
+                                                const SizedBox(width: 4),
+                                                Expanded(
+                                                  child: Text(
+                                                      '已查标签词库：${m.tagLookups.join('、')}',
+                                                      style: TextStyle(
+                                                          fontSize: 11.5,
+                                                          color:
+                                                              AppColors.ink3)),
+                                                ),
+                                              ]),
+                                        ),
                                       for (final card in m.cards) _card(card),
                                       if (isLast &&
                                           !_busy &&

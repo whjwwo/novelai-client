@@ -33,7 +33,6 @@ class _SettingsPageState extends State<SettingsPage>
   bool _codexBusy = false;
   String? _codexStatus;
   BackgroundPermState? _bgPerm;
-  String _aiPresetSummary = '内置适配版 · 条目与采样可管理';
 
   AppSettings get _settings => SettingsStore.instance.settings;
 
@@ -43,25 +42,12 @@ class _SettingsPageState extends State<SettingsPage>
     WidgetsBinding.instance.addObserver(this);
     _loadBooruAccounts();
     _loadBgPerm();
-    _loadAiPresetSummary();
   }
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     // 从系统设置跳回来时刷新权限状态（通知/电池白名单可能刚改）
     if (state == AppLifecycleState.resumed) _loadBgPerm();
-  }
-
-  Future<void> _loadAiPresetSummary() async {
-    final store = AiTavernPresetStore.instance;
-    await store.load();
-    if (!mounted) return;
-    final active = store.active;
-    setState(() {
-      _aiPresetSummary = active == null
-          ? '当前未启用预设 · 点按导入或启用'
-          : '当前：${active.name} · ${active.enabledCount}/${active.entries.length} 条启用';
-    });
   }
 
   Future<void> _loadBgPerm() async {
@@ -1426,26 +1412,6 @@ class _SettingsPageState extends State<SettingsPage>
                 ],
               ]),
             ])),
-          ]),
-          _section('AI 助手', children: [
-            ListTile(
-              contentPadding: const EdgeInsets.fromLTRB(16, 6, 12, 6),
-              leading: Icon(Icons.tune_outlined, color: kBlue),
-              title: const Text('SillyTavern 预设管理',
-                  style: TextStyle(fontSize: 15)),
-              subtitle: Text(
-                  '$_aiPresetSummary\n内置水苍玉适配版；可导入酒馆 JSON，管理条目顺序、开关、资料槽位与采样参数。脚本和正则不会执行。',
-                  style: TextStyle(fontSize: 12, height: 1.45, color: kGray)),
-              trailing: Icon(Icons.chevron_right, color: kGray),
-              onTap: () async {
-                await Navigator.push<void>(
-                  context,
-                  MaterialPageRoute(
-                      builder: (_) => const AiTavernPresetsPage()),
-                );
-                await _loadAiPresetSummary();
-              },
-            ),
           ]),
           _section('灵感图库',
               innerPadding: const EdgeInsets.fromLTRB(16, 14, 16, 14),

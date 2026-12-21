@@ -1,6 +1,7 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:novelai_client/ai_assistant.dart';
 import 'package:novelai_client/ai_tavern_preset.dart';
+import 'package:novelai_client/tags.dart';
 
 void main() {
   test('解析 JSON 合同', () {
@@ -142,12 +143,31 @@ void main() {
     expect(back.thinking, 'high');
   });
 
-  test('内置两条规则原文', () {
+  test('内置三条规则：两套原文+客户端功能', () {
     final rules = builtinAiRules();
-    expect(rules.length, 2);
+    expect(rules.length, 3);
     expect(rules.every((r) => r.builtin && r.enabled), isTrue);
     expect(rules[0].content, contains('NovelAI 4.5/V5 Prompt Specification'));
     expect(rules[1].content, contains('事实与状态账本'));
+    expect(rules[2].id, 'builtin-client-guide');
+    expect(rules[2].content, contains('角色栏'));
+    expect(rules[2].content, contains('负面'));
+    expect(rules[2].content, contains('最多 6 栏'));
+  });
+
+  test('标签查词协议解析与回喂格式', () {
+    final parsed = parseAiReply(
+        '{"reply":"查一下","prompts":[],"tagQueries":["丝袜","maid",""]}');
+    expect(parsed.cards, isEmpty);
+    expect(parsed.tagQueries, ['丝袜', 'maid']);
+    final text = formatTagLookupResults({
+      '丝袜': [const TagItem('thighhighs', '过膝袜', '', 0, 1500000)],
+      '不存在的词': const [],
+    });
+    expect(text, contains('thighhighs'));
+    expect(text, contains('无命中'));
+    final prompt = aiSystemPrompt(useNl: true, tagLookup: true);
+    expect(prompt, contains('tagQueries'));
   });
 
   test('规则往返与启用状态', () {
@@ -191,7 +211,24 @@ void main() {
   test('内置 SillyTavern 适配预设条目与槽位', () {
     final preset = builtinAiTavernPreset();
     expect(preset.builtin, isTrue);
-    expect(preset.entries.length, greaterThan(30));
+    expect(preset.entries.length, greaterThan(20));
+    // 瘦身：文风/修辞/篇幅移出，破甲相关保留。
+    final ids = preset.entries.map((e) => e.id).toSet();
+    expect(ids.intersection(kSlimmedBuiltinEntryIds), isEmpty);
+    expect(
+        ids,
+        containsAll([
+          'intimacy-progression',
+          'mature-lock',
+          'body-physics',
+          'interaction-boundary'
+        ]));
+    final old = builtinAiTavernPreset();
+    old.entries.add(AiTavernEntry(
+        id: 'style-xianxia', name: '文风', group: '文风', builtin: true));
+    slimBuiltinPreset(old);
+    expect(old.entries.any((e) => e.id == 'style-xianxia'), isFalse);
+    expect(old.entries.any((e) => e.id == 'intimacy-progression'), isTrue);
     expect(preset.entries.any((e) => e.marker == 'chatHistory'), isTrue);
     final built = buildAiTavernMessages(preset);
     expect(built.pre, isNotEmpty);
