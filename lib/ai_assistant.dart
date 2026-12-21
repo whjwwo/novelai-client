@@ -17,164 +17,406 @@ import 'theme.dart';
 /// Base URL / 模型 / 密钥（密钥只进安全存储，不硬编码、不落设置文件）。
 /// 规则采用 Xie 的两套：NAI 规范改进版（规则 1–32）+ 思维链改进版，
 /// 提炼为系统提示词（原文 85KB 全量发送每轮 token 过大，取其可执行核心）。
+/// v0.8.67 打磨：流式输出、历史带卡片上下文、取消状态机、容错解析、
+/// 接口兼容回退（思考参数/流式不支持自动降级）、人话错误、草稿与搜索。
 
-class AiPromptCard {
-String title;
-String baseTag;
-String baseNl;
-String negative;
-List<({String name, String tag, String nl, String uc})> characters;
-AiPromptCard({
-this.title = '',
-this.baseTag = '',
-this.baseNl = '',
-this.negative = '',
-this.characters = const [],
+String _s(Object? v) => v is String ? v : (v == null ? '' : '$v');
+double _d(Object? v, double fallback) {
+  final n = v is num ? v.toDouble() : double.tryParse(_s(v));
+  return (n == null || n.isNaN) ? fallback : n.clamp(0.0, 1.0);
+}
+
+typedef AiCharacter = ({
+  String name,
+  String tag,
+  String nl,
+  String uc,
+  double x,
+  double y
 });
 
-Map<String, dynamic> toJson() => {
-'title': title,
-'baseTag': baseTag,
-'baseNl': baseNl,
-'negative': negative,
-'characters': [
-for (final c in characters)
-{'name': c.name, 'tag': c.tag, 'nl': c.nl, 'uc': c.uc}
-],
-};
+class AiPromptCard {
+  String title;
+  String baseTag;
+  String baseNl;
+  String negative;
+  List<AiCharacter> characters;
+  AiPromptCard({
+    this.title = '',
+    this.baseTag = '',
+    this.baseNl = '',
+    this.negative = '',
+    this.characters = const [],
+  });
 
-factory AiPromptCard.fromJson(Map<dynamic, dynamic> j) => AiPromptCard(
-title: (j['title']?? '') as String,
-baseTag: (j['baseTag']?? j['tag']?? '') as String,
-baseNl: (j['baseNl']?? j['nl']?? '') as String,
-negative: (j['negative']?? j['uc']?? '') as String,
-characters: [
-for (final c in (j['characters'] as List? ?? const []))
-if (c is Map)
-(
-name: (c['name']?? '') as String,
-tag: (c['tag']?? '') as String,
-nl: (c['nl']?? '') as String,
-uc: (c['uc']?? '') as String,
-)
-],
-);
+  Map<String, dynamic> toJson() => {
+        'title': title,
+        'baseTag': baseTag,
+        'baseNl': baseNl,
+        'negative': negative,
+        'characters': [
+          for (final c in characters)
+            {
+              'name': c.name,
+              'tag': c.tag,
+              'nl': c.nl,
+              'uc': c.uc,
+              'x': c.x,
+              'y': c.y
+            }
+        ],
+      };
 
-/// 填入主页的正面文本：Base tag + nl（开启时）。
-String get fillPrompt =>
-[baseTag.trim(), if (baseNl.trim().isNotEmpty) baseNl.trim()]
-.where((e) => e.isNotEmpty)
-.join(', ');
+  factory AiPromptCard.fromJson(Map<dynamic, dynamic> j) => AiPromptCard(
+        title: _s(j['title']),
+        baseTag: _s(j['baseTag'] ?? j['tag']),
+        baseNl: _s(j['baseNl'] ?? j['nl']),
+        negative: _s(j['negative'] ?? j['uc']),
+        characters: [
+          for (final c
+              in (j['characters'] is List ? j['characters'] as List : const []))
+            if (c is Map)
+              (
+                name: _s(c['name']),
+                tag: _s(c['tag'] ?? c['prompt']),
+                nl: _s(c['nl']),
+                uc: _s(c['uc'] ?? c['negative']),
+                x: _d(c['x'], 0.5),
+                y: _d(c['y'], 0.5),
+              )
+        ],
+      );
 
-List<CharSlotData> toCharSlots(bool useNl) => [
-for (final c in characters)
-CharSlotData(
-prompt: [c.tag.trim(), if (useNl && c.nl.trim().isNotEmpty) c.nl.trim()]
-.where((e) => e.isNotEmpty)
-.join(', '),
-uc: c.uc.trim(),
-)
-];
+  bool get isEmpty =>
+      baseTag.trim().isEmpty &&
+      baseNl.trim().isEmpty &&
+      characters.every((c) => c.tag.trim().isEmpty && c.nl.trim().isEmpty);
+
+  /// 填入主页的正面文本。useNl 关时不带自然语言（v0.8.66 的开关对
+  /// Base 不生效，这里修掉）。
+  String fillPromptFor(bool useNl) => [
+        baseTag.trim(),
+        if (useNl && baseNl.trim().isNotEmpty) baseNl.trim()
+      ].where((e) => e.isNotEmpty).join(', ');
+
+  String get fillPrompt => fillPromptFor(true);
+
+  String characterText(AiCharacter c, bool useNl) => [
+        c.tag.trim(),
+        if (useNl && c.nl.trim().isNotEmpty) c.nl.trim()
+      ].where((e) => e.isNotEmpty).join(', ');
+
+  List<CharSlotData> toCharSlots(bool useNl) => [
+        for (final c in characters)
+          CharSlotData(
+            prompt: characterText(c, useNl),
+            uc: c.uc.trim(),
+            x: c.x,
+            y: c.y,
+          )
+      ];
+
+  String copyText(bool useNl) => [
+        if (title.trim().isNotEmpty) title.trim(),
+        '正面: ${fillPromptFor(useNl)}',
+        for (final c in characters)
+          '${c.name.trim().isEmpty ? '角色' : c.name.trim()}: '
+              '${characterText(c, useNl)}'
+              '${c.uc.trim().isEmpty ? '' : '\n  负面: ${c.uc.trim()}'}',
+        if (negative.trim().isNotEmpty) '负面: ${negative.trim()}',
+      ].join('\n');
 }
 
 class AiMessage {
-String role; // user / assistant
-String text;
-List<AiPromptCard> cards;
-AiMessage({required this.role, required this.text, this.cards = const []});
-Map<String, dynamic> toJson() => {
-'role': role,
-'text': text,
-'cards': [for (final c in cards) c.toJson()],
-};
-factory AiMessage.fromJson(Map<dynamic, dynamic> j) => AiMessage(
-role: (j['role']?? 'assistant') as String,
-text: (j['text']?? '') as String,
-cards: [
-for (final c in (j['cards'] as List? ?? const []))
-if (c is Map) AiPromptCard.fromJson(c)
-],
-);
+  String role; // user / assistant
+  String text;
+  List<AiPromptCard> cards;
+
+  /// 错误/已停止提示：展示但不进模型历史，避免污染上下文。
+  bool error;
+  int ts;
+  AiMessage({
+    required this.role,
+    required this.text,
+    this.cards = const [],
+    this.error = false,
+    int? ts,
+  }) : ts = ts ?? DateTime.now().millisecondsSinceEpoch;
+  Map<String, dynamic> toJson() => {
+        'role': role,
+        'text': text,
+        'error': error,
+        'ts': ts,
+        'cards': [for (final c in cards) c.toJson()],
+      };
+  factory AiMessage.fromJson(Map<dynamic, dynamic> j) => AiMessage(
+        role: _s(j['role']).isEmpty ? 'assistant' : _s(j['role']),
+        text: _s(j['text']),
+        error: j['error'] == true,
+        ts: j['ts'] is num ? (j['ts'] as num).toInt() : 0,
+        cards: [
+          for (final c in (j['cards'] is List ? j['cards'] as List : const []))
+            if (c is Map) AiPromptCard.fromJson(c)
+        ],
+      );
+
+  /// 发给模型的历史文本：助手消息带上卡片 JSON，否则「改上一组」
+  /// 时模型根本看不到上一组提示词（v0.8.66 的大坑）。
+  String get historyText {
+    if (role != 'assistant' || cards.isEmpty) return text;
+    return jsonEncode({
+      'reply': text,
+      'prompts': [for (final c in cards) c.toJson()],
+    });
+  }
 }
 
 class AiConversation {
-String id;
-String title;
-String pinned;
-List<AiMessage> messages;
-AiConversation(
-{required this.id,
-this.title = '新对话',
-this.pinned = '',
-List<AiMessage>? messages})
-: messages = messages?? [];
-Map<String, dynamic> toJson() => {
-'id': id,
-'title': title,
-'pinned': pinned,
-'messages': [for (final m in messages) m.toJson()],
-};
-factory AiConversation.fromJson(Map<dynamic, dynamic> j) => AiConversation(
-id: (j['id']?? '') as String,
-title: (j['title']?? '新对话') as String,
-pinned: (j['pinned']?? '') as String,
-messages: [
-for (final m in (j['messages'] as List? ?? const []))
-if (m is Map) AiMessage.fromJson(m)
-],
-);
+  String id;
+  String title;
+  String pinned;
+  String draft;
+  int updatedAt;
+  List<AiMessage> messages;
+  AiConversation({
+    required this.id,
+    this.title = '新对话',
+    this.pinned = '',
+    this.draft = '',
+    int? updatedAt,
+    List<AiMessage>? messages,
+  })  : updatedAt = updatedAt ?? DateTime.now().millisecondsSinceEpoch,
+        messages = messages ?? [];
+  Map<String, dynamic> toJson() => {
+        'id': id,
+        'title': title,
+        'pinned': pinned,
+        'draft': draft,
+        'updatedAt': updatedAt,
+        'messages': [for (final m in messages) m.toJson()],
+      };
+  factory AiConversation.fromJson(Map<dynamic, dynamic> j) => AiConversation(
+        id: _s(j['id']),
+        title: _s(j['title']).isEmpty ? '新对话' : _s(j['title']),
+        pinned: _s(j['pinned']),
+        draft: _s(j['draft']),
+        updatedAt: j['updatedAt'] is num ? (j['updatedAt'] as num).toInt() : 0,
+        messages: [
+          for (final m
+              in (j['messages'] is List ? j['messages'] as List : const []))
+            if (m is Map) AiMessage.fromJson(m)
+        ],
+      );
+
+  void touch() => updatedAt = DateTime.now().millisecondsSinceEpoch;
+
+  String get preview {
+    for (final m in messages.reversed) {
+      if (!m.error && m.text.trim().isNotEmpty) return m.text.trim();
+    }
+    return pinned.trim().isNotEmpty ? '已钉住设定' : '还没有消息';
+  }
+}
+
+/// 从任意位置扫出平衡的花括号 JSON 对象候选（容忍前后废话、
+/// 代码围栏、字符串里的花括号）。
+List<String> jsonObjectCandidates(String text) {
+  final out = <String>[];
+  for (var i = 0; i < text.length; i++) {
+    if (text[i] != '{') continue;
+    var depth = 0;
+    var inStr = false;
+    var esc = false;
+    for (var j = i; j < text.length; j++) {
+      final ch = text[j];
+      if (inStr) {
+        if (esc) {
+          esc = false;
+        } else if (ch == r'\') {
+          esc = true;
+        } else if (ch == '"') {
+          inStr = false;
+        }
+        continue;
+      }
+      if (ch == '"') {
+        inStr = true;
+      } else if (ch == '{') {
+        depth++;
+      } else if (ch == '}') {
+        depth--;
+        if (depth == 0) {
+          out.add(text.substring(i, j + 1));
+          i = j;
+          break;
+        }
+      }
+    }
+  }
+  // 大的在前：外层合同对象优先于内层小对象。
+  out.sort((a, b) => b.length.compareTo(a.length));
+  return out;
 }
 
 /// 解析助手回复：优先 JSON 合同 {reply, prompts:[...]}，
 /// 兼容规范原格式 {tag, nl, characters} 与纯文本。
 ({String reply, List<AiPromptCard> cards}) parseAiReply(String raw) {
-var text = raw.trim();
-// 去掉 thinking 块（思维链规则要求先想后答，展示时只留结论）
-text = text.replaceAll(
-RegExp(r'<thinking>.*?</thinking>', dotAll: true), '').trim();
-Map<String, dynamic>? obj;
-final fenced = RegExp(r'```(?:json)?\s*(\{.*?\})\s*```', dotAll: true)
-.firstMatch(text);
-final candidates = <String>[
-if (fenced!= null) fenced.group(1)!,
-if (text.contains('{'))
-text.substring(text.indexOf('{'), text.lastIndexOf('}') + 1),
-];
-for (final c in candidates) {
-try {
-final d = jsonDecode(c);
-if (d is Map) {
-obj = Map<String, dynamic>.from(d);
-break;
+  var text = raw.trim();
+  // 去掉 thinking 块（思维链规则要求先想后答，展示时只留结论）
+  text = text
+      .replaceAll(RegExp(r'<thinking>.*?</thinking>', dotAll: true), '')
+      .replaceAll(RegExp(r'<think>.*?</think>', dotAll: true), '')
+      .trim();
+  Map<String, dynamic>? obj;
+  for (final c in jsonObjectCandidates(text)) {
+    try {
+      final d = jsonDecode(c);
+      if (d is Map &&
+          (d.containsKey('prompts') ||
+              d.containsKey('cards') ||
+              d.containsKey('tag') ||
+              d.containsKey('baseTag') ||
+              d.containsKey('reply'))) {
+        obj = Map<String, dynamic>.from(d);
+        break;
+      }
+    } catch (_) {}
+  }
+  if (obj == null) return (reply: text, cards: const []);
+  final reply = _s(obj['reply'] ?? obj['message']);
+  final cards = <AiPromptCard>[];
+  final prompts = obj['prompts'] ?? obj['cards'];
+  if (prompts is List) {
+    for (final p in prompts) {
+      if (p is Map) cards.add(AiPromptCard.fromJson(p));
+    }
+  } else if (obj.containsKey('tag') || obj.containsKey('baseTag')) {
+    cards.add(AiPromptCard.fromJson(obj));
+  }
+  cards.removeWhere((c) => c.isEmpty);
+  if (cards.length > 6) cards.removeRange(6, cards.length);
+  return (
+    reply: reply.trim().isEmpty && cards.isNotEmpty
+        ? '已按规范写好 ${cards.length} 组提示词，点卡片填入或直接生成。'
+        : reply.trim(),
+    cards: cards,
+  );
 }
-} catch (_) {}
+
+/// OpenAI content 可能是字符串，也可能是 [{type:text,text:...}] 分片。
+String extractContentText(Object? content) {
+  if (content is String) return content;
+  if (content is List) {
+    final buf = StringBuffer();
+    for (final part in content) {
+      if (part is Map) buf.write(_s(part['text'] ?? part['content']));
+      if (part is String) buf.write(part);
+    }
+    return buf.toString();
+  }
+  return '';
 }
-if (obj == null) return (reply: text, cards: const []);
-final reply = (obj['reply']?? obj['message']?? '') as String;
-final cards = <AiPromptCard>[];
-final prompts = obj['prompts']?? obj['cards'];
-if (prompts is List) {
-for (final p in prompts) {
-if (p is Map) cards.add(AiPromptCard.fromJson(p));
+
+/// 流式增量解析：喂一行 SSE，返回新增文本（无则空串）。
+/// 兼容 delta.content 字符串/分片、reasoning_content（不展示思考，
+/// 只在正文为空时兜底由调用方决定）。
+({String content, bool done}) parseSseLine(String line) {
+  var s = line.trim();
+  if (s.isEmpty || s.startsWith(':')) return (content: '', done: false);
+  if (s.startsWith('data:')) s = s.substring(5).trim();
+  if (s == '[DONE]') return (content: '', done: true);
+  try {
+    final d = jsonDecode(s);
+    if (d is! Map) return (content: '', done: false);
+    final choices = d['choices'];
+    if (choices is List && choices.isNotEmpty && choices.first is Map) {
+      final delta =
+          (choices.first as Map)['delta'] ?? (choices.first as Map)['message'];
+      if (delta is Map) {
+        return (content: extractContentText(delta['content']), done: false);
+      }
+    }
+    // 少数中转直接给 {content: "..."} / {text: "..."}
+    final direct = extractContentText(d['content'] ?? d['text']);
+    return (content: direct, done: false);
+  } catch (_) {
+    return (content: '', done: false);
+  }
 }
-} else if (obj.containsKey('tag') || obj.containsKey('baseTag')) {
-cards.add(AiPromptCard.fromJson(obj));
+
+/// 组装发给模型的历史：排除错误提示，助手带卡片，
+/// 最近 20 条且总长封顶（从最新往回保留）。
+List<Map<String, String>> aiHistoryMessages(AiConversation conv,
+    {int maxMessages = 20, int maxChars = 24000}) {
+  final usable = [
+    for (final m in conv.messages)
+      if (!m.error && m.historyText.trim().isNotEmpty) m
+  ];
+  final tail = usable.length > maxMessages
+      ? usable.sublist(usable.length - maxMessages)
+      : usable;
+  final out = <Map<String, String>>[];
+  var total = 0;
+  for (final m in tail.reversed) {
+    final t = m.historyText;
+    if (out.isNotEmpty && total + t.length > maxChars) break;
+    total += t.length;
+    out.add({'role': m.role, 'content': t});
+  }
+  return out.reversed.toList();
 }
-cards.removeWhere((c) => c.baseTag.trim().isEmpty && c.characters.isEmpty);
-return (
-reply: reply.trim().isEmpty && cards.isNotEmpty
-? '已按规范写好 ${cards.length} 组提示词，点卡片填入或直接生成。'
-: reply.trim(),
-cards: cards,
-);
+
+class AiCancelled implements Exception {
+  const AiCancelled();
+  @override
+  String toString() => '已停止';
+}
+
+class AiHttpException implements Exception {
+  final int status;
+  final String detail;
+  const AiHttpException(this.status, this.detail);
+  @override
+  String toString() => 'HTTP $status：$detail';
+}
+
+/// 把接口错误翻译成人话，告诉用户下一步查什么。
+String humanizeAiError(Object e) {
+  if (e is AiCancelled) return '已停止生成。';
+  if (e is AiHttpException) {
+    final d =
+        e.detail.length > 220 ? '${e.detail.substring(0, 220)}…' : e.detail;
+    switch (e.status) {
+      case 400:
+      case 422:
+        return '接口拒绝了请求（${e.status}），多半是模型名不对或参数不支持。$d';
+      case 401:
+      case 403:
+        return '密钥不对或没权限（${e.status}），检查 API Key 是否填对、是否过期。$d';
+      case 404:
+        return '找不到接口或模型（404），检查 Base URL（一般以 /v1 结尾）和模型名。$d';
+      case 408:
+      case 504:
+        return '接口超时（${e.status}），稍后再试或换个模型。$d';
+      case 429:
+        return '请求太频繁或额度用完了（429），等一会儿再试。$d';
+      default:
+        if (e.status >= 500) return '接口服务器出错（${e.status}），稍后再试。$d';
+        return '接口返回 ${e.status}。$d';
+    }
+  }
+  if (e is TimeoutException) return '等太久没回应，已超时。检查网络，或换个更快的模型。';
+  if (e is SocketException) return '连不上接口，检查网络和 Base URL 是否能访问。';
+  if (e is HandshakeException) return 'HTTPS 证书校验失败，检查 Base URL 是否填错。';
+  if (e is FormatException) return '接口返回的不是标准格式，确认这是 OpenAI 兼容接口。';
+  final s = '$e';
+  return s.length > 300 ? '${s.substring(0, 300)}…' : s;
 }
 
 String aiSystemPrompt({required bool useNl}) => '''
 你是水苍玉的 NovelAI 提示词助手。用户用中文描述想要的画面，你按下面两套规则产出可直接生图的提示词：NAI 规范改进版（规则 1–32）与思维链改进版。
 
-
 先在心里过一遍：事实与状态账本（角色永久事实/临时状态/单帧表情分开，临时状态不无故恢复默认）；角色清点（谁在场、原创还是同人、体型档位逐部位）；构图与镜头（景别含核心接触点、视角与视线一致）；强度档位（表情栈随强度只升不降）。每个判断一次定死，不自问自答、不预写 tag 串。想完再输出。
-
 
 - 结构：一个 Base Prompt + 每位可见角色一个 Character Prompt。Base 只放人数、场景、构图、镜头、光影、氛围、共享互动；单个角色的外貌/服装/动作只进他自己的角色块。
 - 角色 tag 以 girl/boy/other 开头（人数只在 Base）；同人角色首 tag 为 character name (copyright name) 不转义括号；原创不编作品名。
@@ -186,757 +428,1549 @@ String aiSystemPrompt({required bool useNl}) => '''
 - 生理细节密度随强度递增（至少两项，高强度三项以上）：sweat, steaming body, body blush, shiny skin, saliva trail, drooling, skindentation, trembling 等；服装状态按时间线推进不瞬移；流体/痕迹与阶段一致。
 - 反模板：先从用户描述提取动作强度、情绪、关系、环境四个信号再选词；同一动作不同情绪必须换表情/视线/镜头/生理细节，不许老是同一套。身份锁（发色瞳色唇妆体型）保持不变，多样性只在表情、镜头、细节、服装状态。
 - 镜头语言：一个画面一个镜头想法；from above 配 looking up/eye contact，from below 配 looking down；特写带 breast focus/ass focus/close-up 且含核心接触点。
-${useNl? '- nl：Base 与每位角色各一段英文自然语言，与 tag 不冲突；极端比例用具体可量化的比例锚点按人定制，不套模板句；颜色特殊的乳晕/唇色等 tag 表达不了的细节放 nl。': '- 本次只要 tag，不要 nl。'}
-
+- 多角色时给每位角色位置 x/y（0–1，左上为 0,0，单人居中 0.5,0.5），左右站位与构图描述一致。
+- 用户让你改上一组/当前提示词时，只改他点名的部分，其余身份锁与结构原样保留，输出完整新卡片（不要只给差异）。
+${useNl ? '- nl：Base 与每位角色各一段英文自然语言，与 tag 不冲突；极端比例用具体可量化的比例锚点按人定制，不套模板句；颜色特殊的乳晕/唇色等 tag 表达不了的细节放 nl。' : '- 本次只要 tag，baseNl 与 nl 给空串。'}
 
 只输出一个 JSON 对象，不要代码围栏外的任何文字：
-{"reply":"给用户的中文简短说明（选了什么构图/表情/为什么）","prompts":[{"title":"这组的名字","baseTag":"Base 英文 tag 串","baseNl":"${useNl? 'Base 英文自然语言': ''}","negative":"负面 tag 串","characters":[{"name":"角色名","tag":"角色英文 tag 串","nl":"${useNl? '角色英文自然语言': ''}","uc":"该角色负面，可空"}]}]}
+{"reply":"给用户的中文简短说明（选了什么构图/表情/为什么）","prompts":[{"title":"这组的名字","baseTag":"Base 英文 tag 串","baseNl":"${useNl ? 'Base 英文自然语言' : ''}","negative":"负面 tag 串","characters":[{"name":"角色名","tag":"角色英文 tag 串","nl":"${useNl ? '角色英文自然语言' : ''}","uc":"该角色负面，可空","x":0.5,"y":0.5}]}]}
 用户只闲聊或问问题时 prompts 给空数组，reply 正常回答。用户要多组就给多组（默认 1 组，要几组给几组，最多 4 组）。不要在 tag 里加画师名和质量词，除非用户明确要求。
 ''';
 
 class AiAssistantClient {
-HttpClient? _client;
-void cancel() {
-_client?.close(force: true);
-_client = null;
-}
+  HttpClient? _client;
+  int _generation = 0;
 
-static String normalizeBase(String raw) {
-var b = raw.trim().replaceAll(RegExp(r'/+$'), '');
-if (b.isNotEmpty &&!b.contains('://')) b = 'https://$b';
-return b;
-}
+  /// 停止当前请求。代次递增，迟到的结果会被丢弃，不会误报错误、
+  /// 也不会和下一轮请求串话。
+  void cancel() {
+    _generation++;
+    _client?.close(force: true);
+    _client = null;
+  }
 
-Future<List<String>> fetchModels(String base, String key) async {
-final client = HttpClient()..connectionTimeout = const Duration(seconds: 20);
-try {
-final req = await client.getUrl(Uri.parse('${normalizeBase(base)}/models'));
-if (key.isNotEmpty) {
-req.headers.set(HttpHeaders.authorizationHeader, 'Bearer $key');
-}
-final resp = await req.close().timeout(const Duration(seconds: 30));
-final body = await resp.transform(utf8.decoder).join();
-if (resp.statusCode!= 200) {
-throw Exception('拉取模型失败 HTTP ${resp.statusCode}');
-}
-final data = jsonDecode(body) as Map<String, dynamic>;
-return [
-for (final m in (data['data'] as List? ?? const []))
-if (m is Map && m['id'] is String) m['id'] as String
-];
-} finally {
-client.close(force: true);
-}
-}
+  static String normalizeBase(String raw) {
+    var b = raw.trim().replaceAll(RegExp(r'/+$'), '');
+    // 用户常把完整接口地址粘进来，剥掉后缀只留 Base。
+    for (final suffix in ['/chat/completions', '/completions', '/models']) {
+      if (b.toLowerCase().endsWith(suffix)) {
+        b = b.substring(0, b.length - suffix.length);
+        break;
+      }
+    }
+    b = b.replaceAll(RegExp(r'/+$'), '');
+    if (b.isNotEmpty && !b.contains('://')) b = 'https://$b';
+    return b;
+  }
 
-Future<String> chat({
-required String base,
-required String key,
-required String model,
-required String thinking,
-required List<Map<String, String>> messages,
-}) async {
-final client = HttpClient()..connectionTimeout = const Duration(seconds: 20);
-_client = client;
-try {
-final req =
-await client.postUrl(Uri.parse('${normalizeBase(base)}/chat/completions'));
-req.headers.contentType = ContentType.json;
-if (key.isNotEmpty) {
-req.headers.set(HttpHeaders.authorizationHeader, 'Bearer $key');
-}
-final payload = <String, dynamic>{
-'model': model,
-'messages': messages,
-'temperature': 0.8,
-if (thinking!= 'off') 'reasoning_effort': thinking,
-};
-req.write(jsonEncode(payload));
-var resp = await req.close().timeout(const Duration(minutes: 5));
-var body = await resp.transform(utf8.decoder).join();
-// 不支持思考参数的接口：去参数重试一次（学参考客户端的兼容做法）
-if (resp.statusCode >= 400 && thinking!= 'off') {
-payload.remove('reasoning_effort');
-final req2 = await client
-.postUrl(Uri.parse('${normalizeBase(base)}/chat/completions'));
-req2.headers.contentType = ContentType.json;
-if (key.isNotEmpty) {
-req2.headers.set(HttpHeaders.authorizationHeader, 'Bearer $key');
-}
-req2.write(jsonEncode(payload));
-resp = await req2.close().timeout(const Duration(minutes: 5));
-body = await resp.transform(utf8.decoder).join();
-}
-if (resp.statusCode!= 200) {
-var msg = body;
-try {
-final d = jsonDecode(body);
-msg = (d['error']?['message']?? body).toString();
-} catch (_) {}
-throw Exception('接口返回 HTTP ${resp.statusCode}：$msg');
-}
-final data = jsonDecode(body) as Map<String, dynamic>;
-final choices = data['choices'] as List? ?? const [];
-if (choices.isEmpty) throw Exception('接口没有返回内容');
-final content = choices.first['message']?['content'];
-if (content is String && content.trim().isNotEmpty) return content;
-throw Exception('接口返回为空');
-} finally {
-client.close(force: true);
-if (identical(_client, client)) _client = null;
-}
-}
+  static String _errorDetail(String body) {
+    try {
+      final d = jsonDecode(body);
+      if (d is Map) {
+        final err = d['error'];
+        if (err is Map && _s(err['message']).isNotEmpty) {
+          return _s(err['message']);
+        }
+        if (_s(err).isNotEmpty) return _s(err);
+        if (_s(d['message']).isNotEmpty) return _s(d['message']);
+      }
+    } catch (_) {}
+    return body.trim();
+  }
+
+  Future<List<String>> fetchModels(String base, String key) async {
+    final client = HttpClient()
+      ..connectionTimeout = const Duration(seconds: 20);
+    try {
+      final req =
+          await client.getUrl(Uri.parse('${normalizeBase(base)}/models'));
+      if (key.isNotEmpty) {
+        req.headers.set(HttpHeaders.authorizationHeader, 'Bearer $key');
+      }
+      final resp = await req.close().timeout(const Duration(seconds: 30));
+      final body = await resp
+          .transform(utf8.decoder)
+          .join()
+          .timeout(const Duration(seconds: 30));
+      if (resp.statusCode != 200) {
+        throw AiHttpException(resp.statusCode, _errorDetail(body));
+      }
+      final data = jsonDecode(body);
+      final ids = <String>{
+        if (data is Map && data['data'] is List)
+          for (final m in data['data'] as List)
+            if (m is Map && _s(m['id']).isNotEmpty) _s(m['id'])
+      }.toList()
+        ..sort();
+      if (ids.isEmpty) throw Exception('接口没返回模型列表，手动填模型名也可以。');
+      return ids.take(500).toList();
+    } finally {
+      client.close(force: true);
+    }
+  }
+
+  /// 对话请求。stream 开时逐段回调 onDelta；接口不支持流式或思考
+  /// 参数时自动降级重试（只在还没收到任何正文时降级，避免重复计费
+  /// 式地把半截结果推翻重来）。
+  Future<String> chat({
+    required String base,
+    required String key,
+    required String model,
+    required String thinking,
+    required double temperature,
+    required bool stream,
+    required List<Map<String, String>> messages,
+    void Function(String partial)? onDelta,
+  }) async {
+    final gen = ++_generation;
+    // 尝试序列：(流式, 带思考参数) → 去思考 → 去流式。
+    final attempts = <({bool stream, bool thinking})>[
+      (stream: stream, thinking: thinking != 'off'),
+      if (thinking != 'off') (stream: stream, thinking: false),
+      if (stream) (stream: false, thinking: false),
+    ];
+    Object? lastError;
+    for (var i = 0; i < attempts.length; i++) {
+      if (gen != _generation) throw const AiCancelled();
+      final a = attempts[i];
+      try {
+        return await _chatOnce(
+          gen: gen,
+          base: base,
+          key: key,
+          model: model,
+          thinking: a.thinking ? thinking : 'off',
+          temperature: temperature,
+          stream: a.stream,
+          messages: messages,
+          onDelta: onDelta,
+        );
+      } on AiCancelled {
+        rethrow;
+      } catch (e) {
+        lastError = e;
+        final retryable = e is AiHttpException &&
+            (e.status == 400 || e.status == 404 || e.status == 422);
+        if (!retryable || i == attempts.length - 1) rethrow;
+        AppLog.instance
+            .info('AI助手', '接口不接受当前参数（$e），降级重试 ${i + 1}/${attempts.length - 1}');
+      }
+    }
+    throw lastError ?? Exception('请求失败');
+  }
+
+  Future<String> _chatOnce({
+    required int gen,
+    required String base,
+    required String key,
+    required String model,
+    required String thinking,
+    required double temperature,
+    required bool stream,
+    required List<Map<String, String>> messages,
+    void Function(String partial)? onDelta,
+  }) async {
+    final client = HttpClient()
+      ..connectionTimeout = const Duration(seconds: 20);
+    _client = client;
+    try {
+      final req = await client
+          .postUrl(Uri.parse('${normalizeBase(base)}/chat/completions'));
+      req.headers.contentType = ContentType.json;
+      if (stream)
+        req.headers.set(HttpHeaders.acceptHeader, 'text/event-stream');
+      if (key.isNotEmpty) {
+        req.headers.set(HttpHeaders.authorizationHeader, 'Bearer $key');
+      }
+      req.write(jsonEncode(<String, dynamic>{
+        'model': model,
+        'messages': messages,
+        'temperature': temperature,
+        if (stream) 'stream': true,
+        if (thinking != 'off') 'reasoning_effort': thinking,
+      }));
+      final resp = await req.close().timeout(const Duration(minutes: 2));
+      if (gen != _generation) throw const AiCancelled();
+      final isSse = (resp.headers.contentType?.mimeType ?? '')
+          .contains('text/event-stream');
+      if (resp.statusCode != 200) {
+        final body = await resp
+            .transform(utf8.decoder)
+            .join()
+            .timeout(const Duration(seconds: 30));
+        throw AiHttpException(resp.statusCode, _errorDetail(body));
+      }
+      if (stream && isSse) {
+        final buf = StringBuffer();
+        // 空闲超时：90 秒没新数据判定挂死；总时长由调用方停止按钮兜底。
+        await for (final line in resp
+            .transform(utf8.decoder)
+            .transform(const LineSplitter())
+            .timeout(const Duration(seconds: 90))) {
+          if (gen != _generation) throw const AiCancelled();
+          final r = parseSseLine(line);
+          if (r.done) break;
+          if (r.content.isNotEmpty) {
+            buf.write(r.content);
+            onDelta?.call(buf.toString());
+          }
+        }
+        final text = buf.toString().trim();
+        if (text.isEmpty) throw Exception('接口流式返回为空，关掉流式再试。');
+        return text;
+      }
+      final body = await resp
+          .transform(utf8.decoder)
+          .join()
+          .timeout(const Duration(minutes: 5));
+      if (gen != _generation) throw const AiCancelled();
+      // 有的中转 stream=true 却回整包 JSON，或直接回 SSE 文本。
+      if (body.trimLeft().startsWith('data:')) {
+        final buf = StringBuffer();
+        for (final line in body.split('\n')) {
+          buf.write(parseSseLine(line).content);
+        }
+        if (buf.toString().trim().isNotEmpty) return buf.toString().trim();
+      }
+      final data = jsonDecode(body);
+      if (data is! Map) throw Exception('接口返回格式不对。');
+      final choices = data['choices'];
+      if (choices is! List || choices.isEmpty) {
+        throw Exception('接口没有返回内容，换个模型试试。');
+      }
+      final first = choices.first;
+      final msg = first is Map ? (first['message'] ?? first['delta']) : null;
+      var content = msg is Map ? extractContentText(msg['content']) : '';
+      if (content.trim().isEmpty && msg is Map) {
+        // 思考型模型偶尔把正文放 reasoning_content 里。
+        content = extractContentText(msg['reasoning_content']);
+      }
+      if (content.trim().isEmpty) throw Exception('接口返回为空，换个模型或关掉思考再试。');
+      return content;
+    } on AiCancelled {
+      rethrow;
+    } catch (e) {
+      if (gen != _generation) throw const AiCancelled();
+      rethrow;
+    } finally {
+      client.close(force: true);
+      if (identical(_client, client)) _client = null;
+    }
+  }
 }
 
 class AiChatStore {
-static const _keyName = 'ai_assistant_api_key';
-final _secure = const FlutterSecureStorage();
-List<AiConversation> conversations = [];
-String activeId = '';
+  static const _keyName = 'ai_assistant_api_key';
+  static const maxConversations = 60;
+  static const maxMessagesPerConversation = 300;
+  final _secure = const FlutterSecureStorage();
+  List<AiConversation> conversations = [];
+  String activeId = '';
+  Future<void> _saveChain = Future.value();
 
-AiConversation get active => conversations.firstWhere(
-(c) => c.id == activeId,
-orElse: () => conversations.first,
-);
+  AiConversation get active => conversations.firstWhere(
+        (c) => c.id == activeId,
+        orElse: () => conversations.first,
+      );
 
-Future<File> _file() async {
-final dir = await getApplicationDocumentsDirectory();
-return File('${dir.path}/ai_assistant.json');
-}
+  Future<File> _file() async {
+    final dir = await getApplicationDocumentsDirectory();
+    return File('${dir.path}/ai_assistant.json');
+  }
 
-Future<void> load() async {
-try {
-final f = await _file();
-if (await f.exists()) {
-final data = jsonDecode(await f.readAsString()) as Map<String, dynamic>;
-conversations = [
-for (final c in (data['conversations'] as List? ?? const []))
-if (c is Map) AiConversation.fromJson(c)
-];
-activeId = (data['activeId']?? '') as String;
-}
-} catch (e) {
-AppLog.instance.error('AI助手', '对话记录读取失败：$e');
-}
-if (conversations.isEmpty) {
-conversations = [AiConversation(id: _newId())];
-}
-if (!conversations.any((c) => c.id == activeId)) {
-activeId = conversations.first.id;
-}
-}
+  Future<void> load() async {
+    try {
+      final f = await _file();
+      if (await f.exists()) {
+        final data = jsonDecode(await f.readAsString());
+        if (data is Map) {
+          conversations = [
+            for (final c in (data['conversations'] is List
+                ? data['conversations'] as List
+                : const []))
+              if (c is Map && _s(c['id']).isNotEmpty) AiConversation.fromJson(c)
+          ];
+          activeId = _s(data['activeId']);
+        }
+      }
+    } catch (e) {
+      AppLog.instance.error('AI助手', '对话记录读取失败：$e');
+    }
+    if (conversations.isEmpty) {
+      conversations = [AiConversation(id: _newId())];
+    }
+    conversations.sort((a, b) => b.updatedAt.compareTo(a.updatedAt));
+    if (!conversations.any((c) => c.id == activeId)) {
+      activeId = conversations.first.id;
+    }
+  }
 
-String _newId() => DateTime.now().microsecondsSinceEpoch.toString();
+  String _newId() =>
+      '${DateTime.now().microsecondsSinceEpoch}-${conversations.length}';
 
-AiConversation newConversation() {
-final c = AiConversation(id: _newId());
-conversations.insert(0, c);
-activeId = c.id;
-save();
-return c;
-}
+  AiConversation newConversation() {
+    final c = AiConversation(id: _newId());
+    conversations.insert(0, c);
+    activeId = c.id;
+    save();
+    return c;
+  }
 
-Future<void> save() async {
-try {
-final f = await _file();
-final tmp = File('${f.path}.tmp');
-await tmp.writeAsString(
-jsonEncode({
-'activeId': activeId,
-'conversations': [for (final c in conversations) c.toJson()],
-}),
-flush: true);
-await tmp.rename(f.path);
-} catch (e) {
-AppLog.instance.error('AI助手', '对话记录保存失败：$e');
-}
-}
+  /// 串行化保存：连发消息时多次 save 不会互相覆盖 tmp 文件。
+  Future<void> save() {
+    _saveChain = _saveChain.then((_) async {
+      try {
+        // 封顶防无限膨胀：对话数与单对话消息数都截尾（保留最新）。
+        if (conversations.length > maxConversations) {
+          final keepActive =
+              conversations.where((c) => c.id == activeId).toList();
+          conversations = conversations.take(maxConversations).toList();
+          if (!conversations.any((c) => c.id == activeId) &&
+              keepActive.isNotEmpty) {
+            conversations[conversations.length - 1] = keepActive.first;
+          }
+        }
+        for (final c in conversations) {
+          if (c.messages.length > maxMessagesPerConversation) {
+            c.messages = c.messages
+                .sublist(c.messages.length - maxMessagesPerConversation);
+          }
+        }
+        final f = await _file();
+        final tmp = File('${f.path}.tmp');
+        await tmp.writeAsString(
+            jsonEncode({
+              'activeId': activeId,
+              'conversations': [for (final c in conversations) c.toJson()],
+            }),
+            flush: true);
+        await tmp.rename(f.path);
+      } catch (e) {
+        AppLog.instance.error('AI助手', '对话记录保存失败：$e');
+      }
+    });
+    return _saveChain;
+  }
 
-Future<String> readKey() async =>
-(await _secure.read(key: _keyName))?? '';
-Future<void> writeKey(String key) async {
-if (key.trim().isEmpty) {
-await _secure.delete(key: _keyName);
-} else {
-await _secure.write(key: _keyName, value: key.trim());
-}
-}
+  Future<String> readKey() async => (await _secure.read(key: _keyName)) ?? '';
+  Future<void> writeKey(String key) async {
+    if (key.trim().isEmpty) {
+      await _secure.delete(key: _keyName);
+    } else {
+      await _secure.write(key: _keyName, value: key.trim());
+    }
+  }
 }
 
 typedef AiApplyCallback = void Function(AiPromptCard card, bool generate);
 
 class AiAssistantPage extends StatefulWidget {
-final AiApplyCallback onApply;
-const AiAssistantPage({super.key, required this.onApply});
-@override
-State<AiAssistantPage> createState() => _AiAssistantPageState();
+  final AiApplyCallback onApply;
+
+  /// 主页当前提示词/参数摘要，让助手能「改当前这组」。
+  final String homeContext;
+  const AiAssistantPage(
+      {super.key, required this.onApply, this.homeContext = ''});
+  @override
+  State<AiAssistantPage> createState() => _AiAssistantPageState();
 }
 
 class _AiAssistantPageState extends State<AiAssistantPage> {
-final _store = AiChatStore();
-final _client = AiAssistantClient();
-final _input = TextEditingController();
-final _scroll = ScrollController();
-bool _loading = true;
-bool _busy = false;
+  final _store = AiChatStore();
+  final _client = AiAssistantClient();
+  final _input = TextEditingController();
+  final _scroll = ScrollController();
+  final _inputFocus = FocusNode();
+  bool _loading = true;
+  bool _busy = false;
+  String _streaming = '';
+  int _elapsed = 0;
+  Timer? _timer;
+  bool _stickBottom = true;
 
-AppSettings get _settings => SettingsStore.instance.settings;
-bool get _configured =>
-_settings.aiBaseUrl.trim().isNotEmpty &&
-_settings.aiModel.trim().isNotEmpty;
+  AppSettings get _settings => SettingsStore.instance.settings;
+  bool get _configured =>
+      _settings.aiBaseUrl.trim().isNotEmpty &&
+      _settings.aiModel.trim().isNotEmpty;
 
-@override
-void initState() {
-super.initState();
-_store.load().then((_) {
-if (mounted) {
-setState(() => _loading = false);
-_jumpBottom();
-}
-});
-}
+  static const _quickPrompts = [
+    '凌霜在宗门大殿，冷脸被弄到失神，给我两组不同构图',
+    '双人同框，体型差异拉开，左右站位写清楚',
+    '成熟御姐 POV 近景，表情强度拉满',
+    '把当前这组换成夜景雨天，其余不动',
+  ];
 
-@override
-void dispose() {
-_client.cancel();
-_input.dispose();
-_scroll.dispose();
-super.dispose();
-}
+  @override
+  void initState() {
+    super.initState();
+    _input.addListener(() {
+      if (mounted) setState(() {});
+      if (!_loading) {
+        _store.active.draft = _input.text;
+      }
+    });
+    _scroll.addListener(() {
+      if (!_scroll.hasClients) return;
+      final pos = _scroll.position;
+      _stickBottom = pos.maxScrollExtent - pos.pixels < 120;
+    });
+    _store.load().then((_) {
+      if (!mounted) return;
+      setState(() => _loading = false);
+      _input.text = _store.active.draft;
+      _jumpBottom();
+    });
+  }
 
-void _jumpBottom() {
-WidgetsBinding.instance.addPostFrameCallback((_) {
-if (_scroll.hasClients) {
-_scroll.jumpTo(_scroll.position.maxScrollExtent);
-}
-});
-}
+  @override
+  void dispose() {
+    _timer?.cancel();
+    _client.cancel();
+    if (!_loading) {
+      _store.active.draft = _input.text;
+      _store.save();
+    }
+    _input.dispose();
+    _scroll.dispose();
+    _inputFocus.dispose();
+    super.dispose();
+  }
 
-Future<void> _send() async {
-final text = _input.text.trim();
-if (text.isEmpty || _busy) return;
-if (!_configured) {
-_openConfig();
-return;
-}
-final conv = _store.active;
-setState(() {
-conv.messages.add(AiMessage(role: 'user', text: text));
-if (conv.title == '新对话') {
-conv.title = text.length > 18? '${text.substring(0, 18)}…': text;
-}
-_input.clear();
-_busy = true;
-});
-_store.save();
-_jumpBottom();
-try {
-final key = await _store.readKey();
-final history = conv.messages.length > 20
-? conv.messages.sublist(conv.messages.length - 20)
-: conv.messages;
-final raw = await _client.chat(
-base: _settings.aiBaseUrl,
-key: key,
-model: _settings.aiModel,
-thinking: _settings.aiThinking,
-messages: [
-{'role': 'system', 'content': aiSystemPrompt(useNl: _settings.aiUseNl)},
-if (conv.pinned.trim().isNotEmpty)
-{'role': 'system', 'content': '用户钉住的长期设定（每轮都遵守）：\n${conv.pinned}'},
-for (final m in history) {'role': m.role, 'content': m.text},
-],
-);
-final parsed = parseAiReply(raw);
-if (!mounted) return;
-setState(() {
-conv.messages.add(AiMessage(
-role: 'assistant', text: parsed.reply, cards: parsed.cards));
-_busy = false;
-});
-} catch (e) {
-if (!mounted) return;
-setState(() {
-conv.messages.add(AiMessage(role: 'assistant', text: '出错了：$e'));
-_busy = false;
-});
-}
-_store.save();
-_jumpBottom();
-}
+  void _jumpBottom({bool force = false}) {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (_scroll.hasClients && (force || _stickBottom)) {
+        _scroll.jumpTo(_scroll.position.maxScrollExtent);
+      }
+    });
+  }
 
-void _openConfig() {
-final baseC = TextEditingController(text: _settings.aiBaseUrl);
-final modelC = TextEditingController(text: _settings.aiModel);
-final keyC = TextEditingController();
-var thinking = _settings.aiThinking;
-var useNl = _settings.aiUseNl;
-var models = <String>[];
-var fetching = false;
-_store.readKey().then((k) => keyC.text = k);
-showModalBottomSheet<void>(
-context: context,
-isScrollControlled: true,
-backgroundColor: AppColors.cardSolid,
-shape: const RoundedRectangleBorder(
-borderRadius: BorderRadius.vertical(top: Radius.circular(22))),
-builder: (ctx) => StatefulBuilder(
-builder: (ctx, setSheet) => SafeArea(
-child: Padding(
-padding: EdgeInsets.fromLTRB(
-20, 16, 20, 20 + MediaQuery.of(ctx).viewInsets.bottom),
-child: SingleChildScrollView(
-child: Column(
-mainAxisSize: MainAxisSize.min,
-crossAxisAlignment: CrossAxisAlignment.start,
-children: [
-Text('AI 助手接口',
-style: TextStyle(
-fontSize: 18,
-fontWeight: FontWeight.w700,
-color: AppColors.ink)),
-const SizedBox(height: 6),
-Text('OpenAI 兼容接口（你的网关或任意中转）。密钥只存本机安全存储。',
-style: TextStyle(fontSize: 12.5, color: AppColors.ink2)),
-const SizedBox(height: 14),
-TextField(
-controller: baseC,
-decoration: const InputDecoration(
-labelText: 'Base URL',
-hintText: 'https://…/v1',
-border: OutlineInputBorder()),
-),
-const SizedBox(height: 12),
-TextField(
-controller: keyC,
-obscureText: true,
-decoration: const InputDecoration(
-labelText: 'API Key', border: OutlineInputBorder()),
-),
-const SizedBox(height: 12),
-Row(children: [
-Expanded(
-child: TextField(
-controller: modelC,
-decoration: const InputDecoration(
-labelText: '模型名', border: OutlineInputBorder()),
-),
-),
-const SizedBox(width: 10),
-FilledButton(
-style:
-FilledButton.styleFrom(backgroundColor: AppColors.blue),
-onPressed: fetching
-? null
-: () async {
-setSheet(() => fetching = true);
-try {
-models = await _client.fetchModels(
-baseC.text, keyC.text.trim());
-} catch (e) {
-if (ctx.mounted) {
-ScaffoldMessenger.of(ctx).showSnackBar(
-SnackBar(content: Text('$e')));
-}
-}
-if (ctx.mounted) setSheet(() => fetching = false);
-},
-child: Text(fetching? '拉取中…': '拉取模型'),
-),
-]),
-if (models.isNotEmpty)...[
-const SizedBox(height: 10),
-Wrap(spacing: 8, runSpacing: 8, children: [
-for (final m in models.take(30))
-ChoiceChip(
-label: Text(m, style: const TextStyle(fontSize: 12)),
-selected: modelC.text == m,
-onSelected: (_) => setSheet(() => modelC.text = m),
-),
-]),
-],
-const SizedBox(height: 14),
-Text('思考强度',
-style: TextStyle(fontSize: 13, color: AppColors.ink2)),
-const SizedBox(height: 6),
-Wrap(spacing: 8, children: [
-for (final t in const [
-('off', '关'),
-('low', '低'),
-('medium', '中'),
-('high', '高'),
-])
-ChoiceChip(
-label: Text(t.$2),
-selected: thinking == t.$1,
-onSelected: (_) => setSheet(() => thinking = t.$1),
-),
-]),
-SwitchListTile(
-contentPadding: EdgeInsets.zero,
-title: const Text('附带自然语言（nl）'),
-subtitle: const Text('关掉则只要 tag'),
-value: useNl,
-onChanged: (v) => setSheet(() => useNl = v),
-),
-const SizedBox(height: 8),
-SizedBox(
-width: double.infinity,
-child: FilledButton(
-style:
-FilledButton.styleFrom(backgroundColor: AppColors.blue),
-onPressed: () async {
-_settings.aiBaseUrl =
-AiAssistantClient.normalizeBase(baseC.text);
-_settings.aiModel = modelC.text.trim();
-_settings.aiThinking = thinking;
-_settings.aiUseNl = useNl;
-await SettingsStore.instance.save();
-await _store.writeKey(keyC.text);
-if (ctx.mounted) Navigator.pop(ctx);
-if (mounted) setState(() {});
-},
-child: const Text('保存'),
-),
-),
-],
-),
-),
-),
-),
-),
-);
-}
+  void _switchTo(AiConversation c) {
+    _store.active.draft = _input.text;
+    setState(() {
+      _store.activeId = c.id;
+      _input.text = c.draft;
+    });
+    _store.save();
+    _jumpBottom(force: true);
+  }
 
-void _openConversations() {
-showModalBottomSheet<void>(
-context: context,
-backgroundColor: AppColors.cardSolid,
-shape: const RoundedRectangleBorder(
-borderRadius: BorderRadius.vertical(top: Radius.circular(22))),
-builder: (ctx) => SafeArea(
-child: Column(mainAxisSize: MainAxisSize.min, children: [
-ListTile(
-leading: Icon(Icons.add, color: AppColors.blue),
-title: const Text('新建对话'),
-subtitle: const Text('每个窗口清单严格隔离'),
-onTap: () {
-Navigator.pop(ctx);
-setState(() => _store.newConversation());
-},
-),
-const Divider(height: 1),
-Flexible(
-child: ListView(
-shrinkWrap: true,
-children: [
-for (final c in _store.conversations)
-ListTile(
-leading: Icon(
-c.id == _store.activeId
-? Icons.chat_bubble
-: Icons.chat_bubble_outline,
-color: AppColors.blue),
-title: Text(c.title,
-maxLines: 1, overflow: TextOverflow.ellipsis),
-subtitle: Text('${c.messages.length} 条'),
-trailing: IconButton(
-icon: const Icon(Icons.delete_outline),
-onPressed: () {
-setState(() {
-_store.conversations.remove(c);
-if (_store.conversations.isEmpty) {
-_store.conversations
-.add(AiConversation(id: _store._newId()));
-}
-if (!_store.conversations
-.any((e) => e.id == _store.activeId)) {
-_store.activeId = _store.conversations.first.id;
-}
-});
-_store.save();
-Navigator.pop(ctx);
-},
-),
-onTap: () {
-Navigator.pop(ctx);
-setState(() => _store.activeId = c.id);
-_store.save();
-_jumpBottom();
-},
-),
-],
-),
-),
-]),
-),
-);
-}
+  Future<void> _send([String? preset]) async {
+    final text = (preset ?? _input.text).trim();
+    if (text.isEmpty || _busy) return;
+    if (!_configured) {
+      _openConfig();
+      return;
+    }
+    final conv = _store.active;
+    setState(() {
+      conv.messages.add(AiMessage(role: 'user', text: text));
+      if (conv.title == '新对话') {
+        conv.title = text.length > 18 ? '${text.substring(0, 18)}…' : text;
+      }
+      conv.draft = '';
+      conv.touch();
+      _input.clear();
+      _busy = true;
+      _streaming = '';
+      _elapsed = 0;
+    });
+    _store.save();
+    _jumpBottom(force: true);
+    _timer?.cancel();
+    _timer = Timer.periodic(const Duration(seconds: 1), (_) {
+      if (mounted && _busy) setState(() => _elapsed++);
+    });
+    try {
+      final key = await _store.readKey();
+      final raw = await _client.chat(
+        base: _settings.aiBaseUrl,
+        key: key,
+        model: _settings.aiModel,
+        thinking: _settings.aiThinking,
+        temperature: _settings.aiTemperature,
+        stream: _settings.aiStream,
+        messages: [
+          {
+            'role': 'system',
+            'content': aiSystemPrompt(useNl: _settings.aiUseNl)
+          },
+          if (conv.pinned.trim().isNotEmpty)
+            {'role': 'system', 'content': '用户钉住的长期设定（每轮都遵守）：\n${conv.pinned}'},
+          if (widget.homeContext.trim().isNotEmpty)
+            {
+              'role': 'system',
+              'content': '用户主页当前提示词与参数（他说改当前这组时以此为底）：\n'
+                  '${widget.homeContext}'
+            },
+          ...aiHistoryMessages(conv),
+        ],
+        onDelta: (partial) {
+          if (!mounted) return;
+          setState(() => _streaming = partial);
+          _jumpBottom();
+        },
+      );
+      final parsed = parseAiReply(raw);
+      if (!mounted) return;
+      setState(() {
+        conv.messages.add(AiMessage(
+            role: 'assistant', text: parsed.reply, cards: parsed.cards));
+        conv.touch();
+        _busy = false;
+        _streaming = '';
+      });
+    } on AiCancelled {
+      if (!mounted) return;
+      setState(() {
+        conv.messages.add(AiMessage(
+            role: 'assistant', text: '已停止。点下方重试可重新发送上一句。', error: true));
+        _busy = false;
+        _streaming = '';
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        conv.messages.add(AiMessage(
+            role: 'assistant', text: humanizeAiError(e), error: true));
+        _busy = false;
+        _streaming = '';
+      });
+    } finally {
+      _timer?.cancel();
+    }
+    _store.save();
+    _jumpBottom();
+  }
 
-void _openPinned() {
-final c = TextEditingController(text: _store.active.pinned);
-showDialog<void>(
-context: context,
-builder: (ctx) => AlertDialog(
-title: const Text('钉住的设定'),
-content: TextField(
-controller: c,
-maxLines: 6,
-decoration: const InputDecoration(
-hintText: '角色档案、固定画师串、偏好……每轮对话都会带上',
-border: OutlineInputBorder()),
-),
-actions: [
-TextButton(
-onPressed: () => Navigator.pop(ctx), child: const Text('取消')),
-FilledButton(
-style: FilledButton.styleFrom(backgroundColor: AppColors.blue),
-onPressed: () {
-setState(() => _store.active.pinned = c.text.trim());
-_store.save();
-Navigator.pop(ctx);
-},
-child: const Text('保存'),
-),
-],
-),
-);
-}
+  /// 重试/重新生成：去掉尾部错误提示，用最后一条用户消息再发一轮
+  /// （不重复添加用户消息，历史组装时它已在末尾）。
+  Future<void> _retryLast() async {
+    if (_busy) return;
+    final conv = _store.active;
+    while (conv.messages.isNotEmpty && conv.messages.last.error) {
+      conv.messages.removeLast();
+    }
+    // 重新生成时也去掉上一条助手回复，避免新旧两版都进历史。
+    if (conv.messages.isNotEmpty && conv.messages.last.role == 'assistant') {
+      conv.messages.removeLast();
+    }
+    final lastUser = conv.messages.lastWhere((m) => m.role == 'user',
+        orElse: () => AiMessage(role: 'user', text: ''));
+    if (lastUser.text.trim().isEmpty) return;
+    conv.messages.remove(lastUser);
+    setState(() {});
+    await _send(lastUser.text);
+  }
 
-Widget _card(AiPromptCard card) {
-return Container(
-margin: const EdgeInsets.only(top: 10),
-padding: const EdgeInsets.all(14),
-decoration: BoxDecoration(
-color: AppColors.fill,
-borderRadius: BorderRadius.circular(16),
-border: Border.all(color: AppColors.line),
-),
-child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-if (card.title.isNotEmpty)
-Text(card.title,
-style: TextStyle(
-fontSize: 14,
-fontWeight: FontWeight.w700,
-color: AppColors.ink)),
-const SizedBox(height: 6),
-SelectableText(card.fillPrompt,
-style: TextStyle(fontSize: 12.5, height: 1.45, color: AppColors.ink)),
-for (final ch in card.characters)...[
-const SizedBox(height: 8),
-Text(ch.name.isEmpty? '角色': ch.name,
-style: TextStyle(
-fontSize: 12,
-fontWeight: FontWeight.w600,
-color: AppColors.blue)),
-SelectableText(
-[ch.tag, if (_settings.aiUseNl) ch.nl]
-.where((e) => e.trim().isNotEmpty)
-.join(', '),
-style:
-TextStyle(fontSize: 12.5, height: 1.45, color: AppColors.ink)),
-],
-if (card.negative.trim().isNotEmpty)...[
-const SizedBox(height: 8),
-Text('负面',
-style: TextStyle(
-fontSize: 12,
-fontWeight: FontWeight.w600,
-color: AppColors.red)),
-SelectableText(card.negative,
-style:
-TextStyle(fontSize: 12.5, height: 1.45, color: AppColors.ink2)),
-],
-const SizedBox(height: 12),
-Row(children: [
-Expanded(
-child: OutlinedButton(
-onPressed: () {
-widget.onApply(card, false);
-Navigator.pop(context);
-},
-child: const Text('填入提示词'),
-),
-),
-const SizedBox(width: 10),
-Expanded(
-child: FilledButton(
-style: FilledButton.styleFrom(backgroundColor: AppColors.blue),
-onPressed: () {
-widget.onApply(card, true);
-Navigator.pop(context);
-},
-child: const Text('填入并生成'),
-),
-),
-IconButton(
-icon: const Icon(Icons.copy_outlined),
-tooltip: '复制',
-onPressed: () {
-Clipboard.setData(ClipboardData(
-text: [
-card.fillPrompt,
-for (final ch in card.characters) ch.tag,
-if (card.negative.isNotEmpty) 'UC: ${card.negative}',
-].join('\n')));
-ScaffoldMessenger.of(context)
-.showSnackBar(const SnackBar(content: Text('已复制')));
-},
-),
-]),
-]),
-);
-}
+  void _stop() => _client.cancel();
 
-@override
-Widget build(BuildContext context) {
-final conv = _loading? null: _store.active;
-return Scaffold(
-backgroundColor: AppColors.bg,
-appBar: AppBar(
-backgroundColor: AppColors.bg,
-foregroundColor: AppColors.ink,
-elevation: 0,
-title: Text(conv?.title?? 'AI 助手',
-maxLines: 1, overflow: TextOverflow.ellipsis),
-actions: [
-IconButton(
-icon: const Icon(Icons.push_pin_outlined),
-tooltip: '钉住的设定',
-onPressed: _loading? null: _openPinned),
-IconButton(
-icon: const Icon(Icons.forum_outlined),
-tooltip: '对话列表',
-onPressed: _loading? null: _openConversations),
-IconButton(
-icon: const Icon(Icons.settings_outlined),
-tooltip: '接口与模型',
-onPressed: _openConfig),
-],
-),
-body: _loading
-? const Center(child: CircularProgressIndicator())
-: Column(children: [
-if (!_configured)
-MaterialBanner(
-content: const Text('还没配置接口：填你的网关 Base URL、Key 和模型就能对话写提示词。'),
-actions: [
-TextButton(onPressed: _openConfig, child: const Text('去配置')),
-],
-),
-Expanded(
-child: conv!.messages.isEmpty
-? Center(
-child: Padding(
-padding: const EdgeInsets.all(32),
-child: Text(
-'描述你想要的画面，我按 NAI 规范+思维链写成提示词卡片。\n比如：凌霜在宗门大殿，冷脸被弄到失神，给我两组不同构图。',
-textAlign: TextAlign.center,
-style: TextStyle(
-fontSize: 14, height: 1.6, color: AppColors.ink2),
-),
-),
-)
-: ListView.builder(
-controller: _scroll,
-padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
-itemCount: conv.messages.length + (_busy? 1: 0),
-itemBuilder: (ctx, i) {
-if (i == conv.messages.length) {
-return Padding(
-padding: const EdgeInsets.symmetric(vertical: 12),
-child: Row(children: [
-SizedBox(
-width: 16,
-height: 16,
-child: CircularProgressIndicator(
-strokeWidth: 2, color: AppColors.blue),
-),
-const SizedBox(width: 10),
-Text('思考中…',
-style: TextStyle(color: AppColors.ink2)),
-const Spacer(),
-TextButton(
-onPressed: () {
-_client.cancel();
-setState(() => _busy = false);
-},
-child: const Text('停止'),
-),
-]),
-);
-}
-final m = conv.messages[i];
-final mine = m.role == 'user';
-return Align(
-alignment: mine
-? Alignment.centerRight
-: Alignment.centerLeft,
-child: Container(
-constraints: BoxConstraints(
-maxWidth:
-MediaQuery.of(ctx).size.width * 0.92),
-margin: const EdgeInsets.only(bottom: 12),
-padding: const EdgeInsets.fromLTRB(14, 10, 14, 10),
-decoration: BoxDecoration(
-color: mine
-? AppColors.blue.withOpacity(0.12)
-: AppColors.cardSolid,
-borderRadius: BorderRadius.circular(18),
-border: Border.all(color: AppColors.line),
-),
-child: Column(
-crossAxisAlignment: CrossAxisAlignment.start,
-children: [
-SelectableText(m.text,
-style: TextStyle(
-fontSize: 14,
-height: 1.5,
-color: AppColors.ink)),
-for (final card in m.cards) _card(card),
-]),
-),
-);
-},
-),
-),
-SafeArea(
-top: false,
-child: Padding(
-padding: const EdgeInsets.fromLTRB(14, 6, 14, 12),
-child: Row(crossAxisAlignment: CrossAxisAlignment.end, children: [
-Expanded(
-child: TextField(
-controller: _input,
-minLines: 1,
-maxLines: 5,
-decoration: InputDecoration(
-hintText: '描述画面，或让它改上一组…',
-filled: true,
-fillColor: AppColors.fill,
-border: OutlineInputBorder(
-borderRadius: BorderRadius.circular(20),
-borderSide: BorderSide.none,
-),
-contentPadding: const EdgeInsets.symmetric(
-horizontal: 16, vertical: 12),
-),
-),
-),
-const SizedBox(width: 10),
-FilledButton(
-style: FilledButton.styleFrom(
-backgroundColor: AppColors.blue,
-shape: const CircleBorder(),
-padding: const EdgeInsets.all(14),
-),
-onPressed: _busy? null: _send,
-child: const Icon(Icons.arrow_upward, size: 20),
-),
-]),
-),
-),
-]),
-);
-}
+  String get _streamPreview {
+    if (_streaming.isEmpty) return '思考中…';
+    // 流式中途是半截 JSON，只把 reply 字段已收到的部分露出来。
+    final m =
+        RegExp(r'"reply"\s*:\s*"((?:[^"\\]|\\.)*)').firstMatch(_streaming);
+    if (m != null && m.group(1)!.isNotEmpty) {
+      try {
+        return jsonDecode('"${m.group(1)}"') as String;
+      } catch (_) {
+        return m.group(1)!;
+      }
+    }
+    return '正在写提示词…（已收到 ${_streaming.length} 字）';
+  }
+
+  void _openConfig() {
+    final baseC = TextEditingController(text: _settings.aiBaseUrl);
+    final modelC = TextEditingController(text: _settings.aiModel);
+    final keyC = TextEditingController();
+    final searchC = TextEditingController();
+    var thinking = _settings.aiThinking;
+    var useNl = _settings.aiUseNl;
+    var stream = _settings.aiStream;
+    var temperature = _settings.aiTemperature;
+    var models = <String>[];
+    var fetching = false;
+    var showKey = false;
+    var status = '';
+    var statusBad = false;
+    _store.readKey().then((k) => keyC.text = k);
+    showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: AppColors.cardSolid,
+      shape: const RoundedRectangleBorder(
+          borderRadius: BorderRadius.vertical(top: Radius.circular(22))),
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setSheet) {
+          final shown = models
+              .where((m) =>
+                  searchC.text.trim().isEmpty ||
+                  m.toLowerCase().contains(searchC.text.trim().toLowerCase()))
+              .take(60)
+              .toList();
+          return SafeArea(
+            child: Padding(
+              padding: EdgeInsets.fromLTRB(
+                  20, 16, 20, 20 + MediaQuery.of(ctx).viewInsets.bottom),
+              child: SingleChildScrollView(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text('AI 助手接口',
+                        style: TextStyle(
+                            fontSize: 18,
+                            fontWeight: FontWeight.w700,
+                            color: AppColors.ink)),
+                    const SizedBox(height: 6),
+                    Text('OpenAI 兼容接口（你的网关或任意中转）。密钥只存本机安全存储，不进设置文件。',
+                        style:
+                            TextStyle(fontSize: 12.5, color: AppColors.ink2)),
+                    const SizedBox(height: 14),
+                    TextField(
+                      controller: baseC,
+                      keyboardType: TextInputType.url,
+                      autocorrect: false,
+                      decoration: const InputDecoration(
+                          labelText: 'Base URL',
+                          hintText: 'https://…/v1（粘完整接口地址也行）',
+                          border: OutlineInputBorder()),
+                    ),
+                    const SizedBox(height: 12),
+                    TextField(
+                      controller: keyC,
+                      obscureText: !showKey,
+                      autocorrect: false,
+                      decoration: InputDecoration(
+                          labelText: 'API Key',
+                          border: const OutlineInputBorder(),
+                          suffixIcon: IconButton(
+                            icon: Icon(showKey
+                                ? Icons.visibility_off_outlined
+                                : Icons.visibility_outlined),
+                            onPressed: () => setSheet(() => showKey = !showKey),
+                          )),
+                    ),
+                    const SizedBox(height: 12),
+                    Row(children: [
+                      Expanded(
+                        child: TextField(
+                          controller: modelC,
+                          autocorrect: false,
+                          decoration: const InputDecoration(
+                              labelText: '模型名', border: OutlineInputBorder()),
+                        ),
+                      ),
+                      const SizedBox(width: 10),
+                      FilledButton(
+                        style: FilledButton.styleFrom(
+                            backgroundColor: AppColors.blue),
+                        onPressed: fetching
+                            ? null
+                            : () async {
+                                if (baseC.text.trim().isEmpty) {
+                                  setSheet(() {
+                                    status = '先填 Base URL。';
+                                    statusBad = true;
+                                  });
+                                  return;
+                                }
+                                setSheet(() {
+                                  fetching = true;
+                                  status = '正在连接…';
+                                  statusBad = false;
+                                });
+                                try {
+                                  models = await _client.fetchModels(
+                                      baseC.text, keyC.text.trim());
+                                  status = '连接成功，共 ${models.length} 个模型，点一个填入。';
+                                  statusBad = false;
+                                } catch (e) {
+                                  status = humanizeAiError(e);
+                                  statusBad = true;
+                                }
+                                if (ctx.mounted) {
+                                  setSheet(() => fetching = false);
+                                }
+                              },
+                        child: Text(fetching ? '连接中…' : '测试/拉模型'),
+                      ),
+                    ]),
+                    if (status.isNotEmpty) ...[
+                      const SizedBox(height: 8),
+                      Text(status,
+                          style: TextStyle(
+                              fontSize: 12.5,
+                              color:
+                                  statusBad ? AppColors.red : AppColors.blue)),
+                    ],
+                    if (models.isNotEmpty) ...[
+                      const SizedBox(height: 10),
+                      TextField(
+                        controller: searchC,
+                        decoration: const InputDecoration(
+                            hintText: '搜索模型',
+                            prefixIcon: Icon(Icons.search, size: 18),
+                            isDense: true,
+                            border: OutlineInputBorder()),
+                        onChanged: (_) => setSheet(() {}),
+                      ),
+                      const SizedBox(height: 8),
+                      ConstrainedBox(
+                        constraints: const BoxConstraints(maxHeight: 180),
+                        child: SingleChildScrollView(
+                          child: Wrap(spacing: 8, runSpacing: 8, children: [
+                            for (final m in shown)
+                              ChoiceChip(
+                                label: Text(m,
+                                    style: const TextStyle(fontSize: 12)),
+                                selected: modelC.text == m,
+                                onSelected: (_) =>
+                                    setSheet(() => modelC.text = m),
+                              ),
+                            if (shown.isEmpty)
+                              Text('没有匹配的模型',
+                                  style: TextStyle(color: AppColors.ink2)),
+                          ]),
+                        ),
+                      ),
+                    ],
+                    const SizedBox(height: 14),
+                    Text('思考强度（接口不支持时自动降级）',
+                        style: TextStyle(fontSize: 13, color: AppColors.ink2)),
+                    const SizedBox(height: 6),
+                    Wrap(spacing: 8, children: [
+                      for (final t in const [
+                        ('off', '关'),
+                        ('low', '低'),
+                        ('medium', '中'),
+                        ('high', '高'),
+                      ])
+                        ChoiceChip(
+                          label: Text(t.$2),
+                          selected: thinking == t.$1,
+                          onSelected: (_) => setSheet(() => thinking = t.$1),
+                        ),
+                    ]),
+                    const SizedBox(height: 6),
+                    Row(children: [
+                      Text('发散度 ${temperature.toStringAsFixed(1)}',
+                          style:
+                              TextStyle(fontSize: 13, color: AppColors.ink2)),
+                      Expanded(
+                        child: Slider(
+                          value: temperature,
+                          min: 0,
+                          max: 1.5,
+                          divisions: 15,
+                          activeColor: AppColors.blue,
+                          onChanged: (v) => setSheet(() => temperature = v),
+                        ),
+                      ),
+                    ]),
+                    Text('低=更听话稳定，高=构图表情更多变。日常 0.7–0.9。',
+                        style: TextStyle(fontSize: 12, color: AppColors.ink3)),
+                    SwitchListTile(
+                      contentPadding: EdgeInsets.zero,
+                      title: const Text('流式输出'),
+                      subtitle: const Text('边写边显示；接口不支持会自动降级整包'),
+                      value: stream,
+                      onChanged: (v) => setSheet(() => stream = v),
+                    ),
+                    SwitchListTile(
+                      contentPadding: EdgeInsets.zero,
+                      title: const Text('附带自然语言（nl）'),
+                      subtitle: const Text('关掉则只要 tag，卡片填入也不带 nl'),
+                      value: useNl,
+                      onChanged: (v) => setSheet(() => useNl = v),
+                    ),
+                    const SizedBox(height: 8),
+                    SizedBox(
+                      width: double.infinity,
+                      child: FilledButton(
+                        style: FilledButton.styleFrom(
+                            backgroundColor: AppColors.blue),
+                        onPressed: () async {
+                          _settings.aiBaseUrl =
+                              AiAssistantClient.normalizeBase(baseC.text);
+                          _settings.aiModel = modelC.text.trim();
+                          _settings.aiThinking = thinking;
+                          _settings.aiUseNl = useNl;
+                          _settings.aiStream = stream;
+                          _settings.aiTemperature = temperature;
+                          await SettingsStore.instance.save();
+                          await _store.writeKey(keyC.text);
+                          if (ctx.mounted) Navigator.pop(ctx);
+                          if (mounted) setState(() {});
+                        },
+                        child: const Text('保存'),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          );
+        },
+      ),
+    );
+  }
+
+  String _timeLabel(int ts) {
+    if (ts <= 0) return '';
+    final d = DateTime.fromMillisecondsSinceEpoch(ts);
+    final now = DateTime.now();
+    String two(int n) => n.toString().padLeft(2, '0');
+    if (d.year == now.year && d.month == now.month && d.day == now.day) {
+      return '${two(d.hour)}:${two(d.minute)}';
+    }
+    return '${d.month}/${d.day}';
+  }
+
+  void _openConversations() {
+    final searchC = TextEditingController();
+    showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: AppColors.cardSolid,
+      shape: const RoundedRectangleBorder(
+          borderRadius: BorderRadius.vertical(top: Radius.circular(22))),
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setSheet) {
+          final q = searchC.text.trim();
+          final list = [
+            for (final c in _store.conversations)
+              if (q.isEmpty ||
+                  c.title.contains(q) ||
+                  c.messages.any((m) => m.text.contains(q)))
+                c
+          ];
+          return SafeArea(
+            child: ConstrainedBox(
+              constraints: BoxConstraints(
+                  maxHeight: MediaQuery.of(ctx).size.height * 0.78),
+              child: Column(mainAxisSize: MainAxisSize.min, children: [
+                ListTile(
+                  leading: Icon(Icons.add, color: AppColors.blue),
+                  title: const Text('新建对话'),
+                  subtitle: const Text('每个窗口上下文严格隔离'),
+                  onTap: () {
+                    Navigator.pop(ctx);
+                    _store.active.draft = _input.text;
+                    setState(() {
+                      _store.newConversation();
+                      _input.clear();
+                    });
+                  },
+                ),
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+                  child: TextField(
+                    controller: searchC,
+                    decoration: const InputDecoration(
+                        hintText: '搜索对话',
+                        prefixIcon: Icon(Icons.search, size: 18),
+                        isDense: true,
+                        border: OutlineInputBorder()),
+                    onChanged: (_) => setSheet(() {}),
+                  ),
+                ),
+                const Divider(height: 1),
+                Flexible(
+                  child: ListView(
+                    shrinkWrap: true,
+                    children: [
+                      if (list.isEmpty) const ListTile(title: Text('没有匹配的对话')),
+                      for (final c in list)
+                        ListTile(
+                          leading: Icon(
+                              c.id == _store.activeId
+                                  ? Icons.chat_bubble
+                                  : Icons.chat_bubble_outline,
+                              color: AppColors.blue),
+                          title: Row(children: [
+                            Flexible(
+                              child: Text(c.title,
+                                  maxLines: 1, overflow: TextOverflow.ellipsis),
+                            ),
+                            if (c.pinned.trim().isNotEmpty)
+                              Padding(
+                                padding: const EdgeInsets.only(left: 6),
+                                child: Icon(Icons.push_pin,
+                                    size: 14, color: AppColors.orange),
+                              ),
+                          ]),
+                          subtitle: Text(
+                              '${c.messages.length} 条 · ${_timeLabel(c.updatedAt)} · ${c.preview}',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis),
+                          trailing: PopupMenuButton<String>(
+                            icon: const Icon(Icons.more_horiz),
+                            onSelected: (v) async {
+                              if (v == 'rename') {
+                                Navigator.pop(ctx);
+                                _renameConversation(c);
+                              } else if (v == 'export') {
+                                await Clipboard.setData(
+                                    ClipboardData(text: _exportText(c)));
+                                if (mounted) {
+                                  ScaffoldMessenger.of(context).showSnackBar(
+                                      const SnackBar(content: Text('对话已复制')));
+                                }
+                              } else if (v == 'delete') {
+                                final ok = await showDialog<bool>(
+                                  context: ctx,
+                                  builder: (dctx) => AlertDialog(
+                                    title: const Text('删除这个对话？'),
+                                    content: Text('「${c.title}」的记录会被删掉。'),
+                                    actions: [
+                                      TextButton(
+                                          onPressed: () =>
+                                              Navigator.pop(dctx, false),
+                                          child: const Text('取消')),
+                                      FilledButton(
+                                          style: FilledButton.styleFrom(
+                                              backgroundColor: AppColors.red),
+                                          onPressed: () =>
+                                              Navigator.pop(dctx, true),
+                                          child: const Text('删除')),
+                                    ],
+                                  ),
+                                );
+                                if (ok != true) return;
+                                setState(() {
+                                  _store.conversations.remove(c);
+                                  if (_store.conversations.isEmpty) {
+                                    _store.conversations.add(
+                                        AiConversation(id: _store._newId()));
+                                  }
+                                  if (!_store.conversations
+                                      .any((e) => e.id == _store.activeId)) {
+                                    _store.activeId =
+                                        _store.conversations.first.id;
+                                    _input.text = _store.active.draft;
+                                  }
+                                });
+                                _store.save();
+                                if (ctx.mounted) setSheet(() {});
+                              }
+                            },
+                            itemBuilder: (_) => const [
+                              PopupMenuItem(
+                                  value: 'rename', child: Text('重命名')),
+                              PopupMenuItem(
+                                  value: 'export', child: Text('复制全部')),
+                              PopupMenuItem(value: 'delete', child: Text('删除')),
+                            ],
+                          ),
+                          onTap: () {
+                            Navigator.pop(ctx);
+                            _switchTo(c);
+                          },
+                        ),
+                    ],
+                  ),
+                ),
+              ]),
+            ),
+          );
+        },
+      ),
+    );
+  }
+
+  String _exportText(AiConversation c) => [
+        '# ${c.title}',
+        if (c.pinned.trim().isNotEmpty) '钉住设定：${c.pinned}',
+        for (final m in c.messages)
+          '${m.role == 'user' ? '我' : '助手'}：${m.text}'
+              '${m.cards.isEmpty ? '' : '\n${m.cards.map((e) => e.copyText(_settings.aiUseNl)).join('\n---\n')}'}',
+      ].join('\n\n');
+
+  void _renameConversation(AiConversation c) {
+    final tc = TextEditingController(text: c.title);
+    showDialog<void>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('重命名对话'),
+        content: TextField(controller: tc, autofocus: true),
+        actions: [
+          TextButton(
+              onPressed: () => Navigator.pop(ctx), child: const Text('取消')),
+          FilledButton(
+            style: FilledButton.styleFrom(backgroundColor: AppColors.blue),
+            onPressed: () {
+              if (tc.text.trim().isNotEmpty) {
+                setState(() => c.title = tc.text.trim());
+                _store.save();
+              }
+              Navigator.pop(ctx);
+            },
+            child: const Text('保存'),
+          ),
+        ],
+      ),
+    );
+  }
+
+  void _openPinned() {
+    final c = TextEditingController(text: _store.active.pinned);
+    showDialog<void>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setDlg) => AlertDialog(
+          title: const Text('钉住的设定'),
+          content: Column(mainAxisSize: MainAxisSize.min, children: [
+            TextField(
+              controller: c,
+              maxLines: 7,
+              decoration: const InputDecoration(
+                  hintText: '角色档案、固定画师串、偏好……每轮对话都会带上',
+                  border: OutlineInputBorder()),
+              onChanged: (_) => setDlg(() {}),
+            ),
+            const SizedBox(height: 6),
+            Align(
+              alignment: Alignment.centerRight,
+              child: Text('${c.text.length} 字',
+                  style: TextStyle(fontSize: 12, color: AppColors.ink3)),
+            ),
+          ]),
+          actions: [
+            if (c.text.isNotEmpty)
+              TextButton(
+                  onPressed: () => setDlg(() => c.clear()),
+                  child: const Text('清空')),
+            TextButton(
+                onPressed: () => Navigator.pop(ctx), child: const Text('取消')),
+            FilledButton(
+              style: FilledButton.styleFrom(backgroundColor: AppColors.blue),
+              onPressed: () {
+                setState(() => _store.active.pinned = c.text.trim());
+                _store.save();
+                Navigator.pop(ctx);
+              },
+              child: const Text('保存'),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _section(String label, String text, Color color) {
+    if (text.trim().isEmpty) return const SizedBox.shrink();
+    return Padding(
+      padding: const EdgeInsets.only(top: 8),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Row(children: [
+          Text(label,
+              style: TextStyle(
+                  fontSize: 12, fontWeight: FontWeight.w600, color: color)),
+          const Spacer(),
+          InkWell(
+            onTap: () {
+              Clipboard.setData(ClipboardData(text: text));
+              ScaffoldMessenger.of(context)
+                  .showSnackBar(SnackBar(content: Text('已复制$label')));
+            },
+            child: Padding(
+              padding: const EdgeInsets.all(4),
+              child: Icon(Icons.copy_outlined, size: 15, color: AppColors.ink3),
+            ),
+          ),
+        ]),
+        SelectableText(text,
+            style:
+                TextStyle(fontSize: 12.5, height: 1.45, color: AppColors.ink)),
+      ]),
+    );
+  }
+
+  void _editCard(AiPromptCard card) {
+    final titleC = TextEditingController(text: card.title);
+    final baseC = TextEditingController(text: card.baseTag);
+    final baseNlC = TextEditingController(text: card.baseNl);
+    final negC = TextEditingController(text: card.negative);
+    final charCs = [
+      for (final c in card.characters)
+        (
+          name: TextEditingController(text: c.name),
+          tag: TextEditingController(text: c.tag),
+          nl: TextEditingController(text: c.nl),
+          uc: TextEditingController(text: c.uc),
+          x: c.x,
+          y: c.y,
+        )
+    ];
+    Widget field(TextEditingController c, String label, {int lines = 3}) =>
+        Padding(
+          padding: const EdgeInsets.only(bottom: 10),
+          child: TextField(
+            controller: c,
+            maxLines: lines,
+            decoration: InputDecoration(
+                labelText: label, border: const OutlineInputBorder()),
+          ),
+        );
+    showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: AppColors.cardSolid,
+      shape: const RoundedRectangleBorder(
+          borderRadius: BorderRadius.vertical(top: Radius.circular(22))),
+      builder: (ctx) => SafeArea(
+        child: Padding(
+          padding: EdgeInsets.fromLTRB(
+              20, 16, 20, 20 + MediaQuery.of(ctx).viewInsets.bottom),
+          child: SingleChildScrollView(
+            child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text('编辑提示词卡片',
+                      style: TextStyle(
+                          fontSize: 17,
+                          fontWeight: FontWeight.w700,
+                          color: AppColors.ink)),
+                  const SizedBox(height: 12),
+                  field(titleC, '标题', lines: 1),
+                  field(baseC, 'Base 正面 tag'),
+                  if (_settings.aiUseNl) field(baseNlC, 'Base 自然语言'),
+                  field(negC, '负面'),
+                  for (var i = 0; i < charCs.length; i++) ...[
+                    Text('角色 ${i + 1}',
+                        style: TextStyle(
+                            fontWeight: FontWeight.w600,
+                            color: AppColors.blue)),
+                    const SizedBox(height: 8),
+                    field(charCs[i].name, '角色名', lines: 1),
+                    field(charCs[i].tag, '角色 tag'),
+                    if (_settings.aiUseNl) field(charCs[i].nl, '角色自然语言'),
+                    field(charCs[i].uc, '角色负面', lines: 2),
+                  ],
+                  SizedBox(
+                    width: double.infinity,
+                    child: FilledButton(
+                      style: FilledButton.styleFrom(
+                          backgroundColor: AppColors.blue),
+                      onPressed: () {
+                        setState(() {
+                          card.title = titleC.text.trim();
+                          card.baseTag = baseC.text.trim();
+                          card.baseNl = baseNlC.text.trim();
+                          card.negative = negC.text.trim();
+                          card.characters = [
+                            for (final c in charCs)
+                              (
+                                name: c.name.text.trim(),
+                                tag: c.tag.text.trim(),
+                                nl: c.nl.text.trim(),
+                                uc: c.uc.text.trim(),
+                                x: c.x,
+                                y: c.y,
+                              )
+                          ];
+                        });
+                        _store.save();
+                        Navigator.pop(ctx);
+                      },
+                      child: const Text('保存修改'),
+                    ),
+                  ),
+                ]),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _card(AiPromptCard card) {
+    final useNl = _settings.aiUseNl;
+    return Container(
+      margin: const EdgeInsets.only(top: 10),
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: AppColors.fill,
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: AppColors.line),
+      ),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Row(children: [
+          Expanded(
+            child: Text(card.title.isEmpty ? '提示词' : card.title,
+                style: TextStyle(
+                    fontSize: 14,
+                    fontWeight: FontWeight.w700,
+                    color: AppColors.ink)),
+          ),
+          IconButton(
+            icon: const Icon(Icons.edit_outlined, size: 18),
+            tooltip: '编辑卡片',
+            visualDensity: VisualDensity.compact,
+            onPressed: () => _editCard(card),
+          ),
+          IconButton(
+            icon: const Icon(Icons.copy_outlined, size: 18),
+            tooltip: '复制整组',
+            visualDensity: VisualDensity.compact,
+            onPressed: () {
+              Clipboard.setData(ClipboardData(text: card.copyText(useNl)));
+              ScaffoldMessenger.of(context)
+                  .showSnackBar(const SnackBar(content: Text('已复制整组')));
+            },
+          ),
+        ]),
+        _section('正面', card.fillPromptFor(useNl), AppColors.blue),
+        for (final ch in card.characters) ...[
+          _section(
+              '${ch.name.isEmpty ? '角色' : ch.name}'
+              '${(ch.x != 0.5 || ch.y != 0.5) ? ' · 位置 ${ch.x.toStringAsFixed(2)},${ch.y.toStringAsFixed(2)}' : ''}',
+              card.characterText(ch, useNl),
+              AppColors.blue),
+          _section('角色负面', ch.uc, AppColors.red),
+        ],
+        _section('负面', card.negative, AppColors.red),
+        const SizedBox(height: 12),
+        Row(children: [
+          Expanded(
+            child: OutlinedButton(
+              onPressed: () {
+                widget.onApply(card, false);
+                Navigator.pop(context);
+              },
+              child: const Text('填入提示词'),
+            ),
+          ),
+          const SizedBox(width: 10),
+          Expanded(
+            child: FilledButton(
+              style: FilledButton.styleFrom(backgroundColor: AppColors.blue),
+              onPressed: () {
+                widget.onApply(card, true);
+                Navigator.pop(context);
+              },
+              child: const Text('填入并生成'),
+            ),
+          ),
+        ]),
+      ]),
+    );
+  }
+
+  void _messageMenu(AiMessage m) {
+    showModalBottomSheet<void>(
+      context: context,
+      backgroundColor: AppColors.cardSolid,
+      shape: const RoundedRectangleBorder(
+          borderRadius: BorderRadius.vertical(top: Radius.circular(22))),
+      builder: (ctx) => SafeArea(
+        child: Column(mainAxisSize: MainAxisSize.min, children: [
+          ListTile(
+            leading: const Icon(Icons.copy_outlined),
+            title: const Text('复制这条'),
+            onTap: () {
+              Clipboard.setData(ClipboardData(
+                  text: m.cards.isEmpty
+                      ? m.text
+                      : '${m.text}\n${m.cards.map((c) => c.copyText(_settings.aiUseNl)).join('\n---\n')}'));
+              Navigator.pop(ctx);
+            },
+          ),
+          if (m.role == 'user')
+            ListTile(
+              leading: const Icon(Icons.edit_outlined),
+              title: const Text('改这句重发'),
+              onTap: () {
+                Navigator.pop(ctx);
+                setState(() => _input.text = m.text);
+                _input.selection =
+                    TextSelection.collapsed(offset: _input.text.length);
+                _inputFocus.requestFocus();
+              },
+            ),
+          if (m.role == 'assistant' && !m.error)
+            ListTile(
+              leading: const Icon(Icons.refresh),
+              title: const Text('重新生成这条'),
+              onTap: () {
+                Navigator.pop(ctx);
+                _retryLast();
+              },
+            ),
+          ListTile(
+            leading: Icon(Icons.delete_outline, color: AppColors.red),
+            title: const Text('删除这条'),
+            onTap: () {
+              Navigator.pop(ctx);
+              setState(() => _store.active.messages.remove(m));
+              _store.save();
+            },
+          ),
+        ]),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final conv = _loading ? null : _store.active;
+    final canSend = !_busy && _input.text.trim().isNotEmpty;
+    return Scaffold(
+      backgroundColor: AppColors.bg,
+      appBar: AppBar(
+        backgroundColor: AppColors.bg,
+        foregroundColor: AppColors.ink,
+        elevation: 0,
+        title: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(conv?.title ?? 'AI 助手',
+                maxLines: 1, overflow: TextOverflow.ellipsis),
+            if (_configured)
+              Text(
+                  '${_settings.aiModel} · 思考${const {
+                    'off': '关',
+                    'low': '低',
+                    'medium': '中',
+                    'high': '高'
+                  }[_settings.aiThinking]}'
+                  '${_settings.aiStream ? ' · 流式' : ''}',
+                  style: TextStyle(fontSize: 11, color: AppColors.ink3)),
+          ],
+        ),
+        actions: [
+          IconButton(
+              icon: Icon(
+                  (conv?.pinned.trim().isNotEmpty ?? false)
+                      ? Icons.push_pin
+                      : Icons.push_pin_outlined,
+                  color: (conv?.pinned.trim().isNotEmpty ?? false)
+                      ? AppColors.orange
+                      : null),
+              tooltip: '钉住的设定',
+              onPressed: _loading ? null : _openPinned),
+          IconButton(
+              icon: const Icon(Icons.forum_outlined),
+              tooltip: '对话列表',
+              onPressed: _loading ? null : _openConversations),
+          IconButton(
+              icon: const Icon(Icons.settings_outlined),
+              tooltip: '接口与模型',
+              onPressed: _openConfig),
+        ],
+      ),
+      body: _loading
+          ? const Center(child: CircularProgressIndicator())
+          : Column(children: [
+              if (!_configured)
+                MaterialBanner(
+                  content: const Text('还没配置接口：填你的网关 Base URL、Key 和模型就能对话写提示词。'),
+                  actions: [
+                    TextButton(
+                        onPressed: _openConfig, child: const Text('去配置')),
+                  ],
+                ),
+              Expanded(
+                child: conv!.messages.isEmpty
+                    ? Center(
+                        child: Padding(
+                          padding: const EdgeInsets.all(28),
+                          child: Column(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Text(
+                                '描述你想要的画面，我按 NAI 规范+思维链写成提示词卡片。',
+                                textAlign: TextAlign.center,
+                                style: TextStyle(
+                                    fontSize: 14,
+                                    height: 1.6,
+                                    color: AppColors.ink2),
+                              ),
+                              const SizedBox(height: 16),
+                              Wrap(
+                                alignment: WrapAlignment.center,
+                                spacing: 8,
+                                runSpacing: 8,
+                                children: [
+                                  for (final q in _quickPrompts)
+                                    ActionChip(
+                                      label: Text(q,
+                                          style: const TextStyle(fontSize: 12)),
+                                      onPressed: _busy ? null : () => _send(q),
+                                    ),
+                                ],
+                              ),
+                            ],
+                          ),
+                        ),
+                      )
+                    : ListView.builder(
+                        controller: _scroll,
+                        padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
+                        itemCount: conv.messages.length + (_busy ? 1 : 0),
+                        itemBuilder: (ctx, i) {
+                          if (i == conv.messages.length) {
+                            return Align(
+                              alignment: Alignment.centerLeft,
+                              child: Container(
+                                constraints: BoxConstraints(
+                                    maxWidth:
+                                        MediaQuery.of(ctx).size.width * 0.92),
+                                margin: const EdgeInsets.only(bottom: 12),
+                                padding:
+                                    const EdgeInsets.fromLTRB(14, 10, 14, 10),
+                                decoration: BoxDecoration(
+                                  color: AppColors.cardSolid,
+                                  borderRadius: BorderRadius.circular(18),
+                                  border: Border.all(color: AppColors.line),
+                                ),
+                                child: Column(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
+                                    children: [
+                                      Row(children: [
+                                        SizedBox(
+                                          width: 16,
+                                          height: 16,
+                                          child: CircularProgressIndicator(
+                                              strokeWidth: 2,
+                                              color: AppColors.blue),
+                                        ),
+                                        const SizedBox(width: 10),
+                                        Text(
+                                            _elapsed > 2
+                                                ? '生成中 · ${_elapsed}s'
+                                                : '生成中…',
+                                            style: TextStyle(
+                                                color: AppColors.ink2)),
+                                        const Spacer(),
+                                        TextButton(
+                                          onPressed: _stop,
+                                          child: const Text('停止'),
+                                        ),
+                                      ]),
+                                      const SizedBox(height: 4),
+                                      Text(_streamPreview,
+                                          style: TextStyle(
+                                              fontSize: 14,
+                                              height: 1.5,
+                                              color: AppColors.ink)),
+                                    ]),
+                              ),
+                            );
+                          }
+                          final m = conv.messages[i];
+                          final mine = m.role == 'user';
+                          final isLast = i == conv.messages.length - 1;
+                          return Align(
+                            alignment: mine
+                                ? Alignment.centerRight
+                                : Alignment.centerLeft,
+                            child: GestureDetector(
+                              onLongPress: () => _messageMenu(m),
+                              child: Container(
+                                constraints: BoxConstraints(
+                                    maxWidth:
+                                        MediaQuery.of(ctx).size.width * 0.92),
+                                margin: const EdgeInsets.only(bottom: 12),
+                                padding:
+                                    const EdgeInsets.fromLTRB(14, 10, 14, 10),
+                                decoration: BoxDecoration(
+                                  color: mine
+                                      ? AppColors.blue.withOpacity(0.12)
+                                      : AppColors.cardSolid,
+                                  borderRadius: BorderRadius.circular(18),
+                                  border: Border.all(
+                                      color: m.error
+                                          ? AppColors.red.withOpacity(0.45)
+                                          : AppColors.line),
+                                ),
+                                child: Column(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
+                                    children: [
+                                      if (m.text.isNotEmpty)
+                                        SelectableText(m.text,
+                                            style: TextStyle(
+                                                fontSize: 14,
+                                                height: 1.5,
+                                                color: m.error
+                                                    ? AppColors.red
+                                                    : AppColors.ink)),
+                                      for (final card in m.cards) _card(card),
+                                      if (isLast &&
+                                          !_busy &&
+                                          (m.error || m.role == 'assistant') &&
+                                          conv.messages
+                                              .any((e) => e.role == 'user'))
+                                        Padding(
+                                          padding:
+                                              const EdgeInsets.only(top: 6),
+                                          child: TextButton.icon(
+                                            onPressed: _retryLast,
+                                            icon: const Icon(Icons.refresh,
+                                                size: 16),
+                                            label: Text(
+                                                m.error ? '重试上一句' : '重新生成'),
+                                          ),
+                                        ),
+                                    ]),
+                              ),
+                            ),
+                          );
+                        },
+                      ),
+              ),
+              SafeArea(
+                top: false,
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(14, 6, 14, 12),
+                  child: Row(
+                      crossAxisAlignment: CrossAxisAlignment.end,
+                      children: [
+                        Expanded(
+                          child: TextField(
+                            controller: _input,
+                            focusNode: _inputFocus,
+                            minLines: 1,
+                            maxLines: 5,
+                            textInputAction: TextInputAction.newline,
+                            decoration: InputDecoration(
+                              hintText:
+                                  _configured ? '描述画面，或让它改上一组…' : '先配置接口再开始',
+                              filled: true,
+                              fillColor: AppColors.fill,
+                              border: OutlineInputBorder(
+                                borderRadius: BorderRadius.circular(20),
+                                borderSide: BorderSide.none,
+                              ),
+                              contentPadding: const EdgeInsets.symmetric(
+                                  horizontal: 16, vertical: 12),
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 10),
+                        FilledButton(
+                          style: FilledButton.styleFrom(
+                            backgroundColor:
+                                _busy ? AppColors.red : AppColors.blue,
+                            disabledBackgroundColor: AppColors.fill2,
+                            shape: const CircleBorder(),
+                            padding: const EdgeInsets.all(14),
+                          ),
+                          onPressed: _busy
+                              ? _stop
+                              : (canSend || !_configured
+                                  ? () => _send()
+                                  : null),
+                          child: Icon(_busy ? Icons.stop : Icons.arrow_upward,
+                              size: 20),
+                        ),
+                      ]),
+                ),
+              ),
+            ]),
+    );
+  }
 }

@@ -5136,19 +5136,32 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
   }
 
   void _openAiAssistant() {
+    // 把主页当前提示词/参数带给助手，他说「改当前这组」时有底可改。
+    String clip(String s) => s.length > 3000 ? s.substring(0, 3000) : s;
+    final homeContext = [
+      '模型 ${_model.id}，尺寸 $_width×$_height，步数 $_steps，CFG $_cfg，采样 $_sampler',
+      if (_prompt.text.trim().isNotEmpty) '正面: ${clip(_prompt.text.trim())}',
+      if (_uc.text.trim().isNotEmpty) '负面: ${clip(_uc.text.trim())}',
+      if (_charPromptText.trim().isNotEmpty)
+        '角色分栏: ${clip(_charPromptText.trim())}',
+    ].join('\n');
     Navigator.of(context).push(MaterialPageRoute(
-      builder: (_) => AiAssistantPage(onApply: _applyAiCard),
+      builder: (_) =>
+          AiAssistantPage(onApply: _applyAiCard, homeContext: homeContext),
     ));
   }
 
   /// AI 助手卡片填入现有生成流程：Base→正面，负面→UC，角色→分栏。
+  /// 卡片是完整一组：负面/角色为空也清掉旧的，避免上一组残留串图；
+  /// nl 开关关时正面不带自然语言。生成仍是单张顺序走 _generate。
   void _applyAiCard(AiPromptCard card, bool generate) {
     setState(() {
-      if (card.fillPrompt.trim().isNotEmpty) _prompt.text = card.fillPrompt;
-      if (card.negative.trim().isNotEmpty) _uc.text = card.negative;
-      if (card.characters.isNotEmpty) {
-        _setCharacters(card.toCharSlots(_settings.aiUseNl));
-      }
+      final fill = card.fillPromptFor(_settings.aiUseNl);
+      if (fill.trim().isNotEmpty) _prompt.text = fill;
+      _uc.text = card.negative.trim();
+      _setCharacters(card.characters.isEmpty
+          ? [CharSlotData()]
+          : card.toCharSlots(_settings.aiUseNl));
       _slotStart = -1;
       _slotEnd = -1;
       _slotText = '';

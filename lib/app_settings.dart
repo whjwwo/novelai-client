@@ -194,6 +194,11 @@ class AppSettings {
   /// AI 助手是否附带自然语言（nl）段。
   bool aiUseNl;
 
+  /// AI 助手流式输出（接口不支持时自动降级整包）。
+  bool aiStream;
+
+  /// AI 助手发散度 temperature 0–1.5。
+  double aiTemperature;
 
   AppSettings({
     this.cancelMode = CancelMode.tap,
@@ -249,6 +254,8 @@ class AppSettings {
     this.aiModel = '',
     this.aiThinking = 'medium',
     this.aiUseNl = true,
+    this.aiStream = true,
+    this.aiTemperature = 0.8,
   });
 
   AppSettings copyWith({
@@ -305,6 +312,8 @@ class AppSettings {
     String? aiModel,
     String? aiThinking,
     bool? aiUseNl,
+    bool? aiStream,
+    double? aiTemperature,
   }) {
     return AppSettings(
       cancelMode: cancelMode ?? this.cancelMode,
@@ -361,6 +370,8 @@ class AppSettings {
       aiModel: aiModel ?? this.aiModel,
       aiThinking: aiThinking ?? this.aiThinking,
       aiUseNl: aiUseNl ?? this.aiUseNl,
+      aiStream: aiStream ?? this.aiStream,
+      aiTemperature: aiTemperature ?? this.aiTemperature,
     );
   }
 
@@ -418,6 +429,8 @@ class AppSettings {
         'aiModel': aiModel,
         'aiThinking': aiThinking,
         'aiUseNl': aiUseNl,
+        'aiStream': aiStream,
+        'aiTemperature': aiTemperature,
         'schemaVersion': SettingsStore.schemaVersion,
       };
 
@@ -430,9 +443,16 @@ class AppSettings {
       autoCollapseSheet:
           _parseBool(json['autoCollapseSheet']) ?? defaults.autoCollapseSheet,
       showQuota: _parseBool(json['showQuota']) ?? defaults.showQuota,
-      defaultWidth: ((_parseInt(json['defaultWidth']) ?? defaults.defaultWidth).clamp(64, 4096)).toInt(),
-      defaultHeight: ((_parseInt(json['defaultHeight']) ?? defaults.defaultHeight).clamp(64, 4096)).toInt(),
-      defaultSteps: ((_parseInt(json['defaultSteps']) ?? defaults.defaultSteps).clamp(1, 50)).toInt(),
+      defaultWidth: ((_parseInt(json['defaultWidth']) ?? defaults.defaultWidth)
+              .clamp(64, 4096))
+          .toInt(),
+      defaultHeight:
+          ((_parseInt(json['defaultHeight']) ?? defaults.defaultHeight)
+                  .clamp(64, 4096))
+              .toInt(),
+      defaultSteps: ((_parseInt(json['defaultSteps']) ?? defaults.defaultSteps)
+              .clamp(1, 50))
+          .toInt(),
       autoUpdateDict:
           _parseBool(json['autoUpdateDict']) ?? defaults.autoUpdateDict,
       showHintBar: _parseBool(json['showHintBar']) ?? defaults.showHintBar,
@@ -521,21 +541,20 @@ class AppSettings {
       ].contains(json['genModel'])
           ? json['genModel'] as String
           : defaults.genModel,
-      genCfg: ((_parseDouble(json['genCfg']) ?? defaults.genCfg)
-              .clamp(1, 10))
+      genCfg: ((_parseDouble(json['genCfg']) ?? defaults.genCfg).clamp(1, 10))
           .toDouble(),
       genSampler: const ['k_euler_ancestral', 'k_dpmpp_2m', 'k_euler']
               .contains(json['genSampler'])
           ? json['genSampler'] as String
           : defaults.genSampler,
-      genQuality: const ['off', 'light', 'standard'].contains(json['genQuality'])
-          ? json['genQuality'] as String
-          : defaults.genQuality,
-      genUcPreset:
-          const ['none', 'heavy', 'light', 'human', 'furry']
-                  .contains(json['genUcPreset'])
-              ? json['genUcPreset'] as String
-              : defaults.genUcPreset,
+      genQuality:
+          const ['off', 'light', 'standard'].contains(json['genQuality'])
+              ? json['genQuality'] as String
+              : defaults.genQuality,
+      genUcPreset: const ['none', 'heavy', 'light', 'human', 'furry']
+              .contains(json['genUcPreset'])
+          ? json['genUcPreset'] as String
+          : defaults.genUcPreset,
       apiSite: const ['official', 'pkppkq', 'pkppkq-direct', 'custom']
               .contains(json['apiSite'])
           ? json['apiSite'] as String
@@ -549,14 +568,17 @@ class AppSettings {
       themeMode: const [0, 1, 2].contains(_parseInt(json['themeMode']))
           ? _parseInt(json['themeMode'])!
           : defaults.themeMode,
-      aiBaseUrl:
-          json['aiBaseUrl'] is String ? json['aiBaseUrl'] as String : '',
+      aiBaseUrl: json['aiBaseUrl'] is String ? json['aiBaseUrl'] as String : '',
       aiModel: json['aiModel'] is String ? json['aiModel'] as String : '',
       aiThinking:
           const ['off', 'low', 'medium', 'high'].contains(json['aiThinking'])
               ? json['aiThinking'] as String
               : defaults.aiThinking,
       aiUseNl: _parseBool(json['aiUseNl']) ?? defaults.aiUseNl,
+      aiStream: _parseBool(json['aiStream']) ?? defaults.aiStream,
+      aiTemperature:
+          (_parseDouble(json['aiTemperature']) ?? defaults.aiTemperature)
+              .clamp(0.0, 1.5),
     );
   }
 
