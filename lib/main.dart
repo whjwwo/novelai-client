@@ -22,6 +22,7 @@ import 'booru.dart';
 import 'ambient.dart';
 import 'app_log.dart';
 import 'api.dart';
+import 'characters.dart';
 import 'app_settings.dart';
 import 'codex.dart';
 import 'presets.dart';
@@ -217,6 +218,7 @@ class GenImage {
   String prompt;
   String uc;
   String charPrompt;
+  List<CharSlotData> characters;
   int seed;
   String model;
   int width;
@@ -236,6 +238,7 @@ class GenImage {
     required this.prompt,
     required this.uc,
     required this.charPrompt,
+    this.characters = const [],
     required this.seed,
     required this.model,
     required this.width,
@@ -256,6 +259,7 @@ class GenImage {
         'prompt': prompt,
         'uc': uc,
         'charPrompt': charPrompt,
+        'characters': characters.map((e) => e.toJson()).toList(),
         'seed': seed,
         'model': model,
         'width': width,
@@ -276,6 +280,7 @@ class GenImage {
         prompt: (j['prompt'] ?? '') as String,
         uc: (j['uc'] ?? '') as String,
         charPrompt: (j['charPrompt'] ?? '') as String,
+        characters: decodeCharacters(j['characters'], (j['charPrompt'] ?? '') as String),
         seed: (j['seed'] as num?)?.toInt() ?? 0,
         model: (j['model'] ?? '') as String,
         width: (j['width'] as num?)?.toInt() ?? 832,
@@ -858,6 +863,27 @@ class HighlightController extends TextEditingController {
   }
 }
 
+
+class _CharEditor {
+  final HighlightController pos;
+  final HighlightController neg;
+  double x;
+  double y;
+  bool enabled;
+  _CharEditor(CharSlotData d)
+      : pos = HighlightController(text: d.prompt),
+        neg = HighlightController(text: d.uc),
+        x = d.x,
+        y = d.y,
+        enabled = d.enabled;
+  CharSlotData toData() =>
+      CharSlotData(prompt: pos.text, uc: neg.text, x: x, y: y, enabled: enabled);
+  void dispose() {
+    pos.dispose();
+    neg.dispose();
+  }
+}
+
 class HomePage extends StatefulWidget {
   const HomePage({super.key});
   @override
@@ -888,7 +914,17 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
   final _uc = HighlightController(
       text:
           'lowres, bad anatomy, bad hands, missing fingers, extra digit, fewer digits, cropped, worst quality, low quality, jpeg artifacts, signature, watermark, username, blurry, artist name');
-  final _charPrompt = HighlightController();
+  List<_CharEditor> _chars = [_CharEditor(CharSlotData())];
+  List<CharSlotData> get _charData => _chars.map((e) => e.toData()).toList();
+  String get _charPromptText => joinedCharPrompt(_charData);
+  void _setCharacters(List<CharSlotData> list) {
+    for (final e in _chars) {
+      e.dispose();
+    }
+    _chars = (list.isEmpty ? [CharSlotData()] : list)
+        .map(_CharEditor.new)
+        .toList();
+  }
 
   int _steps = 23;
   double _cfg = 5;
@@ -1148,7 +1184,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     _mascotTimer?.cancel();
     _prompt.dispose();
     _uc.dispose();
-    _charPrompt.dispose();
+    for (final e in _chars) { e.dispose(); }
     _zoomCtl.dispose();
     _zoomedN.dispose();
     super.dispose();
@@ -1196,6 +1232,8 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
         _current = _images.isEmpty ? 0 : _images.length - 1;
         if (data['prompt'] is String) _prompt.text = data['prompt'] as String;
         if (data['uc'] is String) _uc.text = data['uc'] as String;
+        _setCharacters(decodeCharacters(
+            data['characters'], data['charPrompt'] as String?));
         if (data['seed'] is num) _seed = (data['seed'] as num).toInt();
         final slot = data['artistSlot'];
         if (slot is Map) {
@@ -1421,6 +1459,8 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
       'images': _images.map((e) => e.toJson()).toList(),
       'prompt': _prompt.text,
       'uc': _uc.text,
+      'charPrompt': _charPromptText,
+      'characters': _charData.map((e) => e.toJson()).toList(),
       'seed': _seed,
       'seedLocked': _seedLocked,
       'artistSlot': {'start': _slotStart, 'end': _slotEnd, 'text': _slotText},
@@ -1652,7 +1692,8 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     final glued = <String>{
       ...findGluedArtists(_prompt.text),
       ...findGluedArtists(_uc.text),
-      ...findGluedArtists(_charPrompt.text),
+      for (final c in _chars) ...findGluedArtists(c.pos.text),
+      for (final c in _chars) ...findGluedArtists(c.neg.text),
     };
     if (glued.isNotEmpty) {
       final ctx = sheetContext ?? context;
@@ -1679,8 +1720,12 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
       );
       if (choice == null || choice == 'cancel') return;
       if (choice == 'fix') {
-        for (final c in [_prompt, _uc, _charPrompt]) {
+        for (final c in [_prompt, _uc]) {
           c.text = fixGluedArtists(c.text);
+        }
+        for (final e in _chars) {
+          e.pos.text = fixGluedArtists(e.pos.text);
+          e.neg.text = fixGluedArtists(e.neg.text);
         }
         _saveIndex();
         if (mounted) setState(() {});
@@ -1733,7 +1778,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
           model: _model.id,
           prompt: _prompt.text,
           negativePrompt: _uc.text,
-          characterPrompt: _charPrompt.text,
+          characters: _charData,
           width: _width,
           height: _height,
           steps: _steps,
@@ -1774,7 +1819,8 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
           path: file.path,
           prompt: _prompt.text,
           uc: _uc.text,
-          charPrompt: _charPrompt.text,
+          charPrompt: _charPromptText,
+      characters: _charData,
           seed: seed,
           model: _model.id,
           width: _width,
@@ -3661,7 +3707,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
       model: _model.id,
       prompt: prompt,
       negativePrompt: _uc.text,
-      characterPrompt: _charPrompt.text,
+      characters: _charData,
       width: img.width,
       height: img.height,
       steps: _steps,
@@ -3681,7 +3727,8 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
       path: file.path,
       prompt: prompt,
       uc: _uc.text,
-      charPrompt: _charPrompt.text,
+      charPrompt: _charPromptText,
+      characters: _charData,
       seed: seed,
       model: _model.id,
       width: img.width,
@@ -5093,7 +5140,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
         builder: (context) => PresetsPage(
           currentPrompt: _prompt.text,
           currentUc: _uc.text,
-          currentChar: _charPrompt.text,
+          currentChar: _charPromptText,
           currentParams: {
             'model': _model.id,
             'width': _width,
@@ -5108,7 +5155,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
             setState(() {
               _applyExternalPrompt(preset.prompt);
               _uc.text = preset.uc;
-              _charPrompt.text = preset.charPrompt;
+              _setCharacters(migrateLegacyChar(preset.charPrompt));
               if (preset.width != null) _width = preset.width!;
               if (preset.height != null) _height = preset.height!;
               if (preset.steps != null) _steps = preset.steps!;
@@ -5914,7 +5961,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
           _galleryVisible = false;
           _prompt.text = img.prompt;
           _uc.text = img.uc;
-          _charPrompt.text = img.charPrompt;
+          _setCharacters(img.characters.isNotEmpty ? img.characters : migrateLegacyChar(img.charPrompt));
           _seed = img.seed;
           _seedLocked = true;
           _width = img.width;
@@ -5942,7 +5989,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
           _galleryVisible = false;
           _prompt.text = img.prompt;
           _uc.text = img.uc;
-          _charPrompt.text = img.charPrompt;
+          _setCharacters(img.characters.isNotEmpty ? img.characters : migrateLegacyChar(img.charPrompt));
           _seed = img.seed;
           _seedLocked = true;
           _width = img.width;
@@ -5965,8 +6012,65 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     setState(() => _galleryVisible = true);
   }
 
+
+  Widget _charPositionPanel(_CharEditor e, void Function(void Function()) setSheet) {
+    const pts = [0.25, 0.5, 0.75];
+    return Container(
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: const Color(0xD9F5F5F7),
+        borderRadius: BorderRadius.circular(14),
+      ),
+      child: Column(children: [
+        const Text('点选角色在画面中的位置（多角色时生效）',
+            style: TextStyle(fontSize: 12.5)),
+        const SizedBox(height: 12),
+        Expanded(
+          child: AspectRatio(
+            aspectRatio: 0.75,
+            child: GridView.count(
+              crossAxisCount: 3,
+              mainAxisSpacing: 8,
+              crossAxisSpacing: 8,
+              physics: const NeverScrollableScrollPhysics(),
+              children: [
+                for (final y in pts)
+                  for (final x in pts)
+                    GestureDetector(
+                      onTap: () => setSheet(() {
+                        e.x = x;
+                        e.y = y;
+                        _saveIndex();
+                      }),
+                      child: Container(
+                        decoration: BoxDecoration(
+                          color: (e.x == x && e.y == y)
+                              ? kBlue.withOpacity(0.85)
+                              : Colors.white,
+                          borderRadius: BorderRadius.circular(12),
+                          border: Border.all(color: const Color(0x22000000)),
+                        ),
+                        child: Icon(Icons.person,
+                            color: (e.x == x && e.y == y)
+                                ? Colors.white
+                                : kGray),
+                      ),
+                    ),
+              ],
+            ),
+          ),
+        ),
+        const SizedBox(height: 8),
+        Text('位置 x=${e.x} y=${e.y}',
+            style: const TextStyle(fontSize: 12)),
+      ]),
+    );
+  }
+
   void _openPromptSheet() {
     var tab = 0; // 0 正面 1 负面 2 角色 3 参数
+    var charIx = 0; // 当前角色分栏
+    var charSub = 0; // 0 正面 1 负面 2 位置
     int? category; // null 全部
     var floatPos = const Offset(-1, -1); // 悬浮窗位置（-1 表示默认右上）
     var floatHidden = false;
@@ -5992,11 +6096,12 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     var writtenKey = '';
     var cachedWritten = const <String>[];
 
-    HighlightController controllerFor(int t) => t == 0
-        ? _prompt
-        : t == 1
-            ? _uc
-            : _charPrompt;
+    HighlightController controllerFor(int t) {
+      if (t == 0) return _prompt;
+      if (t == 1) return _uc;
+      final e = _chars[charIx.clamp(0, _chars.length - 1)];
+      return charSub == 1 ? e.neg : e.pos;
+    }
 
     showModalBottomSheet(
       context: context,
@@ -6045,6 +6150,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
             final modeSuppress = _fixedMode || _artistTestMode;
             final showCompletion = _settings.completionEnabled &&
                 tab < 3 &&
+                !(tab == 2 && charSub == 2) &&
                 !modeSuppress &&
                 completionArmed &&
                 !completionDismissed &&
@@ -6599,8 +6705,120 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                                         ],
                                         const SizedBox(height: 8),
                                       ],
+                                      if (tab == 2) ...[
+                                        // 角色分栏：角色切换 + 正面/负面/位置 + 启停/增删
+                                        SizedBox(
+                                          height: 34,
+                                          child: ListView(
+                                            scrollDirection: Axis.horizontal,
+                                            children: [
+                                              for (var i = 0;
+                                                  i < _chars.length;
+                                                  i++)
+                                                Padding(
+                                                  padding:
+                                                      const EdgeInsets.only(
+                                                          right: 6),
+                                                  child: ChoiceChip(
+                                                    label: Text(
+                                                        '角色${i + 1}${_chars[i].enabled ? '' : '（停用）'}'),
+                                                    selected: charIx == i,
+                                                    onSelected: (_) =>
+                                                        setSheet(() {
+                                                      charIx = i;
+                                                      completionArmed = false;
+                                                    }),
+                                                  ),
+                                                ),
+                                              ActionChip(
+                                                avatar: const Icon(Icons.add,
+                                                    size: 16),
+                                                label: const Text('添加角色'),
+                                                onPressed: _chars.length >= 6
+                                                    ? null
+                                                    : () => setSheet(() {
+                                                          _chars.add(
+                                                              _CharEditor(
+                                                                  CharSlotData(
+                                                                      x: _chars
+                                                                              .length %
+                                                                          2 ==
+                                                                          0
+                                                                          ? 0.25
+                                                                          : 0.75)));
+                                                          charIx =
+                                                              _chars.length -
+                                                                  1;
+                                                          charSub = 0;
+                                                          completionArmed =
+                                                              false;
+                                                          _saveIndex();
+                                                        }),
+                                              ),
+                                            ],
+                                          ),
+                                        ),
+                                        const SizedBox(height: 6),
+                                        Row(children: [
+                                          for (final (v, label) in const [
+                                            (0, '正面'),
+                                            (1, '负面'),
+                                            (2, '位置')
+                                          ])
+                                            Padding(
+                                              padding: const EdgeInsets.only(
+                                                  right: 6),
+                                              child: ChoiceChip(
+                                                label: Text(label),
+                                                selected: charSub == v,
+                                                onSelected: (_) =>
+                                                    setSheet(() {
+                                                  charSub = v;
+                                                  completionArmed = false;
+                                                }),
+                                              ),
+                                            ),
+                                          const Spacer(),
+                                          const Text('启用',
+                                              style: TextStyle(fontSize: 12)),
+                                          Switch(
+                                            value: _chars[charIx
+                                                    .clamp(0, _chars.length - 1)]
+                                                .enabled,
+                                            onChanged: (v) => setSheet(() {
+                                              _chars[charIx.clamp(
+                                                      0, _chars.length - 1)]
+                                                  .enabled = v;
+                                              _saveIndex();
+                                            }),
+                                          ),
+                                          IconButton(
+                                            tooltip: '删除此角色',
+                                            onPressed: _chars.length <= 1
+                                                ? null
+                                                : () => setSheet(() {
+                                                      _chars
+                                                          .removeAt(charIx)
+                                                          .dispose();
+                                                      charIx = charIx.clamp(
+                                                          0,
+                                                          _chars.length - 1);
+                                                      _saveIndex();
+                                                    }),
+                                            icon: const Icon(
+                                                Icons.delete_outline,
+                                                size: 20),
+                                          ),
+                                        ]),
+                                        const SizedBox(height: 8),
+                                      ],
                                       Expanded(
-                                        child: Container(
+                                        child: (tab == 2 && charSub == 2)
+                                            ? _charPositionPanel(
+                                                _chars[charIx.clamp(
+                                                    0, _chars.length - 1)],
+                                                setSheet)
+                                            : Container(
                                           padding: const EdgeInsets.symmetric(
                                               horizontal: 13, vertical: 11),
                                           decoration: BoxDecoration(
@@ -6625,7 +6843,9 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                                                   ? '正面提示词（支持中文/拼音补全）'
                                                   : tab == 1
                                                       ? '负面提示词'
-                                                      : '角色提示词（自动加 girl 前缀）',
+                                                      : charSub == 1
+                                                          ? '角色${charIx + 1} 负面提示词'
+                                                          : '角色${charIx + 1} 正面（自动加 girl 前缀）',
                                               hintStyle: TextStyle(
                                                   color: kGray, fontSize: 13),
                                             ),
@@ -6746,7 +6966,8 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                                                 for (final c in [
                                                   _prompt,
                                                   _uc,
-                                                  _charPrompt
+                                                  for (final e in _chars) e.pos,
+                                                  for (final e in _chars) e.neg,
                                                 ]) {
                                                   final fixed =
                                                       fixGluedArtists(c.text);

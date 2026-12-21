@@ -7,6 +7,7 @@ import 'app_log.dart';
 import 'app_settings.dart';
 import 'official_presets.dart';
 import 'refs.dart';
+import 'characters.dart';
 
 class Subscription {
   final int tier;
@@ -188,7 +189,8 @@ class NovelAiApi {
     required String model,
     required String prompt,
     required String negativePrompt,
-    required String characterPrompt,
+    String characterPrompt = '',
+    List<CharSlotData> characters = const [],
     required int width,
     required int height,
     required int steps,
@@ -214,16 +216,12 @@ class NovelAiApi {
     }
     // 官方负面 UC 预设：拼到用户 UC 之前，用户负面文本原样保留
     final fullNegative = mergeUcPreset(model, ucPreset, negativePrompt);
-    final charCaptions = characterPrompt.trim().isEmpty
-        ? <Map<String, dynamic>>[]
-        : [
-            {
-              'char_caption': 'girl, ${characterPrompt.trim()}',
-              'centers': [
-                {'x': 0.5, 'y': 0.5}
-              ],
-            }
-          ];
+    final effectiveChars = characters.isNotEmpty
+        ? characters
+        : migrateLegacyChar(characterPrompt);
+    final captions = charCaptions(effectiveChars);
+    final negCaptions = charNegativeCaptions(effectiveChars);
+    final coords = useCharCoords(effectiveChars);
     // 精确参考：五组平行数组（字段形状按 NovelAI 文档，V5 细节待实机验证）
     final activeRefs = preciseRefs.where((r) => r.enabled).toList();
     final refImages = <String>[];
@@ -260,14 +258,14 @@ class NovelAiApi {
         'reference_strength_multiple': <dynamic>[],
         'extra_noise_seed': seed,
         'v4_prompt': {
-          'use_coords': false,
+          'use_coords': coords,
           'use_order': false,
-          'caption': {'base_caption': fullPrompt, 'char_captions': charCaptions},
+          'caption': {'base_caption': fullPrompt, 'char_captions': captions},
         },
         'v4_negative_prompt': {
           'use_coords': false,
           'use_order': false,
-          'caption': {'base_caption': fullNegative, 'char_captions': <dynamic>[]},
+          'caption': {'base_caption': fullNegative, 'char_captions': negCaptions},
         },
     };
     if (inpaint != null) {
