@@ -49,7 +49,7 @@ baseTag: (j['baseTag']?? j['tag']?? '') as String,
 baseNl: (j['baseNl']?? j['nl']?? '') as String,
 negative: (j['negative']?? j['uc']?? '') as String,
 characters: [
-for (final c in (j['characters'] as List??? const []))
+for (final c in (j['characters'] as List? ?? const []))
 if (c is Map)
 (
 name: (c['name']?? '') as String,
@@ -91,7 +91,7 @@ factory AiMessage.fromJson(Map<dynamic, dynamic> j) => AiMessage(
 role: (j['role']?? 'assistant') as String,
 text: (j['text']?? '') as String,
 cards: [
-for (final c in (j['cards'] as List??? const []))
+for (final c in (j['cards'] as List? ?? const []))
 if (c is Map) AiPromptCard.fromJson(c)
 ],
 );
@@ -119,7 +119,7 @@ id: (j['id']?? '') as String,
 title: (j['title']?? '新对话') as String,
 pinned: (j['pinned']?? '') as String,
 messages: [
-for (final m in (j['messages'] as List??? const []))
+for (final m in (j['messages'] as List? ?? const []))
 if (m is Map) AiMessage.fromJson(m)
 ],
 );
@@ -221,7 +221,7 @@ throw Exception('拉取模型失败 HTTP ${resp.statusCode}');
 }
 final data = jsonDecode(body) as Map<String, dynamic>;
 return [
-for (final m in (data['data'] as List??? const []))
+for (final m in (data['data'] as List? ?? const []))
 if (m is Map && m['id'] is String) m['id'] as String
 ];
 } finally {
@@ -276,7 +276,7 @@ msg = (d['error']?['message']?? body).toString();
 throw Exception('接口返回 HTTP ${resp.statusCode}：$msg');
 }
 final data = jsonDecode(body) as Map<String, dynamic>;
-final choices = data['choices'] as List??? const [];
+final choices = data['choices'] as List? ?? const [];
 if (choices.isEmpty) throw Exception('接口没有返回内容');
 final content = choices.first['message']?['content'];
 if (content is String && content.trim().isNotEmpty) return content;
@@ -310,7 +310,7 @@ final f = await _file();
 if (await f.exists()) {
 final data = jsonDecode(await f.readAsString()) as Map<String, dynamic>;
 conversations = [
-for (final c in (data['conversations'] as List??? const []))
+for (final c in (data['conversations'] as List? ?? const []))
 if (c is Map) AiConversation.fromJson(c)
 ];
 activeId = (data['activeId']?? '') as String;
