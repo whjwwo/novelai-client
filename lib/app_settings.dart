@@ -206,6 +206,15 @@ class AppSettings {
   /// 锁定固定正/负面：开启后助手填入保留固定正面段与当前负面，不覆盖。
   bool aiLockFixedPrompt;
 
+  /// AI 自动生图：助手提出生图计划后弹审核，用户确认才顺序生成。
+  bool aiAutoGenerate;
+
+  /// AI 一次最多出图张数上限开关：关掉则无限制。
+  bool aiMaxImagesEnabled;
+
+  /// AI 一次最多出图张数（开关开启时生效，1–50）。
+  int aiMaxImages;
+
   AppSettings({
     this.cancelMode = CancelMode.tap,
     this.autoCollapseSheet = false,
@@ -264,6 +273,9 @@ class AppSettings {
     this.aiTemperature = 0.8,
     this.aiTagLookup = true,
     this.aiLockFixedPrompt = true,
+    this.aiAutoGenerate = true,
+    this.aiMaxImagesEnabled = true,
+    this.aiMaxImages = 4,
   });
 
   AppSettings copyWith({
@@ -324,6 +336,9 @@ class AppSettings {
     double? aiTemperature,
     bool? aiTagLookup,
     bool? aiLockFixedPrompt,
+    bool? aiAutoGenerate,
+    bool? aiMaxImagesEnabled,
+    int? aiMaxImages,
   }) {
     return AppSettings(
       cancelMode: cancelMode ?? this.cancelMode,
@@ -384,6 +399,9 @@ class AppSettings {
       aiTemperature: aiTemperature ?? this.aiTemperature,
       aiTagLookup: aiTagLookup ?? this.aiTagLookup,
       aiLockFixedPrompt: aiLockFixedPrompt ?? this.aiLockFixedPrompt,
+      aiAutoGenerate: aiAutoGenerate ?? this.aiAutoGenerate,
+      aiMaxImagesEnabled: aiMaxImagesEnabled ?? this.aiMaxImagesEnabled,
+      aiMaxImages: aiMaxImages ?? this.aiMaxImages,
     );
   }
 
@@ -445,6 +463,9 @@ class AppSettings {
         'aiTemperature': aiTemperature,
         'aiTagLookup': aiTagLookup,
         'aiLockFixedPrompt': aiLockFixedPrompt,
+        'aiAutoGenerate': aiAutoGenerate,
+        'aiMaxImagesEnabled': aiMaxImagesEnabled,
+        'aiMaxImages': aiMaxImages,
         'schemaVersion': SettingsStore.schemaVersion,
       };
 
@@ -596,6 +617,13 @@ class AppSettings {
       aiTagLookup: _parseBool(json['aiTagLookup']) ?? defaults.aiTagLookup,
       aiLockFixedPrompt:
           _parseBool(json['aiLockFixedPrompt']) ?? defaults.aiLockFixedPrompt,
+      aiAutoGenerate:
+          _parseBool(json['aiAutoGenerate']) ?? defaults.aiAutoGenerate,
+      aiMaxImagesEnabled: _parseBool(json['aiMaxImagesEnabled']) ??
+          defaults.aiMaxImagesEnabled,
+      aiMaxImages: ((_parseInt(json['aiMaxImages']) ?? defaults.aiMaxImages)
+              .clamp(1, 50))
+          .toInt(),
     );
   }
 

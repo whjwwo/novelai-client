@@ -5133,9 +5133,17 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
         '锁定固定正/负面已开启：用户固定的正面段与当前负面填入时保留不覆盖，'
             '卡片里不要重复或改写它们，只写其余构图与角色部分。',
     ].join('\n');
+    final freeReason = _aiFreeBlockReason;
     Navigator.of(context).push(MaterialPageRoute(
-      builder: (_) =>
-          AiAssistantPage(onApply: _applyAiCard, homeContext: homeContext),
+      builder: (_) => AiAssistantPage(
+        onApply: _applyAiCard,
+        onApplyBatch: _applyAiBatch,
+        homeContext: homeContext,
+        currentWidth: _width,
+        currentHeight: _height,
+        freeEligible: freeReason.isEmpty,
+        freeBlockReason: freeReason,
+      ),
     ));
   }
 
@@ -5144,9 +5152,35 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
   /// 只替换非固定部分），当前负面非空则原样保留、卡片负面不覆盖；
   /// 关闭时卡片是完整一组整组替换，负面/角色为空也清掉旧的防串图。
   /// nl 开关关时正面不带自然语言。生成仍是单张顺序走 _generate。
-  void _applyAiCard(AiPromptCard card, bool generate) {
+  /// AI 自动生图的免费门槛：任一不满足都禁止审核确认，避免偷偷扣费。
+  String get _aiFreeBlockReason {
+    if (!_model.isV5) return '当前不是 V5 模型（${_model.label}）。';
+    if (_steps > 28) return '当前步数 $_steps 超过免费上限 28。';
+    if (_img2img != null) return '当前开了图生图，会扣 Anlas。';
+    if (_activeRefCount > 0) {
+      return '当前开了 $_activeRefCount 张精确参考，每张扣 5 Anlas。';
+    }
+    if (_sub == null) return '还没读到订阅额度，无法确认免费。';
+    if (_sub!.usagePercent <= 0 && _sub!.purchasedPercent <= 0) {
+      return 'V5 额度已用完，继续生成会扣 Anlas。';
+    }
+    return '';
+  }
+
+  /// 填入一张 AI 卡片（含分辨率：只接受免费尺寸，超免费不改并返回提示）。
+  String? _fillAiCard(AiPromptCard card) {
     final lock = _settings.aiLockFixedPrompt;
+    final res = resolveAiResolution(
+      requestedWidth: card.width,
+      requestedHeight: card.height,
+      currentWidth: _width,
+      currentHeight: _height,
+    );
     setState(() {
+      if (res.applied) {
+        _width = res.width;
+        _height = res.height;
+      }
       final fill = card.fillPromptFor(_settings.aiUseNl);
       if (fill.trim().isNotEmpty) {
         if (lock) {
@@ -5166,9 +5200,42 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
       _slotText = '';
       _syncSlotHighlight();
     });
+    if (res.applied) _persistParams();
     _saveIndex();
-    _toast(generate ? '已填入，开始生成' : '已填入提示词');
+    return res.note;
+  }
+
+  void _applyAiCard(AiPromptCard card, bool generate) {
+    final note = _fillAiCard(card);
+    if (note != null) {
+      _toast(note);
+    } else {
+      _toast(generate ? '已填入，开始生成' : '已填入提示词');
+    }
     if (generate) _generate();
+  }
+
+  /// 审核通过的 AI 整批生图：逐卡填入、单张顺序生成（每卡 count 张
+  /// 走 _generate 的顺序批量，卡与卡之间等上一卡全部完成），绝不并发。
+  /// 生成中途取消/失败则停整批，不再继续后面的卡。
+  Future<void> _applyAiBatch(List<AiPromptCard> cards) async {
+    if (_generating || cards.isEmpty) return;
+    final reason = _aiFreeBlockReason;
+    if (reason.isNotEmpty) {
+      _toast('不能免费生成：$reason');
+      return;
+    }
+    final total = aiPlanTotal(cards);
+    _toast('审核通过，顺序生成 $total 张');
+    for (final card in cards) {
+      if (_batchCancel && _generating) break;
+      final note = _fillAiCard(card);
+      if (note != null) _toast(note);
+      final before = _images.length;
+      await _generate(batch: card.count.clamp(1, 50));
+      // 取消或失败（没出满这卡的张数）就停整批，不继续后面的卡。
+      if (_batchCancel || _images.length - before < card.count) break;
+    }
   }
 
   void _openPresets() {

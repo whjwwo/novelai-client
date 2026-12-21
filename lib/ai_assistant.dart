@@ -41,6 +41,10 @@ import 'theme.dart';
 /// 文风/修辞/篇幅等生图无关项，破甲相关条目全部保留。
 /// v0.8.72 预设改回 v0.8.70 全套条目；新增「锁定固定正/负面」开关，
 /// 开启后助手填入保留固定正面段与当前负面，不覆盖。
+/// v0.8.73 AI 助手增强：卡片可带分辨率（只接受免费额度内尺寸，
+/// 超出不改并提示）/张数/自动生图标记；助手设置可管理一次最多
+/// 出图张数（关掉无限制）；AI 提出生图计划先弹审核，用户手动
+/// 确认后才单张顺序生成，绝不未经审核直接出图。
 
 String _s(Object? v) => v is String ? v : (v == null ? '' : '$v');
 double _d(Object? v, double fallback) {
@@ -63,19 +67,53 @@ class AiPromptCard {
   String baseNl;
   String negative;
   List<AiCharacter> characters;
+
+  /// AI 建议的生图分辨率（0=不改当前尺寸）。只接受免费额度内尺寸，
+  /// 超出时填入/生成保留当前尺寸并提示，绝不偷偷扣 Anlas。
+  int width;
+  int height;
+
+  /// 这组要出几张（同一提示词顺序生成，种子各异）。
+  int count;
+
+  /// AI 提出自动生图：为 true 时助手页弹审核，用户确认才生成。
+  bool autoGenerate;
   AiPromptCard({
     this.title = '',
     this.baseTag = '',
     this.baseNl = '',
     this.negative = '',
     this.characters = const [],
+    this.width = 0,
+    this.height = 0,
+    this.count = 1,
+    this.autoGenerate = false,
   });
+
+  bool get hasResolution => width > 0 && height > 0;
+  String get resolutionLabel => hasResolution ? '$width×$height' : '';
+
+  AiPromptCard copyWithCount(int n) => AiPromptCard(
+        title: title,
+        baseTag: baseTag,
+        baseNl: baseNl,
+        negative: negative,
+        characters: characters,
+        width: width,
+        height: height,
+        count: n,
+        autoGenerate: autoGenerate,
+      );
 
   Map<String, dynamic> toJson() => {
         'title': title,
         'baseTag': baseTag,
         'baseNl': baseNl,
         'negative': negative,
+        'width': width,
+        'height': height,
+        'count': count,
+        'autoGenerate': autoGenerate,
         'characters': [
           for (final c in characters)
             {
@@ -89,11 +127,17 @@ class AiPromptCard {
         ],
       };
 
-  factory AiPromptCard.fromJson(Map<dynamic, dynamic> j) => AiPromptCard(
+  factory AiPromptCard.fromJson(Map<dynamic, dynamic> j) {
+    final res = parseAiResolution(j);
+    return AiPromptCard(
         title: _s(j['title']),
         baseTag: _s(j['baseTag'] ?? j['tag']),
         baseNl: _s(j['baseNl'] ?? j['nl']),
         negative: _s(j['negative'] ?? j['uc']),
+        width: res.$1,
+        height: res.$2,
+        count: parseAiCount(j),
+        autoGenerate: j['autoGenerate'] == true || j['generate'] == true,
         characters: [
           for (final c
               in (j['characters'] is List ? j['characters'] as List : const []))
@@ -108,6 +152,7 @@ class AiPromptCard {
               )
         ],
       );
+  }
 
   bool get isEmpty =>
       baseTag.trim().isEmpty &&
@@ -146,6 +191,8 @@ class AiPromptCard {
               '${characterText(c, useNl)}'
               '${c.uc.trim().isEmpty ? '' : '\n  负面: ${c.uc.trim()}'}',
         if (negative.trim().isNotEmpty) '负面: ${negative.trim()}',
+        if (hasResolution) '分辨率: $resolutionLabel',
+        if (count > 1) '张数: $count',
       ].join('\n');
 }
 
@@ -159,6 +206,121 @@ String resolveAiNegative({
 }) {
   if (lockFixed && current.trim().isNotEmpty) return current;
   return incoming.trim();
+}
+
+/// 免费额度内像素上限（与主页 SizeOption.inQuota 同一口径）。
+const kAiFreeMaxPixels = 1100000;
+
+/// AI 可选的免费分辨率示例（系统提示词与审核页共用）。
+const kAiFreeResolutions = [
+  (832, 1216),
+  (1216, 832),
+  (1024, 1024),
+  (768, 1344),
+  (1344, 768),
+  (896, 1152),
+  (1152, 896),
+];
+
+/// 是否免费额度内尺寸：64 的倍数、单边 256–1536、总像素不超上限。
+bool isAiFreeResolution(int width, int height) =>
+    width >= 256 &&
+    height >= 256 &&
+    width <= 1536 &&
+    height <= 1536 &&
+    width % 64 == 0 &&
+    height % 64 == 0 &&
+    width * height <= kAiFreeMaxPixels;
+
+/// 解析卡片分辨率：width/height 字段，或 resolution/size 的 "832x1216"。
+(int, int) parseAiResolution(Map<dynamic, dynamic> j) {
+  int asInt(Object? v) =>
+      v is num ? v.toInt() : (int.tryParse(_s(v).trim()) ?? 0);
+  var w = asInt(j['width'] ?? j['w']);
+  var h = asInt(j['height'] ?? j['h']);
+  if (w <= 0 || h <= 0) {
+    final m = RegExp(r'(\d{3,4})\s*[x×*]\s*(\d{3,4})')
+        .firstMatch(_s(j['resolution'] ?? j['size']));
+    if (m != null) {
+      w = int.parse(m.group(1)!);
+      h = int.parse(m.group(2)!);
+    }
+  }
+  if (w <= 0 || h <= 0) return (0, 0);
+  return (w, h);
+}
+
+/// 解析卡片张数：count/images/quantity，夹在 1–50。
+int parseAiCount(Map<dynamic, dynamic> j) {
+  final v = j['count'] ?? j['images'] ?? j['quantity'];
+  final n = v is num ? v.toInt() : (int.tryParse(_s(v).trim()) ?? 1);
+  return n.clamp(1, 50);
+}
+
+/// AI 分辨率落点：没给尺寸保持当前；给了且免费才改；
+/// 超免费/不合规不改并给出提示原因，绝不偷偷扣 Anlas。
+({int width, int height, bool applied, String? note}) resolveAiResolution({
+  required int requestedWidth,
+  required int requestedHeight,
+  required int currentWidth,
+  required int currentHeight,
+}) {
+  if (requestedWidth <= 0 || requestedHeight <= 0) {
+    return (
+      width: currentWidth,
+      height: currentHeight,
+      applied: false,
+      note: null
+    );
+  }
+  if (isAiFreeResolution(requestedWidth, requestedHeight)) {
+    return (
+      width: requestedWidth,
+      height: requestedHeight,
+      applied: requestedWidth != currentWidth ||
+          requestedHeight != currentHeight,
+      note: null
+    );
+  }
+  return (
+    width: currentWidth,
+    height: currentHeight,
+    applied: false,
+    note: 'AI 建议的 $requestedWidth×$requestedHeight 超出免费额度，'
+        '已保留当前 $currentWidth×$currentHeight 不改',
+  );
+}
+
+/// 一批卡片总张数。
+int aiPlanTotal(List<AiPromptCard> cards) =>
+    cards.fold(0, (sum, c) => sum + c.count.clamp(1, 50));
+
+/// 按「一次最多张数」截断计划：开关关掉原样返回（无限制）；
+/// 开启时按顺序保留，超出部分截掉并报告截掉几张。
+({List<AiPromptCard> cards, int dropped}) capAiPlan(
+  List<AiPromptCard> cards, {
+  required bool limitEnabled,
+  required int maxImages,
+}) {
+  if (!limitEnabled) return (cards: cards, dropped: 0);
+  final cap = maxImages.clamp(1, 50);
+  final out = <AiPromptCard>[];
+  var left = cap;
+  var dropped = 0;
+  for (final c in cards) {
+    final n = c.count.clamp(1, 50);
+    if (left <= 0) {
+      dropped += n;
+    } else if (n <= left) {
+      out.add(c);
+      left -= n;
+    } else {
+      out.add(c.copyWithCount(left));
+      dropped += n - left;
+      left = 0;
+    }
+  }
+  return (cards: out, dropped: dropped);
 }
 
 class AiMessage {
@@ -352,6 +514,17 @@ List<String> jsonObjectCandidates(String text) {
         in (obj['tagQueries'] is List ? obj['tagQueries'] as List : const []))
       if (_s(q).trim().isNotEmpty) _s(q).trim(),
   ].take(6).toList();
+  // 顶层 generate/autoGenerate 表示整批自动生图，继承到每张卡片；
+  // 顶层分辨率/张数只在卡片没写时补。
+  final topAuto = obj['autoGenerate'] == true || obj['generate'] == true;
+  final topRes = parseAiResolution(obj);
+  for (final c in cards) {
+    if (topAuto) c.autoGenerate = true;
+    if (!c.hasResolution && topRes.$1 > 0) {
+      c.width = topRes.$1;
+      c.height = topRes.$2;
+    }
+  }
   cards.removeWhere((c) => c.isEmpty);
   if (cards.length > 6) cards.removeRange(6, cards.length);
   return (
@@ -574,13 +747,21 @@ String humanizeAiError(Object e) {
 String aiSystemPrompt(
     {required bool useNl,
     List<AiRule> rules = const [],
-    bool tagLookup = false}) {
+    bool tagLookup = false,
+    bool autoGenerate = true,
+    bool maxImagesEnabled = true,
+    int maxImages = 4}) {
   final enabled = [
     for (final r in rules)
       if (r.enabled && r.content.trim().isNotEmpty) r
   ];
   if (enabled.isEmpty) {
-    return aiCoreSystemPrompt(useNl: useNl, tagLookup: tagLookup);
+    return aiCoreSystemPrompt(
+        useNl: useNl,
+        tagLookup: tagLookup,
+        autoGenerate: autoGenerate,
+        maxImagesEnabled: maxImagesEnabled,
+        maxImages: maxImages);
   }
   final buf = StringBuffer()
     ..writeln('你是水苍玉的 NovelAI 提示词助手。用户用中文描述想要的画面，'
@@ -608,12 +789,17 @@ String aiSystemPrompt(
     ..writeln('{"reply":"给用户的中文简短说明（选了什么构图/表情/为什么）",'
         '"prompts":[{"title":"这组的名字","baseTag":"Base 英文 tag 串",'
         '"baseNl":"${useNl ? 'Base 英文自然语言' : ''}",'
-        '"negative":"负面 tag 串","characters":[{"name":"角色名",'
+        '"negative":"负面 tag 串","width":832,"height":1216,"count":1,'
+        '"autoGenerate":false,"characters":[{"name":"角色名",'
         '"tag":"角色英文 tag 串","nl":"${useNl ? '角色英文自然语言' : ''}",'
         '"uc":"该角色负面，可空","x":0.5,"y":0.5}]}]}')
     ..writeln('用户只闲聊或问问题时 prompts 给空数组，reply 正常回答。'
         '用户要多组就给多组（默认 1 组，要几组给几组，最多 4 组）。'
-        '不要在 tag 里加画师名和质量词，除非用户明确要求。');
+        '不要在 tag 里加画师名和质量词，除非用户明确要求。')
+    ..writeln(aiGenerateContract(
+        autoGenerate: autoGenerate,
+        maxImagesEnabled: maxImagesEnabled,
+        maxImages: maxImages));
   if (tagLookup) {
     buf.writeln(kTagLookupContract);
   }
@@ -621,7 +807,13 @@ String aiSystemPrompt(
 }
 
 /// 精简核心：两套规则的可执行提炼，一条规则都没启用时的回退。
-String aiCoreSystemPrompt({required bool useNl, bool tagLookup = false}) => '''
+String aiCoreSystemPrompt(
+        {required bool useNl,
+        bool tagLookup = false,
+        bool autoGenerate = true,
+        bool maxImagesEnabled = true,
+        int maxImages = 4}) =>
+    '''
 你是水苍玉的 NovelAI 提示词助手。用户用中文描述想要的画面，你按下面两套规则产出可直接生图的提示词：NAI 规范改进版（规则 1–32）与思维链改进版。
 
 先在心里过一遍：事实与状态账本（角色永久事实/临时状态/单帧表情分开，临时状态不无故恢复默认）；角色清点（谁在场、原创还是同人、体型档位逐部位）；构图与镜头（景别含核心接触点、视角与视线一致）；强度档位（表情栈随强度只升不降）。每个判断一次定死，不自问自答、不预写 tag 串。想完再输出。
@@ -641,10 +833,38 @@ String aiCoreSystemPrompt({required bool useNl, bool tagLookup = false}) => '''
 ${useNl ? '- nl：Base 与每位角色各一段英文自然语言，与 tag 不冲突；极端比例用具体可量化的比例锚点按人定制，不套模板句；颜色特殊的乳晕/唇色等 tag 表达不了的细节放 nl。' : '- 本次只要 tag，baseNl 与 nl 给空串。'}
 
 只输出一个 JSON 对象，不要代码围栏外的任何文字：
-{"reply":"给用户的中文简短说明（选了什么构图/表情/为什么）","prompts":[{"title":"这组的名字","baseTag":"Base 英文 tag 串","baseNl":"${useNl ? 'Base 英文自然语言' : ''}","negative":"负面 tag 串","characters":[{"name":"角色名","tag":"角色英文 tag 串","nl":"${useNl ? '角色英文自然语言' : ''}","uc":"该角色负面，可空","x":0.5,"y":0.5}]}]}
+{"reply":"给用户的中文简短说明（选了什么构图/表情/为什么）","prompts":[{"title":"这组的名字","baseTag":"Base 英文 tag 串","baseNl":"${useNl ? 'Base 英文自然语言' : ''}","negative":"负面 tag 串","width":832,"height":1216,"count":1,"autoGenerate":false,"characters":[{"name":"角色名","tag":"角色英文 tag 串","nl":"${useNl ? '角色英文自然语言' : ''}","uc":"该角色负面，可空","x":0.5,"y":0.5}]}]}
 用户只闲聊或问问题时 prompts 给空数组，reply 正常回答。用户要多组就给多组（默认 1 组，要几组给几组，最多 4 组）。不要在 tag 里加画师名和质量词，除非用户明确要求。
+${aiGenerateContract(autoGenerate: autoGenerate, maxImagesEnabled: maxImagesEnabled, maxImages: maxImages)}
 ${tagLookup ? kTagLookupContract : ''}
 ''';
+
+/// 分辨率/张数/自动生图合同（规则版与精简核心共用，系统提示词末尾注入，
+/// 不依赖用户是否启用内置规则，旧规则也不会把这部分盖掉）。
+String aiGenerateContract({
+  required bool autoGenerate,
+  required bool maxImagesEnabled,
+  required int maxImages,
+}) {
+  final sizes =
+      kAiFreeResolutions.map((r) => '${r.$1}×${r.$2}').join('、');
+  final cap = maxImagesEnabled
+      ? '用户设置了一次最多出 $maxImages 张（所有卡片 count 合计），'
+          '你的计划合计不要超过这个数。'
+      : '用户关闭了一次张数上限，但仍按他明确要的张数给，不要自作主张多出。';
+  final auto = autoGenerate
+      ? '只有用户明确说要生图/出图/直接生成/自动生成时，才把对应卡片 '
+          'autoGenerate 设为 true；他只是要提示词时一律 false。'
+          'autoGenerate=true 不会立刻出图，App 会先弹审核清单，'
+          '用户手动确认后才单张顺序生成，所以 reply 里要说清计划出几张、什么尺寸。'
+      : '用户关闭了 AI 自动生图，所有卡片 autoGenerate 一律 false，只给提示词。';
+  return '【分辨率/张数/自动生图】每张卡片可带 width/height/count/autoGenerate。'
+      '分辨率只能用免费额度内尺寸（64 的倍数、总像素 ≤110 万），推荐：$sizes；'
+      '竖构图默认 832×1216、横构图 1216×832、方图 1024×1024。'
+      '禁止给 832×1536、1024×1536 等超免费尺寸，App 会拒绝改尺寸并提示用户。'
+      '用户没提尺寸且构图方向没变时可省略 width/height（保持当前尺寸）。'
+      'count 是这组出几张（默认 1，用户要几张给几张）。$cap$auto';
+}
 
 /// 标签词库调用合同：模型不确定某个 tag 是否真实存在/怎么写时，
 /// 先输出 tagQueries 查词，App 查本地词库后把结果回喂，模型再出卡片。
@@ -993,8 +1213,8 @@ const kBuiltinClientGuide = '''
 
 客户端已有、你不要重复负责的：
 - 画师串与质量词由用户在固定标签/画师托盘里管理，卡片里不要加 artist: 和 masterpiece 等质量词，除非用户明确点名要。
-- 尺寸、步数、CFG、采样器、种子是面板参数，不写进任何 tag，也不要在 reply 里指挥用户改参数，除非他问。
-- 填入方式有两种：「填入提示词」只填不生成，「填入并生成」填完直接单张生成。卡片填入是完整替换正面/负面/角色栏，所以每组卡片必须自包含完整，不要写「同上」或只给改动部分；改上一组时也输出完整新卡片。
+- 步数、CFG、采样器、种子是面板参数，不写进任何 tag。分辨率例外：卡片可带 width/height 改生图尺寸，但只能用免费额度内尺寸（832×1216、1216×832、1024×1024 等总像素≤110万），超免费会被 App 拒绝；count 写这组出几张。
+- 填入方式：「填入提示词」只填不生成，「填入并生成」填完直接单张生成；用户明确要你自动生图时卡片 autoGenerate=true，App 先弹审核清单，用户手动确认后才单张顺序生成，未经审核绝不出图。卡片填入是完整替换正面/负面/角色栏，所以每组卡片必须自包含完整，不要写「同上」或只给改动部分；改上一组时也输出完整新卡片。
 - nl 开关由用户控制：给了 nl 就与 tag 分工（tag 管可枚举特征，nl 管空间关系、特殊颜色、比例锚点），关了就只给 tag。
 - 用户主页当前提示词会随消息附带，他说「改当前这组」时以它为底，只改点名部分，身份锁原样保留。
 - 钉住设定每轮都会带上，里面的角色档案/固定串是长期事实，不要每轮重新发明，也不要把钉住内容整段抄进卡片，只取本帧需要的。
@@ -1226,6 +1446,9 @@ class AiChatStore {
 }
 
 typedef AiApplyCallback = void Function(AiPromptCard card, bool generate);
+
+/// 审核通过后的整批生成：主页逐卡填入、单张顺序生成。
+typedef AiBatchApplyCallback = void Function(List<AiPromptCard> cards);
 
 /// 提示词规则管理页：查看/启用停用/编辑/新增/复制/删除/恢复原文。
 /// 改动直接写回 store 并持久化，返回时助手页刷新 token 胶囊。
@@ -1799,6 +2022,96 @@ class _AiAssistantSettingsPageState extends State<AiAssistantSettingsPage> {
               },
             ),
           ]),
+          _sectionTitle('生图'),
+          _card([
+            SwitchListTile(
+              secondary: Container(
+                width: 36,
+                height: 36,
+                decoration: BoxDecoration(
+                  color: AppColors.blue.withOpacity(0.10),
+                  borderRadius: BorderRadius.circular(10),
+                ),
+                child: Icon(Icons.auto_awesome_outlined,
+                    size: 19, color: AppColors.blue),
+              ),
+              title: Text('AI 自动帮忙生图',
+                  style: TextStyle(fontSize: 15, color: AppColors.ink)),
+              subtitle: Text(
+                '你明确让助手生图时，他给出计划后先弹审核清单，'
+                '你手动确认才单张顺序生成；关掉则助手只给提示词。'
+                '分辨率只改免费额度内尺寸，超免费不改并提示。',
+                style:
+                    TextStyle(fontSize: 12, height: 1.4, color: AppColors.ink2),
+              ),
+              value: _settings.aiAutoGenerate,
+              activeThumbColor: AppColors.blue,
+              onChanged: (v) {
+                _settings.aiAutoGenerate = v;
+                _saveSettings();
+              },
+            ),
+            Divider(height: 1, indent: 68, color: AppColors.separator),
+            SwitchListTile(
+              secondary: Container(
+                width: 36,
+                height: 36,
+                decoration: BoxDecoration(
+                  color: AppColors.blue.withOpacity(0.10),
+                  borderRadius: BorderRadius.circular(10),
+                ),
+                child: Icon(Icons.filter_none_outlined,
+                    size: 19, color: AppColors.blue),
+              ),
+              title: Text('限制 AI 一次最多出图',
+                  style: TextStyle(fontSize: 15, color: AppColors.ink)),
+              subtitle: Text(
+                _settings.aiMaxImagesEnabled
+                    ? '一次最多 ${_settings.aiMaxImages} 张（所有卡片合计），超出截断并在审核时提示。'
+                    : '已关闭上限，AI 一次出多少张不限制（仍要你审核确认）。',
+                style:
+                    TextStyle(fontSize: 12, height: 1.4, color: AppColors.ink2),
+              ),
+              value: _settings.aiMaxImagesEnabled,
+              activeThumbColor: AppColors.blue,
+              onChanged: (v) {
+                _settings.aiMaxImagesEnabled = v;
+                _saveSettings();
+              },
+            ),
+            if (_settings.aiMaxImagesEnabled)
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 2, 16, 12),
+                child: Row(children: [
+                  Text('最多张数',
+                      style:
+                          TextStyle(fontSize: 13, color: AppColors.ink2)),
+                  Expanded(
+                    child: Slider(
+                      value: _settings.aiMaxImages.toDouble(),
+                      min: 1,
+                      max: 20,
+                      divisions: 19,
+                      label: '${_settings.aiMaxImages} 张',
+                      activeColor: AppColors.blue,
+                      onChanged: (v) {
+                        _settings.aiMaxImages = v.round();
+                        _saveSettings();
+                      },
+                    ),
+                  ),
+                  SizedBox(
+                    width: 52,
+                    child: Text('${_settings.aiMaxImages} 张',
+                        textAlign: TextAlign.end,
+                        style: TextStyle(
+                            fontSize: 14,
+                            fontWeight: FontWeight.w600,
+                            color: AppColors.ink)),
+                  ),
+                ]),
+              ),
+          ]),
           _sectionTitle('标签词库'),
           _card([
             SwitchListTile(
@@ -1914,10 +2227,29 @@ class _AiAssistantSettingsPageState extends State<AiAssistantSettingsPage> {
 class AiAssistantPage extends StatefulWidget {
   final AiApplyCallback onApply;
 
+  /// 审核通过整批生成（为空时退回逐卡 onApply 生成）。
+  final AiBatchApplyCallback? onApplyBatch;
+
   /// 主页当前提示词/参数摘要，让助手能「改当前这组」。
   final String homeContext;
+
+  /// 主页当前生图尺寸（审核页判断 AI 分辨率是否免费/是否改动）。
+  final int currentWidth;
+  final int currentHeight;
+
+  /// 当前参数是否满足免费生成（V5/步数/图生图/精确参考/额度），
+  /// 不满足时审核页明示原因并禁止确认自动生图。
+  final bool freeEligible;
+  final String freeBlockReason;
   const AiAssistantPage(
-      {super.key, required this.onApply, this.homeContext = ''});
+      {super.key,
+      required this.onApply,
+      this.onApplyBatch,
+      this.homeContext = '',
+      this.currentWidth = 832,
+      this.currentHeight = 1216,
+      this.freeEligible = true,
+      this.freeBlockReason = ''});
   @override
   State<AiAssistantPage> createState() => _AiAssistantPageState();
 }
@@ -2047,7 +2379,10 @@ class _AiAssistantPageState extends State<AiAssistantPage> {
           'content': aiSystemPrompt(
               useNl: _settings.aiUseNl,
               rules: _store.rules,
-              tagLookup: _settings.aiTagLookup)
+              tagLookup: _settings.aiTagLookup,
+              autoGenerate: _settings.aiAutoGenerate,
+              maxImagesEnabled: _settings.aiMaxImagesEnabled,
+              maxImages: _settings.aiMaxImages)
         },
         ...presetMessages.pre,
         if (conv.pinned.trim().isNotEmpty)
@@ -2114,6 +2449,15 @@ class _AiAssistantPageState extends State<AiAssistantPage> {
         _busy = false;
         _streaming = '';
       });
+      _store.save();
+      // AI 提出自动生图：先弹审核，用户手动确认才生成，绝不直接出图。
+      final autoCards = [
+        for (final c in parsed.cards)
+          if (c.autoGenerate) c
+      ];
+      if (_settings.aiAutoGenerate && autoCards.isNotEmpty && mounted) {
+        await _reviewAutoGenerate(autoCards);
+      }
     } on AiCancelled {
       if (!mounted) return;
       setState(() {
@@ -2135,6 +2479,224 @@ class _AiAssistantPageState extends State<AiAssistantPage> {
     }
     _store.save();
     _jumpBottom();
+  }
+
+  /// 自动生图审核：逐组列出标题/分辨率（免费校验）/张数，
+  /// 可勾选、改张数；超一次上限截断提示；当前参数不免费时禁止确认。
+  /// 用户点「审核通过」才回调主页单张顺序生成，取消则只留卡片。
+  Future<void> _reviewAutoGenerate(List<AiPromptCard> proposed) async {
+    final capped = capAiPlan(proposed,
+        limitEnabled: _settings.aiMaxImagesEnabled,
+        maxImages: _settings.aiMaxImages);
+    final plan = [for (final c in capped.cards) c.copyWithCount(c.count)];
+    final selected = [for (final _ in plan) true];
+    final approved = await showModalBottomSheet<bool>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: AppColors.cardSolid,
+      shape: const RoundedRectangleBorder(
+          borderRadius: BorderRadius.vertical(top: Radius.circular(22))),
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setSheet) {
+          final chosen = [
+            for (var i = 0; i < plan.length; i++)
+              if (selected[i]) plan[i]
+          ];
+          final total = aiPlanTotal(chosen);
+          final overCap = _settings.aiMaxImagesEnabled &&
+              total > _settings.aiMaxImages;
+          return SafeArea(
+            child: ConstrainedBox(
+              constraints:
+                  BoxConstraints(maxHeight: MediaQuery.of(ctx).size.height * 0.85),
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(20, 16, 20, 16),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text('审核 AI 生图计划',
+                        style: TextStyle(
+                            fontSize: 18,
+                            fontWeight: FontWeight.w700,
+                            color: AppColors.ink)),
+                    const SizedBox(height: 6),
+                    Text(
+                      '确认后单张顺序生成（不并发）。分辨率只用免费额度内尺寸，'
+                      '超免费的保持当前 ${widget.currentWidth}×${widget.currentHeight} 不改。',
+                      style: TextStyle(fontSize: 12.5, color: AppColors.ink2),
+                    ),
+                    if (capped.dropped > 0)
+                      Padding(
+                        padding: const EdgeInsets.only(top: 8),
+                        child: Text(
+                          'AI 原计划 ${aiPlanTotal(proposed)} 张，超过一次上限 '
+                          '${_settings.aiMaxImages} 张，已截掉 ${capped.dropped} 张'
+                          '（上限在助手设置里改，关掉则无限制）。',
+                          style: TextStyle(
+                              fontSize: 12.5, color: AppColors.orange),
+                        ),
+                      ),
+                    if (!widget.freeEligible)
+                      Padding(
+                        padding: const EdgeInsets.only(top: 8),
+                        child: Text(
+                          '当前参数不能免费生成：${widget.freeBlockReason}'
+                          '先回主页调整，或只填入提示词手动生成。',
+                          style:
+                              TextStyle(fontSize: 12.5, color: AppColors.red),
+                        ),
+                      ),
+                    const SizedBox(height: 10),
+                    Flexible(
+                      child: ListView.builder(
+                        shrinkWrap: true,
+                        itemCount: plan.length,
+                        itemBuilder: (_, i) {
+                          final c = plan[i];
+                          final res = resolveAiResolution(
+                            requestedWidth: c.width,
+                            requestedHeight: c.height,
+                            currentWidth: widget.currentWidth,
+                            currentHeight: widget.currentHeight,
+                          );
+                          return Container(
+                            margin: const EdgeInsets.only(bottom: 10),
+                            padding: const EdgeInsets.fromLTRB(8, 8, 12, 8),
+                            decoration: BoxDecoration(
+                              color: AppColors.fill,
+                              borderRadius: BorderRadius.circular(14),
+                              border: Border.all(color: AppColors.line),
+                            ),
+                            child: Row(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Checkbox(
+                                  value: selected[i],
+                                  activeColor: AppColors.blue,
+                                  onChanged: (v) =>
+                                      setSheet(() => selected[i] = v ?? false),
+                                ),
+                                Expanded(
+                                  child: Column(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
+                                    children: [
+                                      Text(
+                                          c.title.isEmpty
+                                              ? '提示词 ${i + 1}'
+                                              : c.title,
+                                          style: TextStyle(
+                                              fontSize: 14,
+                                              fontWeight: FontWeight.w600,
+                                              color: AppColors.ink)),
+                                      const SizedBox(height: 3),
+                                      Text(
+                                        '${res.width}×${res.height}'
+                                        '${c.hasResolution && res.note == null ? '（AI 改尺寸 · 免费额度内）' : '（当前尺寸）'}'
+                                        '${c.characters.isEmpty ? '' : ' · 角色 ${c.characters.length} 栏'}',
+                                        style: TextStyle(
+                                            fontSize: 12,
+                                            color: AppColors.ink2),
+                                      ),
+                                      if (res.note != null)
+                                        Text(res.note!,
+                                            style: TextStyle(
+                                                fontSize: 12,
+                                                color: AppColors.orange)),
+                                      Text(c.fillPromptFor(_settings.aiUseNl),
+                                          maxLines: 2,
+                                          overflow: TextOverflow.ellipsis,
+                                          style: TextStyle(
+                                              fontSize: 12,
+                                              color: AppColors.ink3)),
+                                    ],
+                                  ),
+                                ),
+                                Row(mainAxisSize: MainAxisSize.min, children: [
+                                  IconButton(
+                                    icon: const Icon(Icons.remove, size: 18),
+                                    visualDensity: VisualDensity.compact,
+                                    onPressed: c.count <= 1
+                                        ? null
+                                        : () => setSheet(() => c.count--),
+                                  ),
+                                  Text('${c.count} 张',
+                                      style: TextStyle(
+                                          fontSize: 13,
+                                          fontWeight: FontWeight.w600,
+                                          color: AppColors.ink)),
+                                  IconButton(
+                                    icon: const Icon(Icons.add, size: 18),
+                                    visualDensity: VisualDensity.compact,
+                                    onPressed: c.count >= 50
+                                        ? null
+                                        : () => setSheet(() => c.count++),
+                                  ),
+                                ]),
+                              ],
+                            ),
+                          );
+                        },
+                      ),
+                    ),
+                    const SizedBox(height: 6),
+                    Text(
+                      '合计 $total 张'
+                      '${_settings.aiMaxImagesEnabled ? ' / 一次上限 ${_settings.aiMaxImages} 张' : '（无上限）'}'
+                      '${overCap ? ' · 超过上限，请减少张数或取消勾选' : ''}',
+                      style: TextStyle(
+                          fontSize: 13,
+                          fontWeight: FontWeight.w600,
+                          color: overCap ? AppColors.red : AppColors.ink),
+                    ),
+                    const SizedBox(height: 12),
+                    Row(children: [
+                      Expanded(
+                        child: OutlinedButton(
+                          onPressed: () => Navigator.pop(ctx, false),
+                          child: const Text('取消，只留卡片'),
+                        ),
+                      ),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: FilledButton(
+                          style: FilledButton.styleFrom(
+                              backgroundColor: AppColors.blue),
+                          onPressed: (total == 0 ||
+                                  overCap ||
+                                  !widget.freeEligible)
+                              ? null
+                              : () {
+                                  // 把审核后的勾选/张数写回 plan 供外层取用。
+                                  for (var i = 0; i < plan.length; i++) {
+                                    if (!selected[i]) plan[i].count = 0;
+                                  }
+                                  Navigator.pop(ctx, true);
+                                },
+                          child: Text('审核通过，顺序生成 $total 张'),
+                        ),
+                      ),
+                    ]),
+                  ],
+                ),
+              ),
+            ),
+          );
+        },
+      ),
+    );
+    if (approved != true || !mounted) return;
+    final chosen = [for (final c in plan) if (c.count > 0) c];
+    if (chosen.isEmpty) return;
+    if (widget.onApplyBatch != null) {
+      widget.onApplyBatch!(chosen);
+    } else {
+      for (final c in chosen) {
+        widget.onApply(c, true);
+      }
+    }
+    if (mounted) Navigator.pop(context);
   }
 
   /// 重试/重新生成：去掉尾部错误提示，用最后一条用户消息再发一轮
@@ -2214,7 +2776,10 @@ class _AiAssistantPageState extends State<AiAssistantPage> {
     final system = estimateTokens(aiSystemPrompt(
         useNl: _settings.aiUseNl,
         rules: _store.rules,
-        tagLookup: _settings.aiTagLookup));
+        tagLookup: _settings.aiTagLookup,
+        autoGenerate: _settings.aiAutoGenerate,
+        maxImagesEnabled: _settings.aiMaxImagesEnabled,
+        maxImages: _settings.aiMaxImages));
     final preset = estimateTokens(
         buildAiTavernMessages(_tavern.active, useNl: _settings.aiUseNl)
             .pre
@@ -3006,6 +3571,11 @@ class _AiAssistantPageState extends State<AiAssistantPage> {
     final baseC = TextEditingController(text: card.baseTag);
     final baseNlC = TextEditingController(text: card.baseNl);
     final negC = TextEditingController(text: card.negative);
+    final widthC =
+        TextEditingController(text: card.width > 0 ? '${card.width}' : '');
+    final heightC =
+        TextEditingController(text: card.height > 0 ? '${card.height}' : '');
+    final countC = TextEditingController(text: '${card.count}');
     final charCs = [
       for (final c in card.characters)
         (
@@ -3052,6 +3622,16 @@ class _AiAssistantPageState extends State<AiAssistantPage> {
                   field(baseC, 'Base 正面 tag'),
                   if (_settings.aiUseNl) field(baseNlC, 'Base 自然语言'),
                   field(negC, '负面'),
+                  Row(children: [
+                    Expanded(child: field(widthC, '宽（空=不改）', lines: 1)),
+                    const SizedBox(width: 10),
+                    Expanded(child: field(heightC, '高（空=不改）', lines: 1)),
+                    const SizedBox(width: 10),
+                    Expanded(child: field(countC, '张数', lines: 1)),
+                  ]),
+                  Text('分辨率只接受免费额度内尺寸（如 832×1216），超免费填入时不改并提示。',
+                      style: TextStyle(fontSize: 12, color: AppColors.ink3)),
+                  const SizedBox(height: 10),
                   for (var i = 0; i < charCs.length; i++) ...[
                     Text('角色 ${i + 1}',
                         style: TextStyle(
@@ -3074,6 +3654,16 @@ class _AiAssistantPageState extends State<AiAssistantPage> {
                           card.baseTag = baseC.text.trim();
                           card.baseNl = baseNlC.text.trim();
                           card.negative = negC.text.trim();
+                          card.width = int.tryParse(widthC.text.trim()) ?? 0;
+                          card.height =
+                              int.tryParse(heightC.text.trim()) ?? 0;
+                          if (card.width <= 0 || card.height <= 0) {
+                            card.width = 0;
+                            card.height = 0;
+                          }
+                          card.count =
+                              (int.tryParse(countC.text.trim()) ?? 1)
+                                  .clamp(1, 50);
                           card.characters = [
                             for (final c in charCs)
                               (
@@ -3146,6 +3736,13 @@ class _AiAssistantPageState extends State<AiAssistantPage> {
                 (card.baseNl.trim().isNotEmpty ||
                     card.characters.any((c) => c.nl.trim().isNotEmpty)))
               _capsule('含 nl', () {}),
+            if (card.hasResolution)
+              _capsule(
+                  '${card.resolutionLabel}'
+                  '${isAiFreeResolution(card.width, card.height) ? ' · 免费' : ' · 超免费不改'}',
+                  () {}),
+            if (card.count > 1) _capsule('${card.count} 张', () {}),
+            if (card.autoGenerate) _capsule('AI 生图 · 需审核', () {}),
           ]),
         ),
         _section('正面 · Base', card.fillPromptFor(useNl), AppColors.blue),
@@ -3174,10 +3771,16 @@ class _AiAssistantPageState extends State<AiAssistantPage> {
             child: FilledButton(
               style: FilledButton.styleFrom(backgroundColor: AppColors.blue),
               onPressed: () {
-                widget.onApply(card, true);
-                Navigator.pop(context);
+                if (card.autoGenerate && _settings.aiAutoGenerate) {
+                  _reviewAutoGenerate([card]);
+                } else {
+                  widget.onApply(card, true);
+                  Navigator.pop(context);
+                }
               },
-              child: const Text('填入并生成'),
+              child: Text(card.autoGenerate && _settings.aiAutoGenerate
+                  ? '审核后生成'
+                  : '填入并生成'),
             ),
           ),
         ]),

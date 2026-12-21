@@ -1,6 +1,7 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:novelai_client/ai_assistant.dart';
 import 'package:novelai_client/ai_tavern_preset.dart';
+import 'package:novelai_client/app_settings.dart';
 import 'package:novelai_client/tags.dart';
 
 void main() {
@@ -337,5 +338,99 @@ void main() {
     expect(back.topP, 0.8);
     expect(back.maxTokens, 4096);
     expect(back.entries.length, preset.entries.length);
+  });
+
+  test('AI 分辨率只接受免费尺寸，超免费不改', () {
+    expect(isAiFreeResolution(832, 1216), isTrue);
+    expect(isAiFreeResolution(1216, 832), isTrue);
+    expect(isAiFreeResolution(1024, 1024), isTrue);
+    expect(isAiFreeResolution(832, 1536), isFalse);
+    expect(isAiFreeResolution(1024, 1536), isFalse);
+    expect(isAiFreeResolution(800, 1200), isFalse); // 非 64 倍数
+    final ok = resolveAiResolution(
+        requestedWidth: 1216,
+        requestedHeight: 832,
+        currentWidth: 832,
+        currentHeight: 1216);
+    expect(ok.applied, isTrue);
+    expect((ok.width, ok.height), (1216, 832));
+    final over = resolveAiResolution(
+        requestedWidth: 1024,
+        requestedHeight: 1536,
+        currentWidth: 832,
+        currentHeight: 1216);
+    expect(over.applied, isFalse);
+    expect((over.width, over.height), (832, 1216));
+    expect(over.note, contains('超出免费额度'));
+    final none = resolveAiResolution(
+        requestedWidth: 0,
+        requestedHeight: 0,
+        currentWidth: 832,
+        currentHeight: 1216);
+    expect(none.applied, isFalse);
+    expect(none.note, isNull);
+  });
+
+  test('卡片解析分辨率/张数/自动生图与顶层继承', () {
+    final r = parseAiReply(
+        '{"reply":"好","autoGenerate":true,"prompts":['
+        '{"title":"A","baseTag":"1girl","resolution":"1216x832","count":3},'
+        '{"title":"B","baseTag":"1girl","width":832,"height":1216,"images":2}]}');
+    expect(r.cards.length, 2);
+    expect(r.cards[0].width, 1216);
+    expect(r.cards[0].height, 832);
+    expect(r.cards[0].count, 3);
+    expect(r.cards.every((c) => c.autoGenerate), isTrue);
+    expect(aiPlanTotal(r.cards), 5);
+    final back = AiPromptCard.fromJson(r.cards[0].toJson());
+    expect(back.count, 3);
+    expect(back.autoGenerate, isTrue);
+    expect(back.width, 1216);
+  });
+
+  test('一次最多张数截断，关闭无限制', () {
+    final cards = [
+      AiPromptCard(title: 'A', baseTag: '1girl', count: 3),
+      AiPromptCard(title: 'B', baseTag: '1girl', count: 3),
+    ];
+    final capped = capAiPlan(cards, limitEnabled: true, maxImages: 4);
+    expect(aiPlanTotal(capped.cards), 4);
+    expect(capped.dropped, 2);
+    expect(capped.cards.last.count, 1);
+    final unlimited = capAiPlan(cards, limitEnabled: false, maxImages: 4);
+    expect(aiPlanTotal(unlimited.cards), 6);
+    expect(unlimited.dropped, 0);
+  });
+
+  test('生图设置默认值与往返不回退', () {
+    final d = AppSettings();
+    expect(d.aiAutoGenerate, isTrue);
+    expect(d.aiMaxImagesEnabled, isTrue);
+    expect(d.aiMaxImages, 4);
+    final back = AppSettings.fromJson(
+        AppSettings(aiAutoGenerate: false, aiMaxImagesEnabled: false, aiMaxImages: 9)
+            .toJson());
+    expect(back.aiAutoGenerate, isFalse);
+    expect(back.aiMaxImagesEnabled, isFalse);
+    expect(back.aiMaxImages, 9);
+    // 旧数据缺字段回落默认，不回退其它设置。
+    final old = AppSettings.fromJson({'aiModel': 'm'});
+    expect(old.aiMaxImages, 4);
+    expect(old.aiModel, 'm');
+  });
+
+  test('系统提示词带免费分辨率与审核合同', () {
+    final prompt = aiSystemPrompt(
+        useNl: true, autoGenerate: true, maxImagesEnabled: true, maxImages: 4);
+    expect(prompt, contains('832×1216'));
+    expect(prompt, contains('一次最多出 4 张'));
+    expect(prompt, contains('审核'));
+    final off = aiSystemPrompt(
+        useNl: true,
+        autoGenerate: false,
+        maxImagesEnabled: false,
+        maxImages: 4);
+    expect(off, contains('关闭了 AI 自动生图'));
+    expect(off, contains('关闭了一次张数上限'));
   });
 }
