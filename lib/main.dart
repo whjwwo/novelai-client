@@ -7277,19 +7277,13 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
               visibleCount = 40;
             }
             final visibleSuggestions = suggestions.take(visibleCount).toList();
-            // 短标签单行紧凑（标签+翻译同行），长标签两行完整显示翻译
-            bool isCompactTag(TagItem t) =>
-                !_settings.showCnName ||
-                t.cn.isEmpty ||
-                (t.en.length <= 20 && t.cn.length <= 9);
-            double tagRowHeight(TagItem t) => isCompactTag(t) ? 34 : 54;
-            final viewportRows = max(
-                1,
+            // 卡片式补全（Xie 截图参考）：双列卡片，首屏行数按建议数折半
+            final viewportCards = max(
+                2,
                 min(visibleSuggestions.length,
-                    _settings.suggestionCount.clamp(4, 8)));
-            final completionListHeight = visibleSuggestions
-                .take(viewportRows)
-                .fold<double>(0, (sum, t) => sum + tagRowHeight(t));
+                    _settings.suggestionCount.clamp(4, 8) * 2));
+            final completionListHeight =
+                ((viewportCards + 1) ~/ 2) * 62.0 + 8;
 
             void insertTag(TagItem t) {
               final base = t.category == 1
@@ -8785,16 +8779,12 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                                         ),
                                       ],
                                     ]),
-                                    // 补全悬浮层：紧贴编辑框下沿浮动，不挤压编辑区
+                                    // 补全悬浮层：贴编辑框顶部（输入框上方），分类计数在顶
                                     if (showCompletionLayer)
                                       Positioned(
                                         left: 0,
                                         right: 0,
-                                        bottom:
-                                            findGluedArtists(controller.text)
-                                                    .isNotEmpty
-                                                ? 62
-                                                : 6,
+                                        top: 6,
                                         child: Container(
                                           padding: const EdgeInsets.fromLTRB(
                                               6, 2, 6, 5),
@@ -8868,7 +8858,6 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                                                     : NotificationListener<
                                                         ScrollNotification>(
                                                         onNotification: (n) {
-                                                          // 下滑近底自动加载下一页
                                                           if (n.metrics.pixels >
                                                                   n.metrics
                                                                           .maxScrollExtent -
@@ -8882,35 +8871,25 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                                                           }
                                                           return false;
                                                         },
-                                                        child: ListView.builder(
+                                                        child: GridView.builder(
                                                           physics:
                                                               const ClampingScrollPhysics(),
+                                                          padding:
+                                                              const EdgeInsets
+                                                                  .fromLTRB(
+                                                                  2, 2, 2, 4),
+                                                          gridDelegate:
+                                                              const SliverGridDelegateWithFixedCrossAxisCount(
+                                                            crossAxisCount: 2,
+                                                            mainAxisExtent: 58,
+                                                            crossAxisSpacing: 6,
+                                                            mainAxisSpacing: 6,
+                                                          ),
                                                           itemCount:
                                                               visibleSuggestions
-                                                                      .length +
-                                                                  1,
+                                                                  .length,
                                                           itemBuilder:
                                                               (context, i) {
-                                                            if (i >=
-                                                                visibleSuggestions
-                                                                    .length) {
-                                                              return SizedBox(
-                                                                height: 30,
-                                                                child: Center(
-                                                                  child: Text(
-                                                                    visibleCount <
-                                                                            suggestions.length
-                                                                        ? '已显示 ${visibleSuggestions.length} / ${suggestions.length} · 下滑加载更多'
-                                                                        : '共 ${suggestions.length} 条',
-                                                                    style: TextStyle(
-                                                                        fontSize:
-                                                                            11,
-                                                                        color:
-                                                                            kGray),
-                                                                  ),
-                                                                ),
-                                                              );
-                                                            }
                                                             final t =
                                                                 visibleSuggestions[
                                                                     i];
@@ -8924,6 +8903,10 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                                                                     .contains(
                                                                         t.en);
                                                             return InkWell(
+                                                              borderRadius:
+                                                                  BorderRadius
+                                                                      .circular(
+                                                                          12),
                                                               onTap: () {
                                                                 if (multiSelect
                                                                     .isNotEmpty) {
@@ -8938,8 +8921,6 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                                                                   insertTag(t);
                                                                 }
                                                               },
-                                                              // 长按：未进多选时先看中文说明（审计 P1），
-                                                              // 说明里可加入多选；已在多选中长按切换选中
                                                               onLongPress: () {
                                                                 if (multiSelect
                                                                     .isEmpty) {
@@ -8960,67 +8941,81 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                                                                 }
                                                               },
                                                               child: Opacity(
-                                                                // 已写标签弱化，不与新候选抢眼
                                                                 opacity:
                                                                     isWritten &&
                                                                             !isPicked
                                                                         ? 0.52
                                                                         : 1,
-                                                                child: SizedBox(
-                                                                  height:
-                                                                      tagRowHeight(
-                                                                          t),
-                                                                  child:
-                                                                      Padding(
-                                                                    padding: const EdgeInsets
-                                                                        .symmetric(
-                                                                        horizontal:
-                                                                            8,
-                                                                        vertical:
-                                                                            4),
-                                                                    child:
-                                                                        Column(
-                                                                      mainAxisAlignment:
-                                                                          MainAxisAlignment
-                                                                              .center,
-                                                                      crossAxisAlignment:
-                                                                          CrossAxisAlignment
-                                                                              .start,
-                                                                      children: [
-                                                                        Row(
-                                                                            children: [
-                                                                              Container(width: 7, height: 7, decoration: BoxDecoration(color: _catColor(t.category), shape: BoxShape.circle)),
-                                                                              const SizedBox(width: 8),
-                                                                              Flexible(child: Text(t.en, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600, letterSpacing: -0.25, color: kInk))),
-                                                                              if (isCompactTag(t) && _settings.showCnName && t.cn.isNotEmpty) ...[
-                                                                                const SizedBox(width: 8),
-                                                                                Expanded(child: Text(t.cn, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 12, color: kGray))),
-                                                                              ] else
-                                                                                const Spacer(),
-                                                                              if (_settings.showHeat && !isWritten)
-                                                                                Text(t.count >= 1000 ? '${(t.count / 1000).round()}k' : '${t.count}', style: TextStyle(fontSize: 10.5, color: AppColors.ink3)),
-                                                                              const SizedBox(width: 6),
-                                                                              if (isWritten || isPicked)
-                                                                                Container(
-                                                                                  padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                                                                                  decoration: BoxDecoration(color: AppColors.fill, borderRadius: BorderRadius.circular(AppRadius.pill)),
-                                                                                  child: Text(isWritten ? '已写' : '已选', style: TextStyle(fontSize: 10.5, fontWeight: FontWeight.w700, color: kGray)),
-                                                                                ),
-                                                                            ]),
-                                                                        if (!isCompactTag(t) &&
-                                                                            _settings.showCnName &&
-                                                                            t.cn.isNotEmpty)
-                                                                          Padding(
-                                                                            padding:
-                                                                                const EdgeInsets.only(left: 15, top: 2),
-                                                                            child: Text(t.cn,
-                                                                                maxLines: 2,
-                                                                                overflow: TextOverflow.visible,
-                                                                                softWrap: true,
-                                                                                style: TextStyle(fontSize: 12, height: 1.15, color: kGray)),
-                                                                          ),
-                                                                      ],
-                                                                    ),
+                                                                child:
+                                                                    Container(
+                                                                  padding:
+                                                                      const EdgeInsets
+                                                                          .fromLTRB(
+                                                                          10,
+                                                                          7,
+                                                                          8,
+                                                                          6),
+                                                                  decoration:
+                                                                      BoxDecoration(
+                                                                    color: isPicked
+                                                                        ? kBlue.withValues(
+                                                                            alpha:
+                                                                                0.12)
+                                                                        : AppColors
+                                                                            .fill,
+                                                                    borderRadius:
+                                                                        BorderRadius.circular(
+                                                                            12),
+                                                                    border: Border(
+                                                                        bottom: BorderSide(
+                                                                            color:
+                                                                                _catColor(t.category),
+                                                                            width:
+                                                                                2)),
+                                                                  ),
+                                                                  child: Column(
+                                                                    crossAxisAlignment:
+                                                                        CrossAxisAlignment
+                                                                            .start,
+                                                                    mainAxisAlignment:
+                                                                        MainAxisAlignment
+                                                                            .center,
+                                                                    children: [
+                                                                      Row(
+                                                                          children: [
+                                                                            Flexible(
+                                                                                child: Text(t.en,
+                                                                                    maxLines: 1,
+                                                                                    overflow: TextOverflow.ellipsis,
+                                                                                    style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, letterSpacing: -0.25, color: kBlue))),
+                                                                            const SizedBox(
+                                                                                width: 6),
+                                                                            if (isWritten ||
+                                                                                isPicked)
+                                                                              Text(isWritten ? '已写' : '已选',
+                                                                                  style: TextStyle(fontSize: 10.5, fontWeight: FontWeight.w700, color: kGray))
+                                                                            else if (_settings.showHeat)
+                                                                              Text(t.count >= 1000 ? '${(t.count / 1000).toStringAsFixed(t.count >= 10000 ? 0 : 1)}K' : '${t.count}',
+                                                                                  style: TextStyle(fontSize: 10.5, color: AppColors.ink3)),
+                                                                          ]),
+                                                                      const SizedBox(
+                                                                          height:
+                                                                              3),
+                                                                      Text(
+                                                                        _settings.showCnName && t.cn.isNotEmpty
+                                                                            ? t.cn
+                                                                            : '未汉化',
+                                                                        maxLines:
+                                                                            1,
+                                                                        overflow:
+                                                                            TextOverflow.ellipsis,
+                                                                        style: TextStyle(
+                                                                            fontSize:
+                                                                                12,
+                                                                            color:
+                                                                                kGray),
+                                                                      ),
+                                                                    ],
                                                                   ),
                                                                 ),
                                                               ),

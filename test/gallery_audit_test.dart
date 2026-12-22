@@ -40,7 +40,7 @@ void main() {
 
   group('画廊审计 P0+P1（v0.8.76）', () {
     test('版本单源同步', () {
-      expect(kAppVersion, '0.9.1-beta.1');
+      expect(kAppVersion, '0.9.1-beta.2');
     });
 
     test('列数/搜索历史：默认值、JSON 往返、旧文件与脏数据容错', () {

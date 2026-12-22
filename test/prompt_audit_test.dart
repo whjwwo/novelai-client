@@ -8,7 +8,7 @@ import 'package:novelai_client/update_check.dart';
 void main() {
   group('提示词审计 P0+P1（v0.9.1-beta.1）', () {
     test('版本单源同步', () {
-      expect(kAppVersion, '0.9.1-beta.1');
+      expect(kAppVersion, '0.9.1-beta.2');
     });
 
     test('费用短文案单行不折行', () {
