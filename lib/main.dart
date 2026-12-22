@@ -1612,6 +1612,32 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     }
   }
 
+  /// 重新查询单个账号（账户面板 ⋯ 菜单）；当前账号走 _refreshSub 同步面板额度区，
+  /// 非当前只更新列表摘要缓存。单请求，不并发。
+  Future<void> _refreshOneSub(NovelAiAccount account) async {
+    if (account.id == AccountManager.instance.activeId) {
+      await _refreshSub();
+      return;
+    }
+    final prev = AccountStatusStore.instance.of(account.id);
+    AccountStatusStore.instance.set(
+        account.id,
+        AccountStatus(
+            sub: prev?.sub, updatedAt: prev?.updatedAt, loading: true));
+    try {
+      final sub = await _api.subscription(account.token);
+      AccountStatusStore.instance
+          .set(account.id, AccountStatus(sub: sub, updatedAt: DateTime.now()));
+    } catch (e) {
+      AccountStatusStore.instance.set(
+          account.id,
+          AccountStatus(
+              sub: prev?.sub,
+              error: friendlyError(e),
+              updatedAt: prev?.updatedAt));
+    }
+  }
+
   void _toastUndo(String msg, VoidCallback onUndo) {
     if (!mounted) return;
     showTopToast(context, msg, actionLabel: '撤销', onAction: onUndo);
@@ -1907,6 +1933,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
               : _activeRefCount > 0
                   ? '精确参考'
                   : '文生图',
+          accountId: AccountManager.instance.activeId,
         ));
         // 记录已测画师（删图后仍保留，避免重复测试浪费额度）
         for (final a in _artistsInPrompt(_prompt.text)) {
@@ -3853,6 +3880,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
       costAnlas: 18,
       inQuota: false,
       feature: '局部重绘',
+      accountId: AccountManager.instance.activeId,
     ));
     if (mounted) {
       setState(() {
@@ -5338,6 +5366,9 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
   }
 
   void _openAccount() {
+    // 面板局部状态：滚动阴影开关、估算说明展开（审计 P1-7/11）
+    var scrolled = false;
+    var showEstimate = false;
     showGeneralDialog<void>(
       context: context,
       barrierDismissible: true,
@@ -5368,6 +5399,24 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
             final sub = _sub;
             final active = AccountManager.instance.active;
             final media = MediaQuery.of(context);
+            // 刷新中：当前账号查询中，或任一账号摘要查询中（顺序查询）
+            final refreshing = _loadingSub ||
+                AccountManager.instance.accounts.any((a) =>
+                    AccountStatusStore.instance.of(a.id)?.loading == true);
+            // 历史统计小卡数据：今日张数 + 近 7 天迷你趋势（本机记录）
+            final now = DateTime.now();
+            final today = DateTime(now.year, now.month, now.day);
+            final last7 = List<int>.generate(7, (i) {
+              final day = today.subtract(Duration(days: 6 - i));
+              return _records.where((e) {
+                final d = DateTime.fromMillisecondsSinceEpoch(e.createdAt);
+                return d.year == day.year &&
+                    d.month == day.month &&
+                    d.day == day.day;
+              }).length;
+            });
+            final weekCount = last7.fold<int>(0, (a, b) => a + b);
+            final weekMax = last7.fold<int>(1, (a, b) => b > a ? b : a);
             return Material(
               type: MaterialType.transparency,
               child: Align(
@@ -5380,322 +5429,542 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                       maxWidth: 372,
                       maxHeight: media.size.height - media.padding.top - 178,
                     ),
-                    child: Frosted(
-                      blur: 6,
-                      color: AppColors.frosted,
-                      borderRadius: BorderRadius.circular(AppRadius.panel),
-                      border: Border.all(color: AppColors.frostedBorder),
-                      shadows: const [
-                        BoxShadow(
-                            color: Color(0x2E000000),
+                    // 审计 P0-5：实底 + 描边（同设置页 beta.9 做法），
+                    // 身后生成图/看板娘/操作台文字不再透出
+                    child: Container(
+                      decoration: BoxDecoration(
+                        color: AppColors.bg,
+                        borderRadius: BorderRadius.circular(AppRadius.panel),
+                        border: Border.all(color: AppColors.line),
+                        boxShadow: [
+                          BoxShadow(
+                            color: Colors.black.withOpacity(0.06),
+                            blurRadius: 14,
+                            offset: const Offset(0, 4),
+                          ),
+                          BoxShadow(
+                            color: Colors.black.withOpacity(0.16),
                             blurRadius: 36,
-                            offset: Offset(0, 16)),
-                      ],
-                      // 标题区固定，内容区独立滚动，滚动时顶部不被切
-                      child: Column(mainAxisSize: MainAxisSize.min, children: [
-                        Padding(
-                          padding: const EdgeInsets.fromLTRB(18, 18, 18, 0),
-                          child: Row(children: [
-                            const MascotAvatar(size: 52),
-                            const SizedBox(width: 12),
-                            Expanded(
-                                child: Column(
-                                    crossAxisAlignment:
-                                        CrossAxisAlignment.start,
-                                    children: [
-                                  Text(
-                                      active == null
-                                          ? '未登录'
-                                          : '${active.name} · ${sub?.tierName ?? ''}',
-                                      maxLines: 1,
-                                      overflow: TextOverflow.ellipsis,
-                                      style: const TextStyle(
-                                          fontSize: 19,
-                                          fontWeight: FontWeight.w700,
-                                          letterSpacing: -0.38)),
-                                  Text(
-                                      active == null
-                                          ? '在设置里录入 Token'
-                                          : 'Token ${active.masked} · ${sub != null && sub.active ? '订阅有效' : '订阅状态未知'}',
-                                      maxLines: 1,
-                                      overflow: TextOverflow.ellipsis,
-                                      style: TextStyle(
-                                          color: AppColors.ink2,
-                                          fontSize: 12,
-                                          height: 1.45)),
-                                ])),
-                            const SizedBox(width: 8),
-                            IconButton(
-                                style: IconButton.styleFrom(
-                                    backgroundColor: AppColors.fill,
-                                    fixedSize: const Size(34, 34),
-                                    minimumSize: const Size(34, 34),
-                                    padding: EdgeInsets.zero),
-                                tooltip: '刷新订阅状态',
-                                onPressed: () => _refreshAllSubs(),
-                                icon: Icon(Icons.refresh,
-                                    size: 17, color: kGray)),
-                          ]),
-                        ),
-                        Flexible(
-                          child: SingleChildScrollView(
-                            padding: const EdgeInsets.fromLTRB(18, 14, 18, 18),
-                            child: Column(
-                                mainAxisSize: MainAxisSize.min,
-                                children: [
-                                  if (AccountManager
-                                      .instance.accounts.isNotEmpty) ...[
-                                    const SizedBox(height: 14),
-                                    AccountSwitcher(
-                                      accounts:
-                                          AccountManager.instance.accounts,
-                                      activeId:
-                                          AccountManager.instance.activeId,
-                                      onSwitch: (id) async {
-                                        await AccountManager.instance
-                                            .switchTo(id);
-                                        setState(() {
-                                          _sub = null;
-                                          _subError = null;
-                                        });
-                                        _refreshAllSubs();
-                                      },
-                                      onAdd: () async {
-                                        Navigator.pop(sheetContext);
-                                        await _addAccountDialog();
-                                      },
-                                      onDelete: (account) async {
-                                        await AccountManager.instance
-                                            .remove(account.id);
-                                        setState(() {
-                                          _sub = null;
-                                          _subError = null;
-                                        });
-                                        _refreshAllSubs();
-                                        _toast('已删除账号「${account.name}」');
-                                      },
-                                    ),
-                                  ] else ...[
-                                    const SizedBox(height: 12),
-                                    SizedBox(
-                                      width: double.infinity,
-                                      child: FilledButton(
-                                        style: FilledButton.styleFrom(
-                                            backgroundColor: kBlue),
-                                        onPressed: () async {
-                                          Navigator.pop(sheetContext);
-                                          await _addAccountDialog();
-                                        },
-                                        child: const Text('添加账号'),
-                                      ),
-                                    ),
-                                  ],
-                                  const SizedBox(height: 16),
-                                  if (active != null && sub == null) ...[
-                                    Container(
-                                      width: double.infinity,
-                                      padding: const EdgeInsets.symmetric(
-                                          horizontal: 16, vertical: 14),
-                                      decoration: BoxDecoration(
-                                        color: _subError != null
-                                            ? AppColors.red.withOpacity(0.07)
-                                            : AppColors.card,
-                                        borderRadius: BorderRadius.circular(
-                                            AppRadius.float),
-                                        border: Border.all(
-                                            color: _subError != null
-                                                ? AppColors.red
-                                                    .withOpacity(0.25)
-                                                : AppColors.frostedBorder),
-                                      ),
-                                      child: _loadingSub
-                                          ? Row(children: [
-                                              SizedBox(
-                                                  width: 16,
-                                                  height: 16,
-                                                  child:
-                                                      CircularProgressIndicator(
-                                                          strokeWidth: 2,
-                                                          color: kBlue)),
-                                              SizedBox(width: 10),
-                                              Text('正在查询账户状态…',
-                                                  style: TextStyle(
-                                                      fontSize: 13.5)),
-                                            ])
-                                          : Row(children: [
-                                              Icon(Icons.error_outline,
-                                                  size: 18,
-                                                  color: AppColors.red),
-                                              const SizedBox(width: 8),
-                                              Expanded(
-                                                  child: Text(
-                                                      _subError ?? '账户状态尚未查询',
-                                                      style: const TextStyle(
-                                                          fontSize: 13,
-                                                          height: 1.4))),
-                                              TextButton(
-                                                onPressed: () =>
-                                                    _refreshAllSubs(),
-                                                child: const Text('重试'),
-                                              ),
-                                            ]),
-                                    ),
-                                    const SizedBox(height: 14),
-                                  ],
-                                  if (sub != null) ...[
-                                    Container(
-                                      width: double.infinity,
-                                      padding: const EdgeInsets.symmetric(
-                                          horizontal: 16, vertical: 14),
-                                      decoration: BoxDecoration(
-                                        color: AppColors.card,
-                                        borderRadius: BorderRadius.circular(
-                                            AppRadius.float),
-                                        border: Border.all(
-                                            color: AppColors.frostedBorder),
-                                        boxShadow: const [
-                                          BoxShadow(
-                                              color: Color(0x0D000000),
-                                              blurRadius: 14,
-                                              offset: Offset(0, 2))
-                                        ],
-                                      ),
-                                      child: Row(children: [
-                                        Icon(Icons.auto_awesome,
-                                            size: 22, color: kBlue),
-                                        const SizedBox(width: 12),
-                                        Column(
-                                            crossAxisAlignment:
-                                                CrossAxisAlignment.start,
-                                            children: [
-                                              Text('${sub.anlas}',
-                                                  style: const TextStyle(
-                                                      fontSize: 30,
-                                                      height: 1.1,
-                                                      fontWeight:
-                                                          FontWeight.w700,
-                                                      letterSpacing: -0.9,
-                                                      fontFeatures: [
-                                                        FontFeature
-                                                            .tabularFigures()
-                                                      ])),
-                                              Text('Anlas 余额',
-                                                  style: TextStyle(
-                                                      fontSize: 12,
-                                                      color: kGray)),
-                                            ]),
-                                      ]),
-                                    ),
-                                    const SizedBox(height: 14),
-                                    _quotaBar('V5 常规额度（剩余）', sub.usagePercent),
-                                    const SizedBox(height: 10),
-                                    _quotaBar('V5 额外额度', sub.purchasedPercent),
-                                    const SizedBox(height: 10),
-                                    Align(
-                                      alignment: Alignment.centerLeft,
-                                      child: Builder(builder: (context) {
-                                        final (quotaImgs, anlasImgs) =
-                                            _estimateImages(sub);
-                                        final total = quotaImgs + anlasImgs;
-                                        final refNote = _activeRefCount > 0
-                                            ? ' · 精确参考 ×$_activeRefCount'
-                                            : '';
-                                        return Column(
-                                          crossAxisAlignment:
-                                              CrossAxisAlignment.start,
-                                          children: [
-                                            Text(
-                                              sub.timeUntilNextPercent > 0
-                                                  ? '恢复约 ${(86400 / sub.timeUntilNextPercent).toStringAsFixed(1)}%/天 · 下个 1% 约 ${sub.timeUntilNextPercent ~/ 3600} 小时 ${(sub.timeUntilNextPercent % 3600) ~/ 60} 分'
-                                                  : '额度恢复信息暂不可用',
-                                              style: TextStyle(
-                                                  color: kGray,
-                                                  fontSize: 12,
-                                                  height: 1.55),
-                                            ),
-                                            Text(
-                                              '${_quotaFullText(sub)} · 额外额度不自动恢复',
-                                              style: TextStyle(
-                                                  color: kGray,
-                                                  fontSize: 12,
-                                                  height: 1.55),
-                                            ),
-                                            const SizedBox(height: 6),
-                                            Text(
-                                              '按当前设置约可生成 $total 张',
-                                              style: TextStyle(
-                                                  fontSize: 13.5,
-                                                  fontWeight: FontWeight.w600,
-                                                  color: AppColors.ink),
-                                            ),
-                                            Text(
-                                              '额度内 $quotaImgs 张 + Anlas 约 $anlasImgs 张（${_model.label} · $_width×$_height · $_steps 步$refNote）',
-                                              style: TextStyle(
-                                                  color: kGray,
-                                                  fontSize: 12,
-                                                  height: 1.55),
-                                            ),
-                                            Text(
-                                              '估算口径：额度每张约 −0.06% 起随尺寸/步数缩放，精确参考 5 Anlas/张，超额度约 18 Anlas/张，实际以官方结算为准',
-                                              style: TextStyle(
-                                                  color: kGray,
-                                                  fontSize: 10.5,
-                                                  height: 1.5),
-                                            ),
-                                          ],
-                                        );
-                                      }),
-                                    ),
-                                    if (_subUpdatedAt != null) ...[
-                                      const SizedBox(height: 4),
-                                      Align(
-                                        alignment: Alignment.centerLeft,
-                                        child: Text(
-                                          '上次查询 ${_subUpdatedAt!.hour.toString().padLeft(2, '0')}:${_subUpdatedAt!.minute.toString().padLeft(2, '0')}:${_subUpdatedAt!.second.toString().padLeft(2, '0')}${_loadingSub ? ' · 刷新中…' : ''}',
-                                          style: TextStyle(
-                                              color: kGray, fontSize: 12),
-                                        ),
-                                      ),
-                                    ],
-                                  ],
-                                  const SizedBox(height: 8),
-                                  Row(children: [
+                            offset: const Offset(0, 16),
+                          ),
+                        ],
+                      ),
+                      child: ClipRRect(
+                        borderRadius: BorderRadius.circular(AppRadius.panel),
+                        // 标题区固定，内容区独立滚动；头底分隔 + 滚动轻阴影治硬切
+                        child: Column(mainAxisSize: MainAxisSize.min, children: [
+                          Container(
+                            padding:
+                                const EdgeInsets.fromLTRB(18, 16, 12, 12),
+                            decoration: BoxDecoration(
+                              color: AppColors.bg,
+                              border: Border(
+                                bottom: BorderSide(
+                                    color: AppColors.separator),
+                              ),
+                            ),
+                            child: Row(children: [
+                              const MascotAvatar(size: 52),
+                              const SizedBox(width: 12),
+                              Expanded(
+                                  child: Column(
+                                      crossAxisAlignment:
+                                          CrossAxisAlignment.start,
+                                      children: [
                                     Text(
-                                        '今日已生成 ${_records.where((e) {
-                                          final d = DateTime
-                                              .fromMillisecondsSinceEpoch(
-                                                  e.createdAt);
-                                          final n = DateTime.now();
-                                          return d.year == n.year &&
-                                              d.month == n.month &&
-                                              d.day == n.day;
-                                        }).length} 张',
+                                        active == null
+                                            ? '未登录'
+                                            : '${active.name} · ${sub?.tierName ?? ''}',
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: const TextStyle(
+                                            fontSize: 19,
+                                            fontWeight: FontWeight.w700,
+                                            letterSpacing: -0.38)),
+                                    Text(
+                                        active == null
+                                            ? '在设置里录入 Token'
+                                            : 'Token ${active.masked} · ${sub != null && sub.active ? '订阅有效' : '订阅状态未知'}',
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
                                         style: TextStyle(
-                                            color: kGray, fontSize: 13)),
-                                    const Spacer(),
-                                    TextButton(
-                                      onPressed: () {
-                                        Navigator.pop(sheetContext);
-                                        Navigator.push(
-                                          this.context,
-                                          MaterialPageRoute(
-                                            builder: (context) => StatsPage(
-                                              records: _records,
-                                              favoriteCount: _images
-                                                  .where((e) => e.favorite)
-                                                  .length,
-                                              imageCount: _images.length,
+                                            color: AppColors.ink2,
+                                            fontSize: 12,
+                                            height: 1.45)),
+                                  ])),
+                              const SizedBox(width: 8),
+                              IconButton(
+                                  style: IconButton.styleFrom(
+                                      backgroundColor: AppColors.fillSolid,
+                                      fixedSize: const Size(34, 34),
+                                      minimumSize: const Size(34, 34),
+                                      padding: EdgeInsets.zero),
+                                  tooltip:
+                                      refreshing ? '刷新中…' : '刷新订阅状态',
+                                  // 刷新中禁用 + 旋转指示（审计 P1-9）
+                                  onPressed: (refreshing || active == null)
+                                      ? null
+                                      : () => _refreshAllSubs(),
+                                  icon: refreshing
+                                      ? SizedBox(
+                                          width: 16,
+                                          height: 16,
+                                          child: CircularProgressIndicator(
+                                              strokeWidth: 2, color: kBlue))
+                                      : Icon(Icons.refresh,
+                                          size: 17, color: kGray)),
+                              const SizedBox(width: 6),
+                              IconButton(
+                                  style: IconButton.styleFrom(
+                                      backgroundColor: AppColors.fillSolid,
+                                      fixedSize: const Size(34, 34),
+                                      minimumSize: const Size(34, 34),
+                                      padding: EdgeInsets.zero),
+                                  tooltip: '关闭',
+                                  onPressed: () =>
+                                      Navigator.pop(sheetContext),
+                                  icon: Icon(Icons.close,
+                                      size: 17, color: kGray)),
+                            ]),
+                          ),
+                          Flexible(
+                            child: Stack(children: [
+                              NotificationListener<ScrollNotification>(
+                                onNotification: (n) {
+                                  final v = n.metrics.pixels > 2;
+                                  if (v != scrolled) {
+                                    scrolled = v;
+                                    setSheet(() {});
+                                  }
+                                  return false;
+                                },
+                                child: SingleChildScrollView(
+                                  padding: const EdgeInsets.fromLTRB(
+                                      18, 14, 18, 18),
+                                  child: Column(
+                                      mainAxisSize: MainAxisSize.min,
+                                      children: [
+                                        if (AccountManager
+                                            .instance.accounts.isNotEmpty) ...[
+                                          // 面板模式：单账号只留添加入口+⋯，
+                                          // 多账号才出列表（审计 P0-6）
+                                          AccountSwitcher(
+                                            panelMode: true,
+                                            accounts: AccountManager
+                                                .instance.accounts,
+                                            activeId: AccountManager
+                                                .instance.activeId,
+                                            onSwitch: (id) async {
+                                              // 点当前账号不切换/不全量刷新
+                                              if (id ==
+                                                  AccountManager
+                                                      .instance.activeId) {
+                                                return;
+                                              }
+                                              await AccountManager.instance
+                                                  .switchTo(id);
+                                              setState(() {
+                                                _sub = null;
+                                                _subError = null;
+                                              });
+                                              _refreshAllSubs();
+                                            },
+                                            onAdd: () async {
+                                              Navigator.pop(sheetContext);
+                                              await _addAccountDialog();
+                                            },
+                                            onDelete: (account) async {
+                                              await AccountManager.instance
+                                                  .remove(account.id);
+                                              setState(() {
+                                                _sub = null;
+                                                _subError = null;
+                                              });
+                                              _refreshAllSubs();
+                                              // 删光账号时无状态变更通知，手动重建面板
+                                              setSheet(() {});
+                                              _toast(
+                                                  '已删除账号「${account.name}」');
+                                            },
+                                            onRename:
+                                                (account, newName) async {
+                                              await AccountManager.instance
+                                                  .rename(account.id, newName);
+                                              // 顶胶囊等处名字同步刷新
+                                              if (mounted) setState(() {});
+                                            },
+                                            onRefreshAccount: (account) =>
+                                                _refreshOneSub(account),
+                                          ),
+                                        ] else ...[
+                                          SizedBox(
+                                            width: double.infinity,
+                                            child: FilledButton(
+                                              style: FilledButton.styleFrom(
+                                                  backgroundColor: kBlue),
+                                              onPressed: () async {
+                                                Navigator.pop(sheetContext);
+                                                await _addAccountDialog();
+                                              },
+                                              child: const Text('添加账号'),
                                             ),
                                           ),
-                                        );
-                                      },
-                                      child: const Text('历史统计 ›'),
+                                        ],
+                                        const SizedBox(height: 16),
+                                        if (active != null && sub == null) ...[
+                                          Container(
+                                            width: double.infinity,
+                                            padding: const EdgeInsets.symmetric(
+                                                horizontal: 16, vertical: 14),
+                                            decoration: BoxDecoration(
+                                              color: _subError != null
+                                                  ? AppColors.red
+                                                      .withOpacity(0.07)
+                                                  : AppColors.cardSolid,
+                                              borderRadius:
+                                                  BorderRadius.circular(
+                                                      AppRadius.float),
+                                              border: Border.all(
+                                                  color: _subError != null
+                                                      ? AppColors.red
+                                                          .withOpacity(0.25)
+                                                      : AppColors.line),
+                                            ),
+                                            child: _loadingSub
+                                                ? Row(children: [
+                                                    SizedBox(
+                                                        width: 16,
+                                                        height: 16,
+                                                        child:
+                                                            CircularProgressIndicator(
+                                                                strokeWidth: 2,
+                                                                color: kBlue)),
+                                                    SizedBox(width: 10),
+                                                    Text('正在查询账户状态…',
+                                                        style: TextStyle(
+                                                            fontSize: 13.5)),
+                                                  ])
+                                                : Row(children: [
+                                                    Icon(Icons.error_outline,
+                                                        size: 18,
+                                                        color: AppColors.red),
+                                                    const SizedBox(width: 8),
+                                                    Expanded(
+                                                        child: Text(
+                                                            _subError ??
+                                                                '账户状态尚未查询',
+                                                            style:
+                                                                const TextStyle(
+                                                                    fontSize:
+                                                                        13,
+                                                                    height:
+                                                                        1.4))),
+                                                    TextButton(
+                                                      onPressed: () =>
+                                                          _refreshAllSubs(),
+                                                      child: const Text('重试'),
+                                                    ),
+                                                  ]),
+                                          ),
+                                          const SizedBox(height: 14),
+                                        ],
+                                        if (sub != null) ...[
+                                          Container(
+                                            width: double.infinity,
+                                            padding: const EdgeInsets.symmetric(
+                                                horizontal: 16, vertical: 14),
+                                            decoration: BoxDecoration(
+                                              color: AppColors.cardSolid,
+                                              borderRadius:
+                                                  BorderRadius.circular(
+                                                      AppRadius.float),
+                                              border: Border.all(
+                                                  color: AppColors.line),
+                                              boxShadow: const [
+                                                BoxShadow(
+                                                    color: Color(0x0D000000),
+                                                    blurRadius: 14,
+                                                    offset: Offset(0, 2))
+                                              ],
+                                            ),
+                                            child: Row(children: [
+                                              Icon(Icons.auto_awesome,
+                                                  size: 22, color: kBlue),
+                                              const SizedBox(width: 12),
+                                              Column(
+                                                  crossAxisAlignment:
+                                                      CrossAxisAlignment.start,
+                                                  children: [
+                                                    Text('${sub.anlas}',
+                                                        style: const TextStyle(
+                                                            fontSize: 30,
+                                                            height: 1.1,
+                                                            fontWeight:
+                                                                FontWeight.w700,
+                                                            letterSpacing: -0.9,
+                                                            fontFeatures: [
+                                                              FontFeature
+                                                                  .tabularFigures()
+                                                            ])),
+                                                    Text('Anlas 余额',
+                                                        style: TextStyle(
+                                                            fontSize: 12,
+                                                            color: kGray)),
+                                                  ]),
+                                            ]),
+                                          ),
+                                          const SizedBox(height: 14),
+                                          _quotaBar('V5 常规额度（剩余）',
+                                              sub.usagePercent,
+                                              warnLow: true),
+                                          const SizedBox(height: 10),
+                                          // 额外额度 0% 是「未购买」常态，不警示；
+                                          // 有余额且 <20% 才转橙（审计 P1-11）
+                                          _quotaBar('V5 额外额度（剩余）',
+                                              sub.purchasedPercent,
+                                              warnLow:
+                                                  sub.purchasedPercent > 0),
+                                          const SizedBox(height: 10),
+                                          Align(
+                                            alignment: Alignment.centerLeft,
+                                            child: Builder(builder: (context) {
+                                              final (quotaImgs, anlasImgs) =
+                                                  _estimateImages(sub);
+                                              final total =
+                                                  quotaImgs + anlasImgs;
+                                              final refNote =
+                                                  _activeRefCount > 0
+                                                      ? ' · 精确参考 ×$_activeRefCount'
+                                                      : '';
+                                              return Column(
+                                                crossAxisAlignment:
+                                                    CrossAxisAlignment.start,
+                                                children: [
+                                                  Text(
+                                                    sub.timeUntilNextPercent > 0
+                                                        ? '恢复约 ${(86400 / sub.timeUntilNextPercent).toStringAsFixed(1)}%/天 · 下个 1% 约 ${sub.timeUntilNextPercent ~/ 3600} 小时 ${(sub.timeUntilNextPercent % 3600) ~/ 60} 分'
+                                                        : '额度恢复信息暂不可用',
+                                                    style: TextStyle(
+                                                        color: kGray,
+                                                        fontSize: 12,
+                                                        height: 1.55),
+                                                  ),
+                                                  Text(
+                                                    '${_quotaFullText(sub)} · 额外额度不自动恢复',
+                                                    style: TextStyle(
+                                                        color: kGray,
+                                                        fontSize: 12,
+                                                        height: 1.55),
+                                                  ),
+                                                  const SizedBox(height: 6),
+                                                  Text(
+                                                    '按当前设置约可生成 $total 张',
+                                                    style: TextStyle(
+                                                        fontSize: 13.5,
+                                                        fontWeight:
+                                                            FontWeight.w600,
+                                                        color: AppColors.ink),
+                                                  ),
+                                                  Text(
+                                                    '额度内 $quotaImgs 张 + Anlas 约 $anlasImgs 张（${_model.label} · $_width×$_height · $_steps 步$refNote）',
+                                                    style: TextStyle(
+                                                        color: kGray,
+                                                        fontSize: 12,
+                                                        height: 1.55),
+                                                  ),
+                                                  // 估算口径折叠，不常驻小字墙
+                                                  InkWell(
+                                                    onTap: () => setSheet(() =>
+                                                        showEstimate =
+                                                            !showEstimate),
+                                                    child: Padding(
+                                                      padding:
+                                                          const EdgeInsets
+                                                              .symmetric(
+                                                              vertical: 4),
+                                                      child: Row(
+                                                          mainAxisSize:
+                                                              MainAxisSize.min,
+                                                          children: [
+                                                            Text('估算说明',
+                                                                style: TextStyle(
+                                                                    color:
+                                                                        kBlue,
+                                                                    fontSize:
+                                                                        12)),
+                                                            Icon(
+                                                                showEstimate
+                                                                    ? Icons
+                                                                        .expand_less
+                                                                    : Icons
+                                                                        .expand_more,
+                                                                size: 16,
+                                                                color: kBlue),
+                                                          ]),
+                                                    ),
+                                                  ),
+                                                  if (showEstimate)
+                                                    Text(
+                                                      '估算口径：额度每张约 −0.06% 起随尺寸/步数缩放，精确参考 5 Anlas/张，超额度约 18 Anlas/张，实际以官方结算为准',
+                                                      style: TextStyle(
+                                                          color: kGray,
+                                                          fontSize: 10.5,
+                                                          height: 1.5),
+                                                    ),
+                                                ],
+                                              );
+                                            }),
+                                          ),
+                                          if (_subUpdatedAt != null) ...[
+                                            const SizedBox(height: 4),
+                                            Align(
+                                              alignment: Alignment.centerLeft,
+                                              child: Text(
+                                                '上次查询 ${_subUpdatedAt!.hour.toString().padLeft(2, '0')}:${_subUpdatedAt!.minute.toString().padLeft(2, '0')}:${_subUpdatedAt!.second.toString().padLeft(2, '0')}${refreshing ? ' · 刷新中…' : ''}',
+                                                style: TextStyle(
+                                                    color: kGray, fontSize: 12),
+                                              ),
+                                            ),
+                                          ],
+                                        ],
+                                        // 历史统计入口上移为额度区下方小卡（审计 P1-8），
+                                        // 不再埋在滚动底部裸文字行
+                                        const SizedBox(height: 14),
+                                        Material(
+                                          color: AppColors.cardSolid,
+                                          borderRadius: BorderRadius.circular(
+                                              AppRadius.float),
+                                          child: InkWell(
+                                            borderRadius:
+                                                BorderRadius.circular(
+                                                    AppRadius.float),
+                                            onTap: () {
+                                              Navigator.pop(sheetContext);
+                                              Navigator.push(
+                                                this.context,
+                                                MaterialPageRoute(
+                                                  builder: (context) =>
+                                                      StatsPage(
+                                                    records: _records,
+                                                    favoriteCount: _images
+                                                        .where(
+                                                            (e) => e.favorite)
+                                                        .length,
+                                                    imageCount: _images.length,
+                                                  ),
+                                                ),
+                                              );
+                                            },
+                                            child: Container(
+                                              padding:
+                                                  const EdgeInsets.symmetric(
+                                                      horizontal: 16,
+                                                      vertical: 12),
+                                              decoration: BoxDecoration(
+                                                borderRadius:
+                                                    BorderRadius.circular(
+                                                        AppRadius.float),
+                                                border: Border.all(
+                                                    color: AppColors.line),
+                                              ),
+                                              child: Row(children: [
+                                                Expanded(
+                                                  child: Column(
+                                                    crossAxisAlignment:
+                                                        CrossAxisAlignment
+                                                            .start,
+                                                    children: [
+                                                      Text(
+                                                          '今日已生成 ${last7.last} 张',
+                                                          style: TextStyle(
+                                                              fontSize: 14.5,
+                                                              fontWeight:
+                                                                  FontWeight
+                                                                      .w600,
+                                                              color:
+                                                                  AppColors
+                                                                      .ink)),
+                                                      const SizedBox(height: 2),
+                                                      Text(
+                                                          '历史统计 · 近 7 天共 $weekCount 张',
+                                                          style: TextStyle(
+                                                              fontSize: 12,
+                                                              color: kGray)),
+                                                    ],
+                                                  ),
+                                                ),
+                                                // 近 7 天迷你趋势，今天实蓝、往日浅蓝
+                                                Row(
+                                                  crossAxisAlignment:
+                                                      CrossAxisAlignment.end,
+                                                  children: [
+                                                    for (var i = 0;
+                                                        i < 7;
+                                                        i++)
+                                                      Container(
+                                                        width: 7,
+                                                        height: 6 +
+                                                            22 *
+                                                                last7[i] /
+                                                                weekMax,
+                                                        margin:
+                                                            const EdgeInsets
+                                                                .only(left: 3),
+                                                        decoration:
+                                                            BoxDecoration(
+                                                          color: i == 6
+                                                              ? kBlue
+                                                              : kBlue
+                                                                  .withOpacity(
+                                                                      0.30),
+                                                          borderRadius:
+                                                              BorderRadius
+                                                                  .circular(
+                                                                      AppRadius
+                                                                          .pill),
+                                                        ),
+                                                      ),
+                                                  ],
+                                                ),
+                                                const SizedBox(width: 8),
+                                                Icon(Icons.chevron_right,
+                                                    size: 20, color: kGray),
+                                              ]),
+                                            ),
+                                          ),
+                                        ),
+                                      ]),
+                                ),
+                              ),
+                              // 滚动时头下轻阴影（审计 P1-7）
+                              Positioned(
+                                top: 0,
+                                left: 0,
+                                right: 0,
+                                child: IgnorePointer(
+                                  child: AnimatedOpacity(
+                                    opacity: scrolled ? 1 : 0,
+                                    duration: AppMotion.fast,
+                                    child: Container(
+                                      height: 10,
+                                      decoration: BoxDecoration(
+                                        gradient: LinearGradient(
+                                          begin: Alignment.topCenter,
+                                          end: Alignment.bottomCenter,
+                                          colors: [
+                                            Colors.black.withOpacity(0.10),
+                                            Colors.black.withOpacity(0),
+                                          ],
+                                        ),
+                                      ),
                                     ),
-                                  ]),
-                                ]),
+                                  ),
+                                ),
+                              ),
+                            ]),
                           ),
-                        ),
-                      ]),
+                        ]),
+                      ),
                     ),
                   ),
                 ),
@@ -5707,17 +5976,36 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     );
   }
 
-  Widget _quotaBar(String label, double percent) {
+  /// 额度条：[warnLow] 且剩余 <20% 时条与百分比转橙并标「偏低」（审计 P1-11）。
+  /// 估算算法不变，只改呈现。
+  Widget _quotaBar(String label, double percent, {bool warnLow = false}) {
+    final low = warnLow && percent < 20;
+    final barColor = low ? AppColors.orange : kBlue;
     return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
       Row(children: [
         Text(label,
             style: TextStyle(
                 fontSize: 13.5, fontWeight: FontWeight.w600, color: kInk)),
+        if (low) ...[
+          const SizedBox(width: 6),
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 1),
+            decoration: BoxDecoration(
+              color: AppColors.warnBg,
+              borderRadius: BorderRadius.circular(AppRadius.pill),
+            ),
+            child: Text('偏低',
+                style: TextStyle(
+                    fontSize: 11,
+                    fontWeight: FontWeight.w600,
+                    color: AppColors.warnText)),
+          ),
+        ],
         const Spacer(),
         Text('${percent.toStringAsFixed(1)}%',
             style: TextStyle(
                 fontSize: 15,
-                color: kBlue,
+                color: barColor,
                 fontWeight: FontWeight.w700,
                 letterSpacing: -0.3,
                 fontFeatures: [FontFeature.tabularFigures()])),
@@ -5727,7 +6015,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
         value: (percent / 100).clamp(0, 1),
         minHeight: 8,
         backgroundColor: AppColors.fill2,
-        color: kBlue,
+        color: barColor,
         borderRadius: BorderRadius.circular(AppRadius.pill),
       ),
     ]);

@@ -246,6 +246,23 @@ class AccountManager {
     await _persist();
   }
 
+  /// 改名并持久化（与账号列表同一 secure storage key）；空名或 id 不存在时不做任何事。
+  /// 顺带 bump 状态 revision，账户面板（监听 revision）头部名字随之刷新。
+  Future<void> rename(String id, String name) async {
+    final trimmed = name.trim();
+    if (trimmed.isEmpty) return;
+    var changed = false;
+    _accounts = _accounts.map((account) {
+      if (account.id != id) return account;
+      changed = true;
+      return account.copyWith(name: trimmed);
+    }).toList(growable: false);
+    if (!changed) return;
+    await _persist();
+    AccountStatusStore.instance.revision.value++;
+    AppLog.instance.info('账户', '账号改名为「$trimmed」');
+  }
+
   String _newId() {
     // 时间戳 + 自增计数，并与现有 id 查重，保证唯一。
     var id = '';
@@ -295,16 +312,32 @@ class AccountManager {
 }
 
 /// 账号切换区：顶部 [DragChips] 横向点按 / 长按拖动切换，
-/// 下方账号列表（名称 + token 掩码 + 当前标记），可添加、可删除。
+/// 下方账号列表（名称 + token 掩码 + 当前标记），可添加、可删除、可改名。
 ///
 /// 删除先弹内部确认对话框，用户确认后才回调 [onDelete]；
 /// 真正的增删切换由调用方接到 [AccountManager] 后重建本组件。
-class AccountSwitcher extends StatelessWidget {
+/// 改名同理优先回调 [onRename]；调用方没接时内部直接走
+/// [AccountManager.rename] 并本地覆盖显示名（设置页无需改代码即可改名）。
+///
+/// [panelMode] 为账户面板专用呈现（审计 P0-6）：面板头已展示当前账号
+/// 全量信息，故不画 chip 行；单账号时不画列表卡，只留「添加账号」入口
+/// 与该账号的 ⋯ 菜单（改名/删除/重新查询不因此丢失）；多账号才出列表，
+/// 且当前账号行只写「当前使用中」，不再重复套餐/Anlas/掩码。
+/// 默认 false = 设置页原样（chip + 列表 + 全量摘要），不回归。
+class AccountSwitcher extends StatefulWidget {
   final List<NovelAiAccount> accounts;
   final String? activeId;
   final ValueChanged<String> onSwitch;
   final VoidCallback onAdd;
   final ValueChanged<NovelAiAccount> onDelete;
+
+  /// 改名回调（账号, 新名）；null 时内部持久化 + 本地覆盖显示。
+  final void Function(NovelAiAccount account, String newName)? onRename;
+
+  /// 「重新查询此账号」回调；null 时 ⋯ 菜单不出现该项（设置页）。
+  final ValueChanged<NovelAiAccount>? onRefreshAccount;
+
+  final bool panelMode;
 
   const AccountSwitcher({
     super.key,
@@ -313,7 +346,115 @@ class AccountSwitcher extends StatelessWidget {
     required this.onSwitch,
     required this.onAdd,
     required this.onDelete,
+    this.onRename,
+    this.onRefreshAccount,
+    this.panelMode = false,
   });
+
+  @override
+  State<AccountSwitcher> createState() => _AccountSwitcherState();
+}
+
+class _AccountSwitcherState extends State<AccountSwitcher> {
+  /// 内部改名（无 onRename 回调）后的显示名覆盖，父级重建传入新名后自然一致。
+  final Map<String, String> _renamed = {};
+
+  List<NovelAiAccount> get accounts => widget.accounts;
+  String? get activeId => widget.activeId;
+
+  String _displayName(NovelAiAccount account) =>
+      _renamed[account.id] ?? account.name;
+
+  Future<void> _renameDialog(NovelAiAccount account) async {
+    final controller = TextEditingController(text: _displayName(account));
+    final newName = await showDialog<String>(
+      context: context,
+      builder: (dialogContext) {
+        return AlertDialog(
+          backgroundColor: AppColors.cardSolid,
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(AppRadius.float),
+          ),
+          title: Text(
+            '改名',
+            style: TextStyle(
+              fontSize: 17,
+              fontWeight: FontWeight.w600,
+              color: _kInk,
+            ),
+          ),
+          content: TextField(
+            controller: controller,
+            autofocus: true,
+            maxLength: 24,
+            decoration: const InputDecoration(
+              labelText: '账号名称',
+              hintText: '如 主账号 / 备用',
+              counterText: '',
+            ),
+            onSubmitted: (v) => Navigator.of(dialogContext).pop(v),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(dialogContext).pop(),
+              child: Text('取消', style: TextStyle(color: _kBlue)),
+            ),
+            FilledButton(
+              onPressed: () =>
+                  Navigator.of(dialogContext).pop(controller.text),
+              style: FilledButton.styleFrom(
+                backgroundColor: _kBlue,
+                foregroundColor: Colors.white,
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(AppRadius.md),
+                ),
+              ),
+              child: const Text('保存'),
+            ),
+          ],
+        );
+      },
+    );
+    final trimmed = newName?.trim() ?? '';
+    if (trimmed.isEmpty || trimmed == _displayName(account)) return;
+    if (widget.onRename != null) {
+      widget.onRename!(account, trimmed);
+    } else {
+      await AccountManager.instance.rename(account.id, trimmed);
+      if (mounted) setState(() => _renamed[account.id] = trimmed);
+    }
+  }
+
+  /// ⋯ 菜单：改名 / 重新查询此账号（有回调时）/ 删除账号。
+  Widget _accountMenu(NovelAiAccount account) {
+    return PopupMenuButton<String>(
+      tooltip: '账号操作',
+      icon: Icon(Icons.more_horiz, size: 20, color: _kGray),
+      color: AppColors.cardSolid,
+      shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(AppRadius.md)),
+      onSelected: (v) {
+        if (v == 'rename') _renameDialog(account);
+        if (v == 'refresh') widget.onRefreshAccount?.call(account);
+        if (v == 'delete') _confirmDelete(context, account);
+      },
+      itemBuilder: (_) => [
+        const PopupMenuItem<String>(
+          value: 'rename',
+          child: Text('改名'),
+        ),
+        if (widget.onRefreshAccount != null)
+          const PopupMenuItem<String>(
+            value: 'refresh',
+            child: Text('重新查询此账号'),
+          ),
+        PopupMenuItem<String>(
+          value: 'delete',
+          child: Text('删除账号', style: TextStyle(color: AppColors.red)),
+        ),
+      ],
+    );
+  }
 
   Future<void> _confirmDelete(
     BuildContext context,
@@ -336,7 +477,7 @@ class AccountSwitcher extends StatelessWidget {
             ),
           ),
           content: Text(
-            '确定删除「${account.name}」（${account.masked}）吗？此操作不可撤销。',
+            '确定删除「${_displayName(account)}」（${account.masked}）吗？此操作不可撤销。',
             style: TextStyle(fontSize: 15, color: _kGray, height: 1.4),
           ),
           actions: [
@@ -359,15 +500,15 @@ class AccountSwitcher extends StatelessWidget {
         );
       },
     );
-    if (confirmed == true) onDelete(account);
+    if (confirmed == true) widget.onDelete(account);
   }
 
-  Widget _addButton() {
+  Widget _addButton({String label = '添加'}) {
     return Material(
       color: _kBlueTint,
       borderRadius: BorderRadius.circular(AppRadius.lg),
       child: InkWell(
-        onTap: onAdd,
+        onTap: widget.onAdd,
         borderRadius: BorderRadius.circular(AppRadius.lg),
         child: Padding(
           padding: EdgeInsets.symmetric(horizontal: 12, vertical: 6),
@@ -377,7 +518,7 @@ class AccountSwitcher extends StatelessWidget {
               Icon(Icons.add, size: 15, color: _kBlueDark),
               SizedBox(width: 2),
               Text(
-                '添加',
+                label,
                 style: TextStyle(
                   fontSize: 12,
                   fontWeight: FontWeight.w600,
@@ -393,14 +534,15 @@ class AccountSwitcher extends StatelessWidget {
 
   Widget _accountRow(BuildContext context, NovelAiAccount account) {
     final isActive = account.id == activeId;
-    final trimmedName = account.name.trim();
+    final trimmedName = _displayName(account).trim();
     final initial = trimmedName.isEmpty
         ? '?'
         : String.fromCharCode(trimmedName.runes.first);
     return Material(
       color: Colors.transparent,
       child: InkWell(
-        onTap: () => onSwitch(account.id),
+        // 点当前账号行不触发切换/全量刷新（审计 P1-10）；非当前才切换
+        onTap: isActive ? null : () => widget.onSwitch(account.id),
         child: Padding(
           padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 8),
           child: Row(
@@ -431,7 +573,7 @@ class AccountSwitcher extends StatelessWidget {
                     Row(children: [
                       Flexible(
                         child: Text(
-                          account.name,
+                          _displayName(account),
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
                           style: TextStyle(
@@ -465,8 +607,16 @@ class AccountSwitcher extends StatelessWidget {
                       ],
                     ]),
                     const SizedBox(height: 1),
-                    // 第二行：套餐 · Anlas 全量 · 掩码，额度是关键信息不截断
-                    ValueListenableBuilder<int>(
+                    // 第二行：套餐 · Anlas 全量 · 掩码，额度是关键信息不截断。
+                    // 面板模式下当前账号全量信息已在面板头+额度区，不重复（P0-6）
+                    if (widget.panelMode && isActive)
+                      Text(
+                        '当前使用中',
+                        style: TextStyle(
+                            fontSize: 12, height: 1.35, color: _kGray),
+                      )
+                    else
+                      ValueListenableBuilder<int>(
                       valueListenable:
                           AccountStatusStore.instance.revision,
                       builder: (context, _, __) {
@@ -487,24 +637,8 @@ class AccountSwitcher extends StatelessWidget {
                   ],
                 ),
               ),
-              // 删除收进 ⋯ 菜单（确认弹窗保留），不再常驻垃圾桶图标
-              PopupMenuButton<String>(
-                tooltip: '账号操作',
-                icon: Icon(Icons.more_horiz, size: 20, color: _kGray),
-                color: AppColors.cardSolid,
-                shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(AppRadius.md)),
-                onSelected: (v) {
-                  if (v == 'delete') _confirmDelete(context, account);
-                },
-                itemBuilder: (_) => [
-                  PopupMenuItem<String>(
-                    value: 'delete',
-                    child: Text('删除账号',
-                        style: TextStyle(color: AppColors.red)),
-                  ),
-                ],
-              ),
+              // ⋯ 菜单：改名 / 重新查询 / 删除（确认弹窗保留）
+              _accountMenu(account),
             ],
           ),
         ),
@@ -512,8 +646,55 @@ class AccountSwitcher extends StatelessWidget {
     );
   }
 
+  Widget _listCard(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.all(5),
+      decoration: BoxDecoration(
+        color: AppColors.fillSolid,
+        borderRadius: BorderRadius.circular(AppRadius.cardXl),
+        border: Border.all(color: AppColors.line),
+      ),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          for (var i = 0; i < accounts.length; i++) ...[
+            if (i > 0)
+              Divider(
+                height: 1,
+                thickness: 1,
+                indent: 59,
+                color: _kSeparator,
+              ),
+            _accountRow(context, accounts[i]),
+          ],
+        ],
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
+    // 账户面板模式（P0-6）：无 chip 行；单账号只留添加入口 + ⋯ 菜单，
+    // 多账号才出列表卡，列表下方一行添加入口。
+    if (widget.panelMode) {
+      if (accounts.length <= 1) {
+        return Row(children: [
+          _addButton(label: '添加账号'),
+          const Spacer(),
+          if (accounts.isNotEmpty) _accountMenu(accounts.first),
+        ]);
+      }
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          _listCard(context),
+          const SizedBox(height: 10),
+          Align(alignment: Alignment.centerLeft, child: _addButton(label: '添加账号')),
+        ],
+      );
+    }
+    // 设置页：原样 chip 行 + 列表卡
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       mainAxisSize: MainAxisSize.min,
@@ -529,11 +710,14 @@ class AccountSwitcher extends StatelessWidget {
                   : DragChips<String>(
                       items: [
                         for (final account in accounts)
-                          (account.id, account.name, -1, null), // -1 不显示计数徽章
+                          (account.id, _displayName(account), -1, null),
                       ],
                       // 无当前账号时传空串：不匹配任何项，即无高亮。
                       selected: activeId ?? '',
-                      onChanged: onSwitch,
+                      // 点当前 chip 不触发切换回调（P1-10）
+                      onChanged: (id) {
+                        if (id != activeId) widget.onSwitch(id);
+                      },
                     ),
             ),
             const SizedBox(width: 8),
@@ -542,29 +726,7 @@ class AccountSwitcher extends StatelessWidget {
         ),
         if (accounts.isNotEmpty) ...[
           const SizedBox(height: 10),
-          Container(
-            padding: const EdgeInsets.all(5),
-            decoration: BoxDecoration(
-              color: AppColors.fillSolid,
-              borderRadius: BorderRadius.circular(AppRadius.cardXl),
-              border: Border.all(color: AppColors.line),
-            ),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                for (var i = 0; i < accounts.length; i++) ...[
-                  if (i > 0)
-                    Divider(
-                      height: 1,
-                      thickness: 1,
-                      indent: 59,
-                      color: _kSeparator,
-                    ),
-                  _accountRow(context, accounts[i]),
-                ],
-              ],
-            ),
-          ),
+          _listCard(context),
         ],
       ],
     );
