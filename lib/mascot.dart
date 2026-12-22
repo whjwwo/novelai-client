@@ -999,7 +999,14 @@ class MascotAvatar extends StatelessWidget {
         child: Image.asset(
           'assets/mascot/face.webp',
           fit: BoxFit.cover,
-          cacheWidth:/// 关于页看板娘卡：横幅图（点按展开/收起）+ 配色 + 一句话。
+          cacheWidth: 156,
+        ),
+      ),
+    );
+  }
+}
+
+/// 关于页看板娘卡：横幅图（点按展开/收起）+ 配色 + 一句话。
 /// beta.9 设置审计 P0-5：默认矮横幅不再占 1.5 屏；P1-12 色卡点按复制色值。
 class MascotAboutCard extends StatefulWidget {
   /// 色卡复制回调（设置页弹提示）；null 时只复制不提示。
