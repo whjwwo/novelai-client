@@ -95,7 +95,7 @@ const List<UpscaleModel> kUpscaleModels = [
 ];
 
 /// 可选模型下载与存放：文档目录 realsr-models/<dir>/x<scale>.{param,bin}，
-/// 原生层以绝对路径 modelDirPath 读取（校验在 filesDir 内）。
+/// 原生层以绝对路径 modelDirPath 读取（校验在 filesDir/app_flutter 内）。
 class UpscaleModelStore {
   static Future<Directory> dirFor(UpscaleModel model) async {
     final docs = await getApplicationDocumentsDirectory();

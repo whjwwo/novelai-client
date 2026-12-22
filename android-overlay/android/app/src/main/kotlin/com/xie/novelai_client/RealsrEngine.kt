@@ -283,11 +283,16 @@ class RealsrEngine(private val context: Context) {
 
         emitProgress("准备", 0.0, "释放模型并准备引擎")
         val realsrHome = ensureAssetsReleased()
-        // 可选下载模型在文档目录：只允许 filesDir 内的绝对路径
+        // 可选下载模型在文档目录（app_flutter，与 filesDir 同级）：
+        // 只允许 filesDir 或 app_flutter 内的绝对路径
         val modelDir = if (!modelDirPath.isNullOrEmpty()) {
             val dir = File(modelDirPath).canonicalFile
-            val home = context.filesDir.canonicalFile
-            if (!dir.path.startsWith(home.path + File.separator)) {
+            val filesHome = context.filesDir.canonicalFile
+            val docsHome = File(filesHome.parentFile, "app_flutter").canonicalFile
+            val allowed = listOf(filesHome, docsHome).any {
+                dir.path.startsWith(it.path + File.separator)
+            }
+            if (!allowed) {
                 throw EngineException("BAD_ARGS", "非法 modelDirPath: $modelDirPath")
             }
             dir
