@@ -17,6 +17,34 @@ String promptCostLabel({
   return '约 −$costAnlas Anlas';
 }
 
+/// 补全首屏可见行数（beta.4 修遮挡）：补全在编辑区顶部流式占位，
+/// 行数按面板高度预算封顶，保证编辑区至少留 [editorMinHeight]
+/// （约 6 行）露在补全下方，光标所在行不被盖住。
+/// [chromeHeight] 为面板内补全/编辑区之外的固定高度估算
+/// （页签头+生成行+工具行+模式/角色卡），[panelChromeHeight]
+/// 为补全自身分类行等固定高度；每行卡片高 62。
+int completionVisibleRows({
+  required double sheetHeight,
+  required double chromeHeight,
+  required int suggestionCount,
+  required int suggestionTotal,
+  double editorMinHeight = 132,
+  double panelChromeHeight = 52,
+}) {
+  if (suggestionTotal <= 0) return 0;
+  final desired = suggestionCount.clamp(4, 8);
+  final byTotal = (suggestionTotal + 1) ~/ 2;
+  final budget =
+      ((sheetHeight - chromeHeight - editorMinHeight - panelChromeHeight) /
+              62)
+          .floor();
+  final capped = budget < 2 ? 2 : budget;
+  var rows = desired;
+  if (rows > byTotal) rows = byTotal;
+  if (rows > capped) rows = capped;
+  return rows < 1 ? 1 : rows;
+}
+
 /// 顶层逗号分段：权重组 `1.2::a, b::`、`{{a, b}}`、`[[a, b]]`、
 /// 括号内的逗号不切分，保证格式化/查重不拆权重组。
 List<String> splitPromptSegments(String text) {

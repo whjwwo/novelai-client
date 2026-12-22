@@ -7355,13 +7355,17 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
               visibleCount = 40;
             }
             final visibleSuggestions = suggestions.take(visibleCount).toList();
-            // 卡片式补全（Xie 截图参考）：双列卡片，首屏行数按建议数折半
-            final viewportCards = max(
-                2,
-                min(visibleSuggestions.length,
-                    _settings.suggestionCount.clamp(4, 8) * 2));
-            final completionListHeight =
-                ((viewportCards + 1) ~/ 2) * 62.0 + 8;
+            // 卡片式补全双列；首屏行数按面板高度预算封顶（beta.4）：
+            // 补全流式占位后编辑区至少留约 6 行，光标行不被遮挡，
+            // 多余候选在补全内下滑分页。chrome 估算：页签头 62 +
+            // 生成行 70 + 工具行 66 + 模式行/角色卡。
+            final completionRows = completionVisibleRows(
+              sheetHeight: sheetHeight,
+              chromeHeight: 62 + 70 + 66 + (tab == 0 ? 44 : tab == 2 ? 118 : 0),
+              suggestionCount: _settings.suggestionCount,
+              suggestionTotal: visibleSuggestions.length,
+            );
+            final completionListHeight = completionRows * 62.0 + 8;
 
             void insertTag(TagItem t) {
               final base = t.category == 1
@@ -9040,254 +9044,17 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                                                   ]));
                                         }),
                                       ],
-                                      Expanded(
-                                        child: (tab == 2 && charSub == 2)
-                                            ? _charPositionPanel(
-                                                _chars[charIx.clamp(
-                                                    0, _chars.length - 1)],
-                                                charIx.clamp(
-                                                    0, _chars.length - 1),
-                                                setSheet)
-                                            : Container(
-                                                padding:
-                                                    const EdgeInsets.symmetric(
-                                                        horizontal: 13,
-                                                        vertical: 11),
-                                                decoration: BoxDecoration(
-                                                  color: AppColors.fillSolid,
-                                                  borderRadius:
-                                                      BorderRadius.circular(
-                                                          AppRadius.lg),
-                                                ),
-                                                // 选中态深蓝底，与权重浅底+下划线分离
-                                                child: Theme(
-                                                  data: Theme.of(context)
-                                                      .copyWith(
-                                                    textSelectionTheme:
-                                                        TextSelectionThemeData(
-                                                      selectionColor: AppColors
-                                                          .blue
-                                                          .withValues(
-                                                              alpha: 0.30),
-                                                      cursorColor: kBlue,
-                                                      selectionHandleColor:
-                                                          kBlue,
-                                                    ),
-                                                  ),
-                                                  child: TextField(
-                                                    controller: controller,
-                                                    scrollController:
-                                                        editorScroll,
-                                                    maxLines: null,
-                                                    expands: true,
-                                                    cursorColor: kBlue,
-                                                    textAlignVertical:
-                                                        TextAlignVertical.top,
-                                                    style: TextStyle(
-                                                        fontSize: 12.5,
-                                                        height: 1.78,
-                                                        letterSpacing: -0.125,
-                                                        color: kInk),
-                                                    decoration: InputDecoration(
-                                                      border: InputBorder.none,
-                                                      hintText: tab == 0
-                                                          ? '正面提示词（支持中文/拼音补全）'
-                                                          : tab == 1
-                                                              ? '负面提示词'
-                                                              : charSub == 1
-                                                                  ? '${_chars[charIx.clamp(0, _chars.length - 1)].displayName(charIx)} 负面提示词'
-                                                                  : '${_chars[charIx.clamp(0, _chars.length - 1)].displayName(charIx)} 正面（自动加 girl 前缀）',
-                                                      hintStyle: TextStyle(
-                                                          color: kGray,
-                                                          fontSize: 13),
-                                                    ),
-                                                    onChanged: (v) {
-                                                      final prev =
-                                                          lastTexts[controller];
-                                                      if (prev != null &&
-                                                          prev != v) {
-                                                        stackFor(controller).record(
-                                                            prev,
-                                                            nowMs: DateTime
-                                                                    .now()
-                                                                .millisecondsSinceEpoch);
-                                                      }
-                                                      setSheet(() {
-                                                        completionArmed = true;
-                                                        completionDismissed =
-                                                            false;
-                                                      });
-                                                    },
-                                                    contextMenuBuilder:
-                                                        (ctx, editableState) {
-                                                      final sel =
-                                                          controller.selection;
-                                                      final hasSel = tab == 0 &&
-                                                          sel.isValid &&
-                                                          !sel.isCollapsed;
-                                                      final items =
-                                                          <ContextMenuButtonItem>[
-                                                        if (hasSel &&
-                                                            _fixedMode)
-                                                          ContextMenuButtonItem(
-                                                            label: '设为固定标签',
-                                                            onPressed: () {
-                                                              final a = sel
-                                                                  .start
-                                                                  .clamp(
-                                                                      0,
-                                                                      controller
-                                                                          .text
-                                                                          .length);
-                                                              final b = sel.end
-                                                                  .clamp(
-                                                                      0,
-                                                                      controller
-                                                                          .text
-                                                                          .length);
-                                                              if (b > a) {
-                                                                _addFixed(a, b);
-                                                                _toast(
-                                                                    '已固定该段，填入/速测不会影响它');
-                                                              }
-                                                              editableState
-                                                                  .hideToolbar();
-                                                              setSheet(() {});
-                                                            },
-                                                          ),
-                                                        if (hasSel &&
-                                                            _fixedMode &&
-                                                            _fixedSegs.any((e) =>
-                                                                sel.start <
-                                                                    e.end &&
-                                                                sel.end >
-                                                                    e.start))
-                                                          ContextMenuButtonItem(
-                                                            label: '取消固定',
-                                                            onPressed: () {
-                                                              _removeFixedOverlapping(
-                                                                  sel.start,
-                                                                  sel.end);
-                                                              editableState
-                                                                  .hideToolbar();
-                                                              setSheet(() {});
-                                                            },
-                                                          ),
-                                                        if (hasSel &&
-                                                            _artistTestMode)
-                                                          ContextMenuButtonItem(
-                                                            label: '设为画师替换位',
-                                                            onPressed: () {
-                                                              final a = sel
-                                                                  .start
-                                                                  .clamp(
-                                                                      0,
-                                                                      controller
-                                                                          .text
-                                                                          .length);
-                                                              final b = sel.end
-                                                                  .clamp(
-                                                                      0,
-                                                                      controller
-                                                                          .text
-                                                                          .length);
-                                                              if (b > a) {
-                                                                _setSlot(a, b);
-                                                                _toast(
-                                                                    '已设为画师替换位：$_slotText');
-                                                              }
-                                                              editableState
-                                                                  .hideToolbar();
-                                                              setSheet(() {});
-                                                            },
-                                                          ),
-                                                        ...editableState
-                                                            .contextMenuButtonItems,
-                                                      ];
-                                                      return AdaptiveTextSelectionToolbar
-                                                          .buttonItems(
-                                                        anchors: editableState
-                                                            .contextMenuAnchors,
-                                                        buttonItems: items,
-                                                      );
-                                                    },
-                                                  ),
-                                                ),
-                                              ),
-                                      ),
-                                      if (findGluedArtists(controller.text)
-                                          .isNotEmpty) ...[
-                                        const SizedBox(height: 8),
+                                      // 补全在编辑区顶部流式占位（不悬浮覆盖）：
+                                      // 编辑区被压到补全下方，光标行始终可见，
+                                      // 参考图浮层在输入框上方留可见行的效果。
+                                      if (showCompletionLayer)
                                         Container(
-                                          padding: const EdgeInsets.fromLTRB(
-                                              12, 7, 6, 7),
-                                          decoration: BoxDecoration(
-                                            color: AppColors.warnBg,
-                                            borderRadius: BorderRadius.circular(
-                                                AppRadius.md),
-                                            border: Border.all(
-                                                color: AppColors.rust
-                                                    .withValues(alpha: 0.2)),
-                                          ),
-                                          child: Row(children: [
-                                            Icon(Icons.warning_amber_rounded,
-                                                size: 16,
-                                                color: AppColors.rust),
-                                            const SizedBox(width: 7),
-                                            Expanded(
-                                              child: Text(
-                                                '画师名可能粘连：${findGluedArtists(controller.text).map((n) => 'artist:$n').join('、')} 名字后需空格，否则可能出鬼图',
-                                                style: TextStyle(
-                                                    fontSize: 12,
-                                                    height: 1.35,
-                                                    color: AppColors.rust),
-                                              ),
-                                            ),
-                                            TextButton(
-                                              onPressed: () {
-                                                for (final c in [
-                                                  _prompt,
-                                                  _uc,
-                                                  for (final e in _chars) e.pos,
-                                                  for (final e in _chars) e.neg,
-                                                ]) {
-                                                  final fixed =
-                                                      fixGluedArtists(c.text);
-                                                  if (fixed != c.text) {
-                                                    stackFor(c).record(c.text,
-                                                        nowMs: DateTime.now()
-                                                            .millisecondsSinceEpoch,
-                                                        force: true);
-                                                    c.value = TextEditingValue(
-                                                      text: fixed,
-                                                      selection: TextSelection
-                                                          .collapsed(
-                                                              offset:
-                                                                  fixed.length),
-                                                    );
-                                                  }
-                                                }
-                                                setSheet(() {});
-                                                _saveIndex();
-                                                _toast('已为画师名补空格，可撤销');
-                                              },
-                                              child: const Text('一键修复'),
-                                            ),
-                                          ]),
-                                        ),
-                                      ],
-                                    ]),
-                                    // 补全悬浮层：贴编辑框顶部（输入框上方），分类计数在顶
-                                    if (showCompletionLayer)
-                                      Positioned(
-                                        left: 0,
-                                        right: 0,
-                                        top: 6,
-                                        child: Container(
+                                          margin: const EdgeInsets.only(
+                                              bottom: 8),
                                           padding: const EdgeInsets.fromLTRB(
                                               6, 2, 6, 5),
                                           decoration: BoxDecoration(
-                                            // 审计 P0：补全浮层实底，候选不再与原文重叠透出
+                                            // 实底卡片流式占位，不覆盖原文
                                             color: AppColors.cardSolid,
                                             borderRadius: BorderRadius.circular(
                                                 AppRadius.lg),
@@ -9295,13 +9062,9 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                                                 color: AppColors.separator),
                                             boxShadow: const [
                                               BoxShadow(
-                                                  color: Color(0x0A000000),
-                                                  blurRadius: 6,
-                                                  offset: Offset(0, 2)),
-                                              BoxShadow(
-                                                  color: Color(0x1F000000),
-                                                  blurRadius: 36,
-                                                  offset: Offset(0, 14)),
+                                                  color: Color(0x0F000000),
+                                                  blurRadius: 12,
+                                                  offset: Offset(0, 3)),
                                             ],
                                           ),
                                           child: Stack(children: [
@@ -9345,7 +9108,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                                               const SizedBox(height: 4),
                                               SizedBox(
                                                 height: suggestions.isEmpty
-                                                    ? 132
+                                                    ? 104
                                                     : completionListHeight,
                                                 child: suggestions.isEmpty
                                                     ? _completionEmptyGuide(
@@ -9556,7 +9319,250 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                                             ),
                                           ]),
                                         ),
+                                      Expanded(
+                                        child: (tab == 2 && charSub == 2)
+                                            ? _charPositionPanel(
+                                                _chars[charIx.clamp(
+                                                    0, _chars.length - 1)],
+                                                charIx.clamp(
+                                                    0, _chars.length - 1),
+                                                setSheet)
+                                            : Container(
+                                                padding:
+                                                    const EdgeInsets.symmetric(
+                                                        horizontal: 13,
+                                                        vertical: 11),
+                                                decoration: BoxDecoration(
+                                                  color: AppColors.fillSolid,
+                                                  borderRadius:
+                                                      BorderRadius.circular(
+                                                          AppRadius.lg),
+                                                ),
+                                                // 选中态深蓝底，与权重浅底+下划线分离
+                                                child: Theme(
+                                                  data: Theme.of(context)
+                                                      .copyWith(
+                                                    textSelectionTheme:
+                                                        TextSelectionThemeData(
+                                                      selectionColor: AppColors
+                                                          .blue
+                                                          .withValues(
+                                                              alpha: 0.30),
+                                                      cursorColor: kBlue,
+                                                      selectionHandleColor:
+                                                          kBlue,
+                                                    ),
+                                                  ),
+                                                  child: TextField(
+                                                    controller: controller,
+                                                    scrollController:
+                                                        editorScroll,
+                                                    // 补全占位后编辑区变矮：
+                                                    // 光标行上下留白，
+                                                    // 打字时自动滚入可见区
+                                                    scrollPadding:
+                                                        const EdgeInsets
+                                                            .fromLTRB(
+                                                            12, 12, 12, 36),
+                                                    maxLines: null,
+                                                    expands: true,
+                                                    cursorColor: kBlue,
+                                                    textAlignVertical:
+                                                        TextAlignVertical.top,
+                                                    style: TextStyle(
+                                                        fontSize: 12.5,
+                                                        height: 1.78,
+                                                        letterSpacing: -0.125,
+                                                        color: kInk),
+                                                    decoration: InputDecoration(
+                                                      border: InputBorder.none,
+                                                      hintText: tab == 0
+                                                          ? '正面提示词（支持中文/拼音补全）'
+                                                          : tab == 1
+                                                              ? '负面提示词'
+                                                              : charSub == 1
+                                                                  ? '${_chars[charIx.clamp(0, _chars.length - 1)].displayName(charIx)} 负面提示词'
+                                                                  : '${_chars[charIx.clamp(0, _chars.length - 1)].displayName(charIx)} 正面（自动加 girl 前缀）',
+                                                      hintStyle: TextStyle(
+                                                          color: kGray,
+                                                          fontSize: 13),
+                                                    ),
+                                                    onChanged: (v) {
+                                                      final prev =
+                                                          lastTexts[controller];
+                                                      if (prev != null &&
+                                                          prev != v) {
+                                                        stackFor(controller).record(
+                                                            prev,
+                                                            nowMs: DateTime
+                                                                    .now()
+                                                                .millisecondsSinceEpoch);
+                                                      }
+                                                      setSheet(() {
+                                                        completionArmed = true;
+                                                        completionDismissed =
+                                                            false;
+                                                      });
+                                                    },
+                                                    contextMenuBuilder:
+                                                        (ctx, editableState) {
+                                                      final sel =
+                                                          controller.selection;
+                                                      final hasSel = tab == 0 &&
+                                                          sel.isValid &&
+                                                          !sel.isCollapsed;
+                                                      final items =
+                                                          <ContextMenuButtonItem>[
+                                                        if (hasSel &&
+                                                            _fixedMode)
+                                                          ContextMenuButtonItem(
+                                                            label: '设为固定标签',
+                                                            onPressed: () {
+                                                              final a = sel
+                                                                  .start
+                                                                  .clamp(
+                                                                      0,
+                                                                      controller
+                                                                          .text
+                                                                          .length);
+                                                              final b = sel.end
+                                                                  .clamp(
+                                                                      0,
+                                                                      controller
+                                                                          .text
+                                                                          .length);
+                                                              if (b > a) {
+                                                                _addFixed(a, b);
+                                                                _toast(
+                                                                    '已固定该段，填入/速测不会影响它');
+                                                              }
+                                                              editableState
+                                                                  .hideToolbar();
+                                                              setSheet(() {});
+                                                            },
+                                                          ),
+                                                        if (hasSel &&
+                                                            _fixedMode &&
+                                                            _fixedSegs.any((e) =>
+                                                                sel.start <
+                                                                    e.end &&
+                                                                sel.end >
+                                                                    e.start))
+                                                          ContextMenuButtonItem(
+                                                            label: '取消固定',
+                                                            onPressed: () {
+                                                              _removeFixedOverlapping(
+                                                                  sel.start,
+                                                                  sel.end);
+                                                              editableState
+                                                                  .hideToolbar();
+                                                              setSheet(() {});
+                                                            },
+                                                          ),
+                                                        if (hasSel &&
+                                                            _artistTestMode)
+                                                          ContextMenuButtonItem(
+                                                            label: '设为画师替换位',
+                                                            onPressed: () {
+                                                              final a = sel
+                                                                  .start
+                                                                  .clamp(
+                                                                      0,
+                                                                      controller
+                                                                          .text
+                                                                          .length);
+                                                              final b = sel.end
+                                                                  .clamp(
+                                                                      0,
+                                                                      controller
+                                                                          .text
+                                                                          .length);
+                                                              if (b > a) {
+                                                                _setSlot(a, b);
+                                                                _toast(
+                                                                    '已设为画师替换位：$_slotText');
+                                                              }
+                                                              editableState
+                                                                  .hideToolbar();
+                                                              setSheet(() {});
+                                                            },
+                                                          ),
+                                                        ...editableState
+                                                            .contextMenuButtonItems,
+                                                      ];
+                                                      return AdaptiveTextSelectionToolbar
+                                                          .buttonItems(
+                                                        anchors: editableState
+                                                            .contextMenuAnchors,
+                                                        buttonItems: items,
+                                                      );
+                                                    },
+                                                  ),
+                                                ),
+                                              ),
                                       ),
+                                      if (findGluedArtists(controller.text)
+                                          .isNotEmpty) ...[
+                                        const SizedBox(height: 8),
+                                        Container(
+                                          padding: const EdgeInsets.fromLTRB(
+                                              12, 7, 6, 7),
+                                          decoration: BoxDecoration(
+                                            color: AppColors.warnBg,
+                                            borderRadius: BorderRadius.circular(
+                                                AppRadius.md),
+                                            border: Border.all(
+                                                color: AppColors.rust
+                                                    .withValues(alpha: 0.2)),
+                                          ),
+                                          child: Row(children: [
+                                            Icon(Icons.warning_amber_rounded,
+                                                size: 16,
+                                                color: AppColors.rust),
+                                            const SizedBox(width: 7),
+                                            Expanded(
+                                              child: Text(
+                                                '画师名可能粘连：${findGluedArtists(controller.text).map((n) => 'artist:$n').join('、')} 名字后需空格，否则可能出鬼图',
+                                                style: TextStyle(
+                                                    fontSize: 12,
+                                                    height: 1.35,
+                                                    color: AppColors.rust),
+                                              ),
+                                            ),
+                                            TextButton(
+                                              onPressed: () {
+                                                for (final c in [
+                                                  _prompt,
+                                                  _uc,
+                                                  for (final e in _chars) e.pos,
+                                                  for (final e in _chars) e.neg,
+                                                ]) {
+                                                  final fixed =
+                                                      fixGluedArtists(c.text);
+                                                  if (fixed != c.text) {
+                                                    stackFor(c).record(c.text,
+                                                        nowMs: DateTime.now()
+                                                            .millisecondsSinceEpoch,
+                                                        force: true);
+                                                    c.value = TextEditingValue(
+                                                      text: fixed,
+                                                      selection: TextSelection
+                                                          .collapsed(
+                                                              offset:
+                                                                  fixed.length),
+                                                    );
+                                                  }
+                                                }
+                                                setSheet(() {});
+                                                _saveIndex();
+                                                _toast('已为画师名补空格，可撤销');
+                                              },
+                                              child: const Text('一键修复'),
+                                            ),
+                                          ]),
+                                        ),
+                                      ],
+                                    ]),
                                   ]),
                                 ),
                         ),

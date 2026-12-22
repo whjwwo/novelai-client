@@ -8,7 +8,49 @@ import 'package:novelai_client/update_check.dart';
 void main() {
   group('提示词审计 P0+P1（v0.9.1-beta.1）', () {
     test('版本单源同步', () {
-      expect(kAppVersion, '0.9.1-beta.3');
+      expect(kAppVersion, '0.9.1-beta.4');
+    });
+
+    test('补全行数预算：编辑区至少留约6行不被遮挡', () {
+      // 常规面板 680、正面 chrome 242：预算 (680-242-132-52)/62=4 行
+      expect(
+          completionVisibleRows(
+              sheetHeight: 680,
+              chromeHeight: 242,
+              suggestionCount: 6,
+              suggestionTotal: 40),
+          4);
+      // 面板更高时恢复设置行数
+      expect(
+          completionVisibleRows(
+              sheetHeight: 900,
+              chromeHeight: 242,
+              suggestionCount: 6,
+              suggestionTotal: 40),
+          6);
+      // 候选少时按候选折半，不留空行
+      expect(
+          completionVisibleRows(
+              sheetHeight: 680,
+              chromeHeight: 242,
+              suggestionCount: 6,
+              suggestionTotal: 3),
+          2);
+      // 极矮面板也至少 2 行，编辑区靠 Expanded 兜底可见
+      expect(
+          completionVisibleRows(
+              sheetHeight: 420,
+              chromeHeight: 316,
+              suggestionCount: 8,
+              suggestionTotal: 40),
+          2);
+      expect(
+          completionVisibleRows(
+              sheetHeight: 680,
+              chromeHeight: 242,
+              suggestionCount: 6,
+              suggestionTotal: 0),
+          0);
     });
 
     test('费用短文案单行不折行', () {
