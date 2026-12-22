@@ -8,10 +8,10 @@ import 'package:path_provider/path_provider.dart';
 import 'app_log.dart';
 
 /// 当前版本，单源：CI 构建时从 pubspec.yaml / git tag 注入
-/// `--dart-define=APP_VERSION=x.y.z`，本地与未注入构建用下面的默认值。
+/// `--dart-define=APP_VERSION=x.y.z[-beta.N]`，本地与未注入构建用下面的默认值。
 /// 改版本只改 pubspec.yaml 并同步这里的 defaultValue，不要在别处再写死版本号。
 const String kAppVersion =
-    String.fromEnvironment('APP_VERSION', defaultValue: '0.8.76');
+    String.fromEnvironment('APP_VERSION', defaultValue: '0.9.0-beta.1');
 
 class ReleaseInfo {
   final String tag; // v0.8.52
@@ -55,21 +55,55 @@ class UpdateChecker {
   static const _apiList =
       'https://api.github.com/repos/whjwwo/novelai-client/releases?per_page=10';
 
-  static List<int> _parse(String v) => v
-      .replaceFirst(RegExp(r'^v'), '')
-      .split('.')
-      .map((e) => int.tryParse(e.replaceAll(RegExp(r'[^0-9]'), '')) ?? 0)
-      .toList();
-
-  static bool isNewer(String remote, String local) {
-    final r = _parse(remote), l = _parse(local);
-    for (var i = 0; i < 3; i++) {
-      final rv = i < r.length ? r[i] : 0;
-      final lv = i < l.length ? l[i] : 0;
-      if (rv != lv) return rv > lv;
-    }
-    return false;
+  /// 解析完整 semver：主版本段 + 可选预发布标识（`-beta.N` 等）。
+  /// 构建元数据（`+85`）按 semver 规则不参与比较，`v` 前缀容忍。
+  static ({List<int> core, List<String> pre}) _parse(String v) {
+    var s = v.trim().replaceFirst(RegExp(r'^v'), '');
+    final plus = s.indexOf('+');
+    if (plus >= 0) s = s.substring(0, plus);
+    final dash = s.indexOf('-');
+    final corePart = dash >= 0 ? s.substring(0, dash) : s;
+    final prePart = dash >= 0 ? s.substring(dash + 1) : '';
+    return (
+      core: corePart
+          .split('.')
+          .map((e) => int.tryParse(e.replaceAll(RegExp(r'[^0-9]'), '')) ?? 0)
+          .toList(),
+      pre: prePart.isEmpty ? const <String>[] : prePart.split('.'),
+    );
   }
+
+  /// 完整 semver 比较：先比主版本；同主版本正式版 > 预发布版
+  /// （0.9.0 > 0.9.0-beta.99）；预发布标识逐段比，纯数字段按数值比
+  /// （beta.10 > beta.2），数字段 < 字母段，前缀相同时段少者小。
+  /// 返回 >0 表示 [a] 更新，<0 表示 [b] 更新，0 相等。
+  static int compareVersions(String a, String b) {
+    final pa = _parse(a), pb = _parse(b);
+    for (var i = 0; i < 3; i++) {
+      final av = i < pa.core.length ? pa.core[i] : 0;
+      final bv = i < pb.core.length ? pb.core[i] : 0;
+      if (av != bv) return av.compareTo(bv);
+    }
+    if (pa.pre.isEmpty && pb.pre.isEmpty) return 0;
+    if (pa.pre.isEmpty) return 1; // 正式版 > beta
+    if (pb.pre.isEmpty) return -1;
+    final n = pa.pre.length > pb.pre.length ? pa.pre.length : pb.pre.length;
+    for (var i = 0; i < n; i++) {
+      if (i >= pa.pre.length) return -1;
+      if (i >= pb.pre.length) return 1;
+      final ai = pa.pre[i], bi = pb.pre[i];
+      if (ai == bi) continue;
+      final an = int.tryParse(ai), bn = int.tryParse(bi);
+      if (an != null && bn != null) return an.compareTo(bn);
+      if (an != null) return -1; // 数字段 < 字母段（semver 规则）
+      if (bn != null) return 1;
+      return ai.compareTo(bi);
+    }
+    return 0;
+  }
+
+  static bool isNewer(String remote, String local) =>
+      compareVersions(remote, local) > 0;
 
   /// 兼容旧调用：只取新版信息。
   static Future<ReleaseInfo?> check({bool preview = true}) async =>
@@ -81,7 +115,8 @@ class UpdateChecker {
     final client = HttpClient()
       ..connectionTimeout = const Duration(seconds: 12);
     try {
-      final req = await client.getUrl(Uri.parse(preview ? _apiList : _apiLatest));
+      final req =
+          await client.getUrl(Uri.parse(preview ? _apiList : _apiLatest));
       req.headers.set(HttpHeaders.acceptHeader, 'application/vnd.github+json');
       req.headers.set(HttpHeaders.userAgentHeader, 'shuicangyu/$kAppVersion');
       final resp = await req.close();
@@ -94,14 +129,15 @@ class UpdateChecker {
       // 预览通道：列表含 prerelease，取版本号最高的一条；正式通道 latest 已排除 prerelease。
       Map<String, dynamic> json;
       if (decoded is List) {
-        final items = decoded.whereType<Map<String, dynamic>>().where((e) =>
-            e['draft'] != true &&
-            ((e['tag_name'] ?? '') as String).isNotEmpty).toList()
-          ..sort((a, b) => isNewer(
-                  (a['tag_name'] as String).replaceFirst(RegExp(r'^v'), ''),
-                  (b['tag_name'] as String).replaceFirst(RegExp(r'^v'), ''))
-              ? -1
-              : 1);
+        final items = decoded
+            .whereType<Map<String, dynamic>>()
+            .where((e) =>
+                e['draft'] != true &&
+                ((e['tag_name'] ?? '') as String).isNotEmpty)
+            .toList()
+          ..sort((a, b) => compareVersions(
+              (b['tag_name'] as String).replaceFirst(RegExp(r'^v'), ''),
+              (a['tag_name'] as String).replaceFirst(RegExp(r'^v'), '')));
         if (items.isEmpty) {
           return const UpdateCheckResult(UpdateCheckStatus.failed);
         }
@@ -130,17 +166,17 @@ class UpdateChecker {
       return UpdateCheckResult(UpdateCheckStatus.updateAvailable,
           remoteTag: tag,
           info: ReleaseInfo(
-        tag: tag,
-        version: version,
-        notes: ((json['body'] ?? '') as String).trim(),
-        apkUrl: (apk['browser_download_url'] ?? '') as String,
-        apkName: (apk['name'] ?? 'app-release-$tag.apk') as String,
-        apkSize: (apk['size'] as num?)?.toInt() ?? 0,
-        prerelease: json['prerelease'] == true,
-        apkDigest: (apk['digest'] as String?)?.trim().isNotEmpty == true
-            ? (apk['digest'] as String).trim()
-            : null,
-      ));
+            tag: tag,
+            version: version,
+            notes: ((json['body'] ?? '') as String).trim(),
+            apkUrl: (apk['browser_download_url'] ?? '') as String,
+            apkName: (apk['name'] ?? 'app-release-$tag.apk') as String,
+            apkSize: (apk['size'] as num?)?.toInt() ?? 0,
+            prerelease: json['prerelease'] == true,
+            apkDigest: (apk['digest'] as String?)?.trim().isNotEmpty == true
+                ? (apk['digest'] as String).trim()
+                : null,
+          ));
     } catch (e) {
       AppLog.instance.warn('更新', '检查异常：$e');
       return const UpdateCheckResult(UpdateCheckStatus.failed);
@@ -175,8 +211,8 @@ class UpdateChecker {
       AppLog.instance.info('更新', '${info.apkName} SHA-256 校验通过');
       return true;
     }
-    AppLog.instance.warn(
-        '更新', '${info.apkName} SHA-256 不匹配（期望 $expected，实际 $actual）');
+    AppLog.instance
+        .warn('更新', '${info.apkName} SHA-256 不匹配（期望 $expected，实际 $actual）');
     return false;
   }
 
@@ -235,8 +271,8 @@ class UpdateChecker {
   /// 调起系统安装器。返回 'ok' / 'need_permission'（已跳安装权限设置页）。
   static Future<String> install(File apk) async {
     try {
-      final r = await _channel.invokeMethod<String>(
-          'installApk', {'path': apk.path});
+      final r =
+          await _channel.invokeMethod<String>('installApk', {'path': apk.path});
       return r ?? 'ok';
     } catch (e) {
       AppLog.instance.warn('更新', '调起安装失败：$e');

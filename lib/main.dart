@@ -175,8 +175,8 @@ class _NovelAiAppState extends State<NovelAiApp> with WidgetsBindingObserver {
         final mq = MediaQuery.of(context);
         return MediaQuery(
           data: mq.copyWith(
-              textScaler: mq.textScaler.clamp(
-                  minScaleFactor: 0.9, maxScaleFactor: 1.35)),
+              textScaler: mq.textScaler
+                  .clamp(minScaleFactor: 0.9, maxScaleFactor: 1.35)),
           child: child!,
         );
       },
@@ -858,8 +858,7 @@ class HighlightController extends TextEditingController {
                       ? AppColors.pinkSoft.withValues(alpha: 0.22)
                       : null,
               decoration: (slot || fixed) ? TextDecoration.underline : null,
-              decorationColor:
-                  slot ? AppColors.purpleSoft : AppColors.pinkSoft,
+              decorationColor: slot ? AppColors.purpleSoft : AppColors.pinkSoft,
               decorationThickness: 2,
             ),
           ));
@@ -1576,7 +1575,8 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     AppLog.instance.warn('错误提示', msg);
     showTopToast(context, msg,
         isError: true,
-        actionLabel: onRetry == null ? null : '重试', onAction: onRetry);
+        actionLabel: onRetry == null ? null : '重试',
+        onAction: onRetry);
   }
 
   bool get _inQuota =>
@@ -2059,7 +2059,8 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
       context: context,
       backgroundColor: AppColors.cardSolid,
       shape: const RoundedRectangleBorder(
-          borderRadius: BorderRadius.vertical(top: Radius.circular(AppRadius.sheet))),
+          borderRadius:
+              BorderRadius.vertical(top: Radius.circular(AppRadius.sheet))),
       builder: (context) => StatefulBuilder(
         builder: (context, setSheet) => SafeArea(
           child: Padding(
@@ -2521,7 +2522,8 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                                 alignment: Alignment.center,
                                 decoration: BoxDecoration(
                                   color: AppColors.badge,
-                                  borderRadius: BorderRadius.circular(AppRadius.pill),
+                                  borderRadius:
+                                      BorderRadius.circular(AppRadius.pill),
                                   boxShadow: AppShadow.md,
                                 ),
                                 child: Text('还原',
@@ -2681,7 +2683,8 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                               minHeight: 2.5,
                               backgroundColor: AppColors.fill2,
                               color: AppColors.blueQuota,
-                              borderRadius: BorderRadius.circular(AppRadius.pill),
+                              borderRadius:
+                                  BorderRadius.circular(AppRadius.pill),
                             ),
                           ],
                         ),
@@ -2730,7 +2733,8 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
             child: Frosted(
               blur: 8,
               color: capsuleTint,
-              borderRadius: const BorderRadius.all(Radius.circular(AppRadius.float)),
+              borderRadius:
+                  const BorderRadius.all(Radius.circular(AppRadius.float)),
               border: Border.all(color: AppColors.frostedBorder, width: 0.5),
               shadows: _capsuleShadow,
               child: SizedBox(
@@ -3024,9 +3028,8 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                 padding:
                     const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
                 decoration: BoxDecoration(
-                  color: img.favorite
-                      ? kBlue.withOpacity(0.10)
-                      : AppColors.card,
+                  color:
+                      img.favorite ? kBlue.withOpacity(0.10) : AppColors.card,
                   borderRadius: BorderRadius.circular(AppRadius.pill),
                   border: Border.all(
                       color: img.favorite
@@ -3251,9 +3254,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                     : '生成';
     final cancelMode = _settings.cancelMode;
     return Pressable(
-      semanticLabel: _generating
-          ? '生成中，点按取消'
-          : '$label，长按批量生成',
+      semanticLabel: _generating ? '生成中，点按取消' : '$label，长按批量生成',
       onTap: () {
         if (_generating) {
           // 取消方式由设置决定：点按整钮 / 显示取消文字时点按取消；
@@ -3541,7 +3542,8 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                             child: Frosted(
                               blur: 8,
                               color: AppColors.capsule,
-                              borderRadius: BorderRadius.circular(AppRadius.pill),
+                              borderRadius:
+                                  BorderRadius.circular(AppRadius.pill),
                               shadows: AppShadow.md,
                               child: Container(
                                 constraints:
@@ -3600,7 +3602,8 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
       context: context,
       backgroundColor: AppColors.cardSolid,
       shape: const RoundedRectangleBorder(
-          borderRadius: BorderRadius.vertical(top: Radius.circular(AppRadius.sheet))),
+          borderRadius:
+              BorderRadius.vertical(top: Radius.circular(AppRadius.sheet))),
       builder: (context) => SafeArea(
         child: Column(mainAxisSize: MainAxisSize.min, children: [
           ListTile(
@@ -3821,7 +3824,8 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
       context: context,
       backgroundColor: AppColors.cardSolid,
       shape: const RoundedRectangleBorder(
-          borderRadius: BorderRadius.vertical(top: Radius.circular(AppRadius.sheet))),
+          borderRadius:
+              BorderRadius.vertical(top: Radius.circular(AppRadius.sheet))),
       builder: (context) => SafeArea(
         child: Column(mainAxisSize: MainAxisSize.min, children: [
           ListTile(
@@ -3854,7 +3858,8 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
         isScrollControlled: true,
         backgroundColor: AppColors.cardSolid,
         shape: const RoundedRectangleBorder(
-            borderRadius: BorderRadius.vertical(top: Radius.circular(AppRadius.sheet))),
+            borderRadius:
+                BorderRadius.vertical(top: Radius.circular(AppRadius.sheet))),
         builder: (context) => SafeArea(
           child: Padding(
             padding: const EdgeInsets.all(AppSpace.edge),
@@ -4032,14 +4037,74 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     );
   }
 
+  /// 精确参考面板（审计 P0+P1）：实底、费用只在标题行一处、类型 2x2、
+  /// 强度预设/推荐区刻度/吸附 1.0/点数值输入、缩略图大图预览、
+  /// 删除撤销、多图管理（排序/批量启停/复制配置）、当前图一键设为参考。
   void _openPrecisePanel() {
+    var sheetAlive = true;
     showFrostedPanel(
       context,
       dragToClose: true,
+      opaque: true, // P0：近不透明实底，身后图/气泡不透出
       builder: (sheetContext) => StatefulBuilder(
         builder: (context, setSheet) {
           final isV5 = _model.isV5;
           final maxRefs = isV5 ? 8 : 4;
+          final active = _activeRefCount;
+          final current = _currentImage;
+          Widget addButton({
+            required IconData icon,
+            required String label,
+            required VoidCallback onTap,
+            bool muted = false,
+          }) =>
+              GestureDetector(
+                onTap: onTap,
+                child: Container(
+                  height: 46,
+                  decoration: BoxDecoration(
+                    color: muted ? AppColors.fill2 : kBlue.withOpacity(0.05),
+                    borderRadius: BorderRadius.circular(AppRadius.lg),
+                    border: Border.all(
+                        color: muted
+                            ? Colors.transparent
+                            : kBlue.withOpacity(0.30),
+                        width: 1),
+                  ),
+                  child: Row(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      Icon(icon, color: muted ? kGray : kBlue, size: 18),
+                      const SizedBox(width: 5),
+                      Flexible(
+                        child: Text(label,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                                color: muted ? kGray : kBlueDark,
+                                fontSize: 14,
+                                fontWeight: FontWeight.w600)),
+                      ),
+                    ],
+                  ),
+                ),
+              );
+          Widget batchChip(String label, VoidCallback onTap) => GestureDetector(
+                onTap: onTap,
+                child: Container(
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                  decoration: BoxDecoration(
+                    color: AppColors.cardSolid,
+                    borderRadius: BorderRadius.circular(AppRadius.pill),
+                  ),
+                  child: Text(label,
+                      style: TextStyle(
+                          fontSize: 12.5,
+                          fontWeight: FontWeight.w600,
+                          color: kBlueDark)),
+                ),
+              );
           return SafeArea(
             child: Padding(
               padding: EdgeInsets.only(
@@ -4050,6 +4115,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                 child: Padding(
                   padding: const EdgeInsets.fromLTRB(18, 16, 18, 18),
                   child: Column(mainAxisSize: MainAxisSize.min, children: [
+                    // 标题行：状态（费用唯一一处）放这里，空态不显示费用
                     Row(children: [
                       const Text('精确参考',
                           style: TextStyle(
@@ -4057,77 +4123,147 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                               fontWeight: FontWeight.w700,
                               letterSpacing: -0.3)),
                       const SizedBox(width: 8),
-                      Container(
-                        padding: const EdgeInsets.symmetric(
-                            horizontal: 7, vertical: 2),
-                        decoration: BoxDecoration(
-                          color: kCard,
-                          borderRadius: BorderRadius.circular(AppRadius.pill),
-                        ),
-                        child: Text(isV5 ? 'V5 · 上限 8 张' : 'V4.5 · 上限 4 张',
-                            style: TextStyle(color: kGray, fontSize: 12)),
-                      ),
+                      Text(isV5 ? 'V5' : 'V4.5',
+                          style: TextStyle(color: kGray, fontSize: 12.5)),
                       const Spacer(),
-                      Container(
-                        padding: const EdgeInsets.symmetric(
-                            horizontal: 8, vertical: 3),
-                        decoration: BoxDecoration(
-                          color: kBlue.withOpacity(0.10),
-                          borderRadius: BorderRadius.circular(AppRadius.pill),
-                        ),
-                        child: Text('−${_activeRefCount * 5} Anlas/张',
-                            style: TextStyle(
-                                color: kBlueDark,
-                                fontSize: 12,
-                                fontWeight: FontWeight.w600,
-                                fontFeatures: [FontFeature.tabularFigures()])),
-                      ),
+                      if (active > 0)
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 9, vertical: 4),
+                          decoration: BoxDecoration(
+                            color: kBlue.withOpacity(0.10),
+                            borderRadius: BorderRadius.circular(AppRadius.pill),
+                          ),
+                          child: Text('已启用 $active 张 · 本次 +${active * 5} Anlas',
+                              style: TextStyle(
+                                  color: kBlueDark,
+                                  fontSize: 12.5,
+                                  fontWeight: FontWeight.w600,
+                                  fontFeatures: const [
+                                    FontFeature.tabularFigures()
+                                  ])),
+                        )
+                      else if (_preciseRefs.isNotEmpty)
+                        Text('未启用',
+                            style: TextStyle(color: kGray, fontSize: 12.5)),
                     ]),
-                    const SizedBox(height: 5),
-                    Align(
-                      alignment: Alignment.centerLeft,
-                      child: Text('每张参考图 5 Anlas（含 Opus），与生成费用叠加',
-                          style: TextStyle(color: kGray, fontSize: 12)),
-                    ),
+                    if (_preciseRefs.length >= 2) ...[
+                      const SizedBox(height: 10),
+                      Row(children: [
+                        Text('多图管理',
+                            style: TextStyle(
+                                color: kGray,
+                                fontSize: 12.5,
+                                fontWeight: FontWeight.w600)),
+                        const Spacer(),
+                        batchChip(
+                            '全部启用',
+                            () => setSheet(() {
+                                  for (final r in _preciseRefs) {
+                                    r.enabled = true;
+                                  }
+                                })),
+                        const SizedBox(width: 8),
+                        batchChip(
+                            '全部停用',
+                            () => setSheet(() {
+                                  for (final r in _preciseRefs) {
+                                    r.enabled = false;
+                                  }
+                                })),
+                      ]),
+                    ],
                     const SizedBox(height: 14),
                     Flexible(
                       child: ListView(
                         shrinkWrap: true,
                         padding: EdgeInsets.zero,
                         children: [
-                          for (var i = 0; i < _preciseRefs.length; i++)
-                            _preciseCard(i, isV5, setSheet),
-                          if (_preciseRefs.length < maxRefs)
-                            GestureDetector(
-                              onTap: () async {
-                                final path = await _pickImagePath();
-                                if (path != null) {
-                                  setState(() =>
-                                      _preciseRefs.add(PreciseRef(path: path)));
-                                  setSheet(() {});
-                                }
-                              },
-                              child: Container(
-                                height: 46,
-                                decoration: BoxDecoration(
-                                  color: kBlue.withOpacity(0.05),
-                                  borderRadius: BorderRadius.circular(AppRadius.lg),
-                                  border: Border.all(
-                                      color: kBlue.withOpacity(0.30), width: 1),
-                                ),
-                                child: Row(
-                                  mainAxisAlignment: MainAxisAlignment.center,
+                          if (_preciseRefs.isEmpty)
+                            Container(
+                              margin: const EdgeInsets.only(bottom: 12),
+                              padding: const EdgeInsets.all(16),
+                              decoration: BoxDecoration(
+                                color: kCard,
+                                borderRadius:
+                                    BorderRadius.circular(AppRadius.xl),
+                              ),
+                              child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
                                   children: [
-                                    Icon(Icons.add, color: kBlue, size: 18),
-                                    SizedBox(width: 5),
-                                    Text('添加参考图',
+                                    Row(children: [
+                                      Icon(Icons.photo_library_outlined,
+                                          color: kBlue, size: 20),
+                                      const SizedBox(width: 8),
+                                      const Text('还没有参考图',
+                                          style: TextStyle(
+                                              fontSize: 14.5,
+                                              fontWeight: FontWeight.w600)),
+                                    ]),
+                                    const SizedBox(height: 10),
+                                    Text(
+                                        '示例用法：\n'
+                                        '· 锁长相：放角色图，类型选「角色」\n'
+                                        '· 借画风：放喜欢的画风图，类型选「风格」\n'
+                                        '· 换衣服：放服装图，类型选「服装」\n'
+                                        '可叠多张（上限 $maxRefs 张），每张单独开关、单独调强度；'
+                                        '也可以把当前图一键设为参考。',
                                         style: TextStyle(
-                                            color: kBlueDark,
-                                            fontSize: 14,
-                                            fontWeight: FontWeight.w600)),
-                                  ],
+                                            color: kGray,
+                                            fontSize: 13,
+                                            height: 1.55)),
+                                  ]),
+                            ),
+                          for (var i = 0; i < _preciseRefs.length; i++)
+                            _preciseCard(i, isV5, setSheet,
+                                sheetAlive: () => sheetAlive),
+                          if (_preciseRefs.length < maxRefs)
+                            Row(children: [
+                              Expanded(
+                                child: addButton(
+                                  icon: Icons.add,
+                                  label: '添加参考图',
+                                  onTap: () async {
+                                    final path = await _pickImagePath();
+                                    if (path != null && sheetAlive) {
+                                      setState(() => _preciseRefs
+                                          .add(PreciseRef(path: path)));
+                                      setSheet(() {});
+                                    }
+                                  },
                                 ),
                               ),
+                              const SizedBox(width: 8),
+                              Expanded(
+                                child: addButton(
+                                  icon: Icons.image_outlined,
+                                  label: '当前图设为参考',
+                                  muted: current == null,
+                                  onTap: () {
+                                    if (current == null) {
+                                      _toast('画廊还没有当前图，先生成一张');
+                                      return;
+                                    }
+                                    if (_preciseRefs
+                                        .any((r) => r.path == current.path)) {
+                                      _toast('当前图已在参考图中');
+                                      return;
+                                    }
+                                    setState(() => _preciseRefs
+                                        .add(PreciseRef(path: current.path)));
+                                    setSheet(() {});
+                                    _toast('已把当前图设为参考图 ${_preciseRefs.length}');
+                                  },
+                                ),
+                              ),
+                            ])
+                          else
+                            Padding(
+                              padding: const EdgeInsets.only(top: 2),
+                              child: Text('已达上限 $maxRefs 张，删一张才能再加',
+                                  textAlign: TextAlign.center,
+                                  style:
+                                      TextStyle(color: kGray, fontSize: 12.5)),
                             ),
                         ],
                       ),
@@ -4138,14 +4274,13 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                           backgroundColor: kBlue,
                           minimumSize: const Size.fromHeight(48),
                           shape: RoundedRectangleBorder(
-                              borderRadius: BorderRadius.circular(AppRadius.lg))),
+                              borderRadius:
+                                  BorderRadius.circular(AppRadius.lg))),
                       onPressed: () {
                         setState(() {});
                         Navigator.pop(context);
                       },
-                      child: Text(_activeRefCount > 0
-                          ? '已启用 $_activeRefCount 张参考'
-                          : '完成'),
+                      child: const Text('完成'),
                     ),
                   ]),
                 ),
@@ -4154,35 +4289,158 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
           );
         },
       ),
+    ).whenComplete(() {
+      sheetAlive = false;
+      // 点遮罩/下滑关闭也要刷新主页徽章与费用，不只靠「完成」
+      if (mounted) setState(() {});
+    });
+  }
+
+  /// 点缩略图看大图：双指缩放，点空白或右上角关闭。
+  void _previewPreciseRef(PreciseRef r, int i) {
+    showDialog<void>(
+      context: context,
+      barrierColor: Colors.black.withOpacity(0.88),
+      builder: (dialogContext) => Dialog(
+        backgroundColor: Colors.transparent,
+        insetPadding: const EdgeInsets.all(16),
+        child: Column(mainAxisSize: MainAxisSize.min, children: [
+          Align(
+            alignment: Alignment.centerRight,
+            child: IconButton(
+              onPressed: () => Navigator.pop(dialogContext),
+              icon: const Icon(Icons.close, color: Colors.white),
+              tooltip: '关闭',
+            ),
+          ),
+          Flexible(
+            child: InteractiveViewer(
+              maxScale: 4,
+              child: Image.file(File(r.path),
+                  fit: BoxFit.contain,
+                  errorBuilder: (_, __, ___) => const Padding(
+                        padding: EdgeInsets.all(32),
+                        child: Text('图片文件已不存在',
+                            style: TextStyle(color: Colors.white)),
+                      )),
+            ),
+          ),
+          const SizedBox(height: 12),
+          Text('参考图 ${i + 1} · ${r.typeLabel}',
+              style: const TextStyle(
+                  color: Colors.white,
+                  fontSize: 14,
+                  fontWeight: FontWeight.w600)),
+          const SizedBox(height: 4),
+          Text('双指缩放 · 点空白处关闭',
+              style: TextStyle(
+                  color: Colors.white.withOpacity(0.65), fontSize: 12)),
+        ]),
+      ),
     );
   }
 
-  Widget _preciseCard(int i, bool isV5, StateSetter setSheet) {
+  /// 点数值徽章手动输入（滑杆拖不准时的精确入口），超范围自动夹紧。
+  Future<void> _editPreciseValue({
+    required String title,
+    required double value,
+    required double min,
+    required double max,
+    required ValueChanged<double> onSubmit,
+    required StateSetter setSheet,
+  }) async {
+    final controller = TextEditingController(text: value.toStringAsFixed(2));
+    String? error;
+    final result = await showDialog<double>(
+      context: context,
+      builder: (dialogContext) => StatefulBuilder(
+        builder: (context, setDialog) => AlertDialog(
+          shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(AppRadius.xl)),
+          title: Text(title, style: const TextStyle(fontSize: 16)),
+          content: TextField(
+            controller: controller,
+            autofocus: true,
+            keyboardType: const TextInputType.numberWithOptions(decimal: true),
+            decoration: InputDecoration(
+              helperText:
+                  '范围 ${min.toStringAsFixed(min == min.roundToDouble() ? 0 : 2)}–${max.toStringAsFixed(max == max.roundToDouble() ? 0 : 2)}，超出自动夹紧',
+              errorText: error,
+            ),
+            onSubmitted: (_) {
+              final v = double.tryParse(controller.text.trim());
+              if (v == null) {
+                setDialog(() => error = '请输入数字，如 0.7');
+              } else {
+                Navigator.pop(dialogContext, v);
+              }
+            },
+          ),
+          actions: [
+            TextButton(
+                onPressed: () => Navigator.pop(dialogContext),
+                child: const Text('取消')),
+            FilledButton(
+              style: FilledButton.styleFrom(backgroundColor: kBlue),
+              onPressed: () {
+                final v = double.tryParse(controller.text.trim());
+                if (v == null) {
+                  setDialog(() => error = '请输入数字，如 0.7');
+                } else {
+                  Navigator.pop(dialogContext, v);
+                }
+              },
+              child: const Text('确定'),
+            ),
+          ],
+        ),
+      ),
+    );
+    Future.delayed(const Duration(milliseconds: 350), controller.dispose);
+    if (result != null && mounted) {
+      setSheet(() => onSubmit(result.clamp(min, max).toDouble()));
+    }
+  }
+
+  Widget _preciseCard(int i, bool isV5, StateSetter setSheet,
+      {required bool Function() sheetAlive}) {
     final r = _preciseRefs[i];
     final types = <(String, String)>[
       ('character', '角色'),
       ('style', '风格'),
       ('character&style', '角色与风格'),
-      ('costume', '服装'),
+      ('costume', isV5 ? '服装' : '服装 · V5专属'),
     ];
-    Widget valueBadge(String text) => Container(
-          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
-          decoration: BoxDecoration(
-            color: kBlue.withOpacity(0.10),
-            borderRadius: BorderRadius.circular(AppRadius.pill),
+    Widget valueBadge(String text, {VoidCallback? onTap}) => GestureDetector(
+          onTap: onTap,
+          child: Container(
+            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+            decoration: BoxDecoration(
+              color: kBlue.withOpacity(0.10),
+              borderRadius: BorderRadius.circular(AppRadius.pill),
+            ),
+            child: Row(mainAxisSize: MainAxisSize.min, children: [
+              Text(text,
+                  style: TextStyle(
+                      color: kBlueDark,
+                      fontSize: 12.5,
+                      fontWeight: FontWeight.w600,
+                      fontFeatures: const [FontFeature.tabularFigures()])),
+              if (onTap != null) ...[
+                const SizedBox(width: 3),
+                Icon(Icons.edit_outlined, size: 11, color: kBlueDark),
+              ],
+            ]),
           ),
-          child: Text(text,
-              style: TextStyle(
-                  color: kBlueDark,
-                  fontSize: 12,
-                  fontWeight: FontWeight.w600,
-                  fontFeatures: [FontFeature.tabularFigures()])),
         );
     Widget sliderRow({
       required String label,
       required double value,
       required double displayValue,
       required ValueChanged<double> onChanged,
+      required VoidCallback onValueTap,
+      String leftLabel = '弱',
+      String rightLabel = '强',
     }) {
       return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
         Row(children: [
@@ -4190,7 +4448,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
               style: TextStyle(
                   fontSize: 13, fontWeight: FontWeight.w600, color: kGray)),
           const Spacer(),
-          valueBadge(displayValue.toStringAsFixed(2)),
+          valueBadge(displayValue.toStringAsFixed(2), onTap: onValueTap),
         ]),
         SliderTheme(
           data: SliderTheme.of(context).copyWith(
@@ -4209,23 +4467,193 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
             onChanged: (v) => setSheet(() => onChanged(v)),
           ),
         ),
+        Row(children: [
+          Text(leftLabel, style: TextStyle(color: kGray, fontSize: 11)),
+          const Spacer(),
+          Text(rightLabel, style: TextStyle(color: kGray, fontSize: 11)),
+        ]),
       ]);
     }
 
+    Widget typeChip((String, String) t) {
+      final selected = r.type == t.$1;
+      final disabled = !isV5 && t.$1 == 'costume';
+      return GestureDetector(
+        onTap: disabled
+            ? () => _toast('服装参考是 V5 专属')
+            : () => setSheet(() => r.type = t.$1),
+        child: Container(
+          height: 38,
+          alignment: Alignment.center,
+          decoration: BoxDecoration(
+            color: selected ? kBlue.withOpacity(0.12) : AppColors.cardSolid,
+            borderRadius: BorderRadius.circular(AppRadius.pill),
+            border: Border.all(
+              color: selected ? kBlue.withOpacity(0.45) : Colors.transparent,
+              width: 1,
+            ),
+          ),
+          child: Row(mainAxisAlignment: MainAxisAlignment.center, children: [
+            if (selected) ...[
+              Icon(Icons.check, size: 15, color: kBlueDark),
+              const SizedBox(width: 3),
+            ],
+            Flexible(
+              child: Text(t.$2,
+                  maxLines: 1,
+                  softWrap: false,
+                  style: TextStyle(
+                      fontSize: 13.5,
+                      fontWeight: selected ? FontWeight.w600 : FontWeight.w400,
+                      color: disabled
+                          ? kGray.withOpacity(0.45)
+                          : selected
+                              ? kBlueDark
+                              : kInk)),
+            ),
+          ]),
+        ),
+      );
+    }
+
+    Widget miniBtn(IconData icon, String label, VoidCallback? onTap,
+            {bool danger = false}) =>
+        GestureDetector(
+          onTap: onTap,
+          child: Container(
+            padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 6),
+            decoration: BoxDecoration(
+              color: AppColors.cardSolid,
+              borderRadius: BorderRadius.circular(AppRadius.pill),
+            ),
+            child: Row(mainAxisSize: MainAxisSize.min, children: [
+              Icon(icon,
+                  size: 14,
+                  color: onTap == null
+                      ? kGray.withOpacity(0.4)
+                      : danger
+                          ? AppColors.red
+                          : kBlueDark),
+              const SizedBox(width: 4),
+              Text(label,
+                  style: TextStyle(
+                      fontSize: 12.5,
+                      fontWeight: FontWeight.w600,
+                      color: onTap == null
+                          ? kGray.withOpacity(0.4)
+                          : danger
+                              ? AppColors.red
+                              : kBlueDark)),
+            ]),
+          ),
+        );
+
+    // V5 强度刻度带：非线性滑杆位置 0.3–0.4 = 推荐区 0.6–0.8，中点刻度 = 1.0
+    Widget strengthScale() => LayoutBuilder(builder: (context, c) {
+          final w = c.maxWidth;
+          final labelStyle = TextStyle(color: kGray, fontSize: 11);
+          return Column(children: [
+            SizedBox(
+              height: 8,
+              child: Stack(children: [
+                Positioned.fill(
+                  child: Container(
+                    decoration: BoxDecoration(
+                      color: AppColors.fill2,
+                      borderRadius: BorderRadius.circular(AppRadius.pill),
+                    ),
+                  ),
+                ),
+                Positioned(
+                  left: w * 0.30,
+                  width: w * 0.10,
+                  top: 0,
+                  bottom: 0,
+                  child: Container(
+                    decoration: BoxDecoration(
+                      color: kBlue.withOpacity(0.45),
+                      borderRadius: BorderRadius.circular(AppRadius.pill),
+                    ),
+                  ),
+                ),
+                Positioned(
+                  left: w * 0.5 - 0.75,
+                  width: 1.5,
+                  top: 0,
+                  bottom: 0,
+                  child: Container(color: kBlueDark),
+                ),
+              ]),
+            ),
+            const SizedBox(height: 4),
+            SizedBox(
+              height: 16,
+              child: Stack(children: [
+                Positioned(left: 0, child: Text('弱 0', style: labelStyle)),
+                Positioned(
+                  left: (w * 0.32 - 36).clamp(0.0, w - 72),
+                  width: 72,
+                  child: Text('推荐 0.6–0.8',
+                      textAlign: TextAlign.center,
+                      style: TextStyle(
+                          color: kBlueDark,
+                          fontSize: 11,
+                          fontWeight: FontWeight.w600)),
+                ),
+                Positioned(
+                  left: w * 0.5 - 14,
+                  width: 28,
+                  child: Text('1.0',
+                      textAlign: TextAlign.center, style: labelStyle),
+                ),
+                Positioned(right: 0, child: Text('强 5', style: labelStyle)),
+              ]),
+            ),
+          ]);
+        });
+
     return Container(
       margin: const EdgeInsets.only(bottom: 12),
-      padding: const EdgeInsets.fromLTRB(14, 14, 14, 10),
+      padding: const EdgeInsets.fromLTRB(14, 14, 14, 12),
       decoration: BoxDecoration(
         color: kCard,
         borderRadius: BorderRadius.circular(AppRadius.xl),
       ),
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        // 头行：缩略图 + 编号/状态 + 小开关 + 删除
+        // 头行：放大缩略图（裁切填满、点开大图）+ 编号/状态 + 开关（删除移到底部拉开距离）
         Row(children: [
-          ClipRRect(
-            borderRadius: BorderRadius.circular(AppRadius.chip),
-            child: Image.file(File(r.path),
-                width: 44, height: 56, fit: BoxFit.cover, cacheWidth: 132),
+          GestureDetector(
+            onTap: () => _previewPreciseRef(r, i),
+            child: Stack(children: [
+              ClipRRect(
+                borderRadius: BorderRadius.circular(AppRadius.chip),
+                child: Image.file(File(r.path),
+                    width: 64,
+                    height: 80,
+                    fit: BoxFit.cover,
+                    cacheWidth: 256,
+                    errorBuilder: (_, __, ___) => Container(
+                          width: 64,
+                          height: 80,
+                          color: AppColors.fill2,
+                          child: Icon(Icons.broken_image_outlined,
+                              color: kGray, size: 22),
+                        )),
+              ),
+              Positioned(
+                right: 4,
+                bottom: 4,
+                child: Container(
+                  padding: const EdgeInsets.all(3),
+                  decoration: BoxDecoration(
+                    color: Colors.black.withOpacity(0.45),
+                    shape: BoxShape.circle,
+                  ),
+                  child:
+                      const Icon(Icons.zoom_in, color: Colors.white, size: 13),
+                ),
+              ),
+            ]),
           ),
           const SizedBox(width: 12),
           Expanded(
@@ -4236,8 +4664,12 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                     style: const TextStyle(
                         fontSize: 14.5, fontWeight: FontWeight.w600)),
                 const SizedBox(height: 3),
-                Text(r.enabled ? '已启用 · 生成时发送' : '已停用 · 不发送不收费',
+                Text(r.enabled ? '已启用 · 生成时发送' : '已停用 · 生成时不发送',
                     style: TextStyle(color: kGray, fontSize: 12)),
+                const SizedBox(height: 3),
+                Text('点缩略图看大图',
+                    style: TextStyle(
+                        color: kGray.withOpacity(0.75), fontSize: 11.5)),
               ],
             ),
           ),
@@ -4246,92 +4678,163 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
             value: r.enabled,
             onChanged: (v) => setSheet(() => r.enabled = v),
           ),
-          const SizedBox(width: 2),
-          GestureDetector(
-            onTap: () {
-              setState(() => _preciseRefs.removeAt(i));
-              setSheet(() {});
-            },
-            child: Container(
-              width: 32,
-              height: 32,
-              decoration: BoxDecoration(
-                color: AppColors.cardSolid,
-                shape: BoxShape.circle,
-              ),
-              child: Icon(Icons.delete_outline, color: kGray, size: 17),
-            ),
-          ),
         ]),
         const SizedBox(height: 12),
-        // 类型四选项等宽整齐排列
+        // 类型 2x2：完整显示不截断（「角色与风格」不再被等宽四格挤掉）
         Row(children: [
-          for (var t = 0; t < types.length; t++) ...[
-            if (t > 0) const SizedBox(width: 5),
-            Expanded(
-              child: GestureDetector(
-                onTap: (!isV5 && types[t].$1 == 'costume')
-                    ? () => _toast('服装参考是 V5 专属')
-                    : () => setSheet(() => r.type = types[t].$1),
+          Expanded(child: typeChip(types[0])),
+          const SizedBox(width: 8),
+          Expanded(child: typeChip(types[1])),
+        ]),
+        const SizedBox(height: 8),
+        Row(children: [
+          Expanded(child: typeChip(types[2])),
+          const SizedBox(width: 8),
+          Expanded(child: typeChip(types[3])),
+        ]),
+        const SizedBox(height: 8),
+        Text(r.typeHint,
+            style: TextStyle(color: kGray, fontSize: 12.5, height: 1.35)),
+        const SizedBox(height: 12),
+        if (isV5) ...[
+          // 强度预设档 + 非线性滑杆（中点=1.0，吸附 1.0，数值可点输入）
+          Row(children: [
+            Text('强度',
+                style: TextStyle(
+                    fontSize: 13, fontWeight: FontWeight.w600, color: kGray)),
+            const Spacer(),
+            valueBadge(r.strength.toStringAsFixed(2),
+                onTap: () => _editPreciseValue(
+                      title: '参考图 ${i + 1} 强度',
+                      value: r.strength,
+                      min: 0,
+                      max: 5,
+                      onSubmit: (v) => r.strength = v,
+                      setSheet: setSheet,
+                    )),
+          ]),
+          const SizedBox(height: 6),
+          Wrap(spacing: 5, runSpacing: 5, children: [
+            for (final (label, v) in [
+              ('弱', 0.5),
+              ('推荐', 0.7),
+              ('强', 1.0),
+              ('极强', 1.5),
+            ])
+              GestureDetector(
+                onTap: () => setSheet(() => r.strength = v),
                 child: Container(
-                  height: 32,
-                  alignment: Alignment.center,
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
                   decoration: BoxDecoration(
-                    color: r.type == types[t].$1
-                        ? kBlue.withOpacity(0.12)
+                    color: (r.strength - v).abs() < 0.01
+                        ? kBlue.withOpacity(0.14)
                         : AppColors.cardSolid,
                     borderRadius: BorderRadius.circular(AppRadius.pill),
                     border: Border.all(
-                      color: r.type == types[t].$1
+                      color: (r.strength - v).abs() < 0.01
                           ? kBlue.withOpacity(0.45)
                           : Colors.transparent,
-                      width: 1,
                     ),
                   ),
-                  child: Text(types[t].$2,
-                      maxLines: 1,
+                  child: Text('$label ${v.toStringAsFixed(1)}',
                       style: TextStyle(
-                          fontSize: 12.5,
-                          fontWeight: r.type == types[t].$1
+                          fontSize: 11.5,
+                          fontWeight: (r.strength - v).abs() < 0.01
                               ? FontWeight.w600
                               : FontWeight.w400,
-                          color: (!isV5 && types[t].$1 == 'costume')
-                              ? kGray.withOpacity(0.45)
-                              : r.type == types[t].$1
-                                  ? kBlueDark
-                                  : kInk)),
+                          color: (r.strength - v).abs() < 0.01
+                              ? kBlueDark
+                              : kInk)),
                 ),
               ),
+          ]),
+          SliderTheme(
+            data: SliderTheme.of(context).copyWith(
+              trackHeight: 3,
+              thumbShape: const RoundSliderThumbShape(enabledThumbRadius: 9),
+              overlayShape: const RoundSliderOverlayShape(overlayRadius: 16),
+              activeTrackColor: kBlue,
+              inactiveTrackColor: kBlue.withOpacity(0.16),
+              thumbColor: Colors.white,
+              overlayColor: kBlue.withOpacity(0.10),
+            ),
+            child: Slider(
+              // 非线性：滑杆中点对应强度 1.0，右半段拉伸到 5
+              value: (r.strength <= 1
+                      ? r.strength / 2
+                      : 0.5 + (r.strength - 1) / 8)
+                  .clamp(0, 1)
+                  .toDouble(),
+              min: 0,
+              max: 1,
+              onChanged: (v) => setSheet(() {
+                var s = v <= 0.5 ? v * 2 : 1 + (v - 0.5) * 8;
+                if ((s - 1).abs() <= 0.06) s = 1; // 吸附 1.0
+                r.strength = s;
+              }),
+            ),
+          ),
+          strengthScale(),
+          if (r.strength > 1.5) ...[
+            const SizedBox(height: 8),
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+              decoration: BoxDecoration(
+                color: AppColors.warnBg,
+                borderRadius: BorderRadius.circular(AppRadius.md),
+              ),
+              child: Row(children: [
+                Icon(Icons.warning_amber_outlined,
+                    size: 16, color: AppColors.orange),
+                const SizedBox(width: 7),
+                Expanded(
+                  child: Text('强度过高容易锁死构图与姿势，提示词改动可能不生效；一般先试 1.5 以内。',
+                      style: TextStyle(
+                          color: AppColors.warnText,
+                          fontSize: 12,
+                          height: 1.35)),
+                ),
+              ]),
             ),
           ],
-        ]),
-        const SizedBox(height: 12),
-        if (isV5)
-          // 非线性：滑杆中点对应强度 1
-          sliderRow(
-            label: '强度（0–5，1 为中点）',
-            value:
-                r.strength <= 1 ? r.strength / 2 : 0.5 + (r.strength - 1) / 8,
-            displayValue: r.strength,
-            onChanged: (v) => r.strength = v <= 0.5 ? v * 2 : 1 + (v - 0.5) * 8,
-          )
-        else ...[
+          const SizedBox(height: 10),
+        ] else ...[
           sliderRow(
             label: '强度（0–1）',
             value: r.strength.clamp(0, 1).toDouble(),
             displayValue: r.strength,
             onChanged: (v) => r.strength = v,
+            onValueTap: () => _editPreciseValue(
+              title: '参考图 ${i + 1} 强度',
+              value: r.strength,
+              min: 0,
+              max: 1,
+              onSubmit: (v) => r.strength = v,
+              setSheet: setSheet,
+            ),
           ),
+          const SizedBox(height: 6),
           sliderRow(
             label: '保真度',
             value: r.fidelity,
             displayValue: r.fidelity,
             onChanged: (v) => r.fidelity = v,
+            onValueTap: () => _editPreciseValue(
+              title: '参考图 ${i + 1} 保真度',
+              value: r.fidelity,
+              min: 0,
+              max: 1,
+              onSubmit: (v) => r.fidelity = v,
+              setSheet: setSheet,
+            ),
+            leftLabel: '低',
+            rightLabel: '高',
           ),
+          const SizedBox(height: 10),
         ],
         if (isV5 && (r.type == 'character' || r.type == 'character&style'))
           Container(
-            margin: const EdgeInsets.only(bottom: 4),
             decoration: BoxDecoration(
               color: AppColors.cardSolid,
               borderRadius: BorderRadius.circular(AppRadius.md),
@@ -4339,10 +4842,66 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
             child: SettingSwitchRow(
               compact: true,
               title: '优先同款服装',
+              subtitle: '开启连同款服装一起参考；关闭只锁长相，服装听提示词。',
               value: r.preferOutfit,
               onChanged: (v) => setSheet(() => r.preferOutfit = v),
             ),
-          ),
+          )
+        else if (isV5)
+          Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Icon(Icons.info_outline, size: 14, color: kGray.withOpacity(0.8)),
+            const SizedBox(width: 6),
+            Expanded(
+              child: Text('「优先同款服装」只对角色 / 角色与风格生效，当前类型不参考服装归属，所以不显示该开关。',
+                  style: TextStyle(color: kGray, fontSize: 12, height: 1.35)),
+            ),
+          ]),
+        const SizedBox(height: 12),
+        // 卡片底部管理行：排序/复制配置/删除，与头行开关拉开距离防误触
+        Wrap(spacing: 8, runSpacing: 8, children: [
+          if (_preciseRefs.length > 1) ...[
+            miniBtn(
+                Icons.arrow_upward,
+                '上移',
+                i > 0
+                    ? () => setSheet(() {
+                          final t = _preciseRefs[i - 1];
+                          _preciseRefs[i - 1] = _preciseRefs[i];
+                          _preciseRefs[i] = t;
+                        })
+                    : null),
+            miniBtn(
+                Icons.arrow_downward,
+                '下移',
+                i < _preciseRefs.length - 1
+                    ? () => setSheet(() {
+                          final t = _preciseRefs[i + 1];
+                          _preciseRefs[i + 1] = _preciseRefs[i];
+                          _preciseRefs[i] = t;
+                        })
+                    : null),
+            miniBtn(Icons.content_copy_outlined, '复制配置到全部', () {
+              setSheet(() {
+                for (final other in _preciseRefs) {
+                  if (!identical(other, r)) other.copyConfigFrom(r);
+                }
+              });
+              _toast('已把参考图 ${i + 1} 的类型与强度复制到全部 '
+                  '${_preciseRefs.length} 张（启用开关不变）');
+            }),
+          ],
+          miniBtn(Icons.delete_outline, '删除', () {
+            final removed = r;
+            setState(() => _preciseRefs.removeAt(i));
+            setSheet(() {});
+            _toastUndo('已删除参考图 ${i + 1}', () {
+              if (!mounted) return;
+              setState(() => _preciseRefs.insert(
+                  i.clamp(0, _preciseRefs.length), removed));
+              if (sheetAlive()) setSheet(() {});
+            });
+          }, danger: true),
+        ]),
       ]),
     );
   }
@@ -4648,7 +5207,8 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                               color: valid
                                   ? AppColors.blue
                                   : AppColors.ink3.withOpacity(0.45),
-                              borderRadius: BorderRadius.circular(AppRadius.pill),
+                              borderRadius:
+                                  BorderRadius.circular(AppRadius.pill),
                             ),
                             alignment: Alignment.center,
                             child: const Text('确定',
@@ -4882,7 +5442,8 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                                         color: _subError != null
                                             ? AppColors.red.withOpacity(0.07)
                                             : AppColors.card,
-                                        borderRadius: BorderRadius.circular(AppRadius.float),
+                                        borderRadius: BorderRadius.circular(
+                                            AppRadius.float),
                                         border: Border.all(
                                             color: _subError != null
                                                 ? AppColors.red
@@ -4930,7 +5491,8 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                                           horizontal: 16, vertical: 14),
                                       decoration: BoxDecoration(
                                         color: AppColors.card,
-                                        borderRadius: BorderRadius.circular(AppRadius.float),
+                                        borderRadius: BorderRadius.circular(
+                                            AppRadius.float),
                                         border: Border.all(
                                             color: AppColors.frostedBorder),
                                         boxShadow: const [
@@ -5194,8 +5756,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
         '锁定固定正/负面已开启：用户固定的正面段与当前负面填入时保留不覆盖，'
             '卡片里不要重复或改写它们，只写其余构图与角色部分。',
       if (_img2img != null) '主页当前开着图生图（强度 ${_img2img!.strength}）。',
-      if (_activeRefCount > 0)
-        '主页当前开着 $_activeRefCount 张精确参考（每张另扣 5 Anlas）。',
+      if (_activeRefCount > 0) '主页当前开着 $_activeRefCount 张精确参考（每张另扣 5 Anlas）。',
     ].join('\n');
     Navigator.of(context).push(MaterialPageRoute(
       builder: (_) => AiAssistantPage(
@@ -5349,8 +5910,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
       _toast('不能按计划生成：$reason');
       return;
     }
-    final usesImg2Img =
-        cards.any((c) => c.referencePlan?.isImg2Img ?? false);
+    final usesImg2Img = cards.any((c) => c.referencePlan?.isImg2Img ?? false);
     if (!usesImg2Img && !_aiQuotaAvailable) {
       _toast('不能免费生成：V5 免费额度已用完或还没读到额度');
       return;
@@ -5361,9 +5921,8 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
       return;
     }
     final total = aiPlanTotal(cards);
-    _toast(cost > 0
-        ? '审核通过，顺序生成 $total 张（另扣 $cost Anlas）'
-        : '审核通过，顺序生成 $total 张');
+    _toast(
+        cost > 0 ? '审核通过，顺序生成 $total 张（另扣 $cost Anlas）' : '审核通过，顺序生成 $total 张');
     for (final card in cards) {
       if (_batchCancel && _generating) break;
       final note = _fillAiCard(card);
@@ -5607,14 +6166,14 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     final result = await showDialog<String>(
       context: context,
       builder: (ctx) => Dialog(
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(AppRadius.panel)),
+        shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(AppRadius.panel)),
         insetPadding: const EdgeInsets.symmetric(horizontal: 36),
         child: Padding(
           padding: const EdgeInsets.fromLTRB(18, 16, 18, 14),
           child: Column(mainAxisSize: MainAxisSize.min, children: [
             Row(children: [
-              Icon(Icons.push_pin_rounded,
-                  size: 16, color: AppColors.pink),
+              Icon(Icons.push_pin_rounded, size: 16, color: AppColors.pink),
               const SizedBox(width: 5),
               const Text('固定标签',
                   style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700)),
@@ -5649,8 +6208,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                     borderSide: BorderSide.none),
                 focusedBorder: OutlineInputBorder(
                     borderRadius: BorderRadius.circular(AppRadius.lg),
-                    borderSide:
-                        BorderSide(color: AppColors.pink, width: 1)),
+                    borderSide: BorderSide(color: AppColors.pink, width: 1)),
               ),
               onSubmitted: (v) => Navigator.pop(ctx, v.trim()),
             ),
@@ -5722,8 +6280,8 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
       final go = await showDialog<bool>(
         context: context,
         builder: (ctx) => AlertDialog(
-          shape:
-              RoundedRectangleBorder(borderRadius: BorderRadius.circular(AppRadius.float)),
+          shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(AppRadius.float)),
           title: const Text('这个画师测过啦'),
           content: Text('$artist 已生成过 $tested 次，重复测试会消耗额度。\n还要填入替换位再测吗？'),
           actions: [
@@ -5787,7 +6345,8 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
       isScrollControlled: true,
       backgroundColor: AppColors.cardSolid,
       shape: const RoundedRectangleBorder(
-          borderRadius: BorderRadius.vertical(top: Radius.circular(AppRadius.sheet))),
+          borderRadius:
+              BorderRadius.vertical(top: Radius.circular(AppRadius.sheet))),
       builder: (sheetCtx) => SafeArea(
         child: ConstrainedBox(
           constraints: BoxConstraints(
@@ -5958,7 +6517,8 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                             ),
                             child: Row(children: [
                               ClipRRect(
-                                borderRadius: BorderRadius.circular(AppRadius.chip),
+                                borderRadius:
+                                    BorderRadius.circular(AppRadius.chip),
                                 child: it.previewUrl.isEmpty
                                     ? Container(
                                         width: 46,
@@ -6643,7 +7203,8 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                 height: sheetHeight,
                 decoration: BoxDecoration(
                   color: AppColors.frosted,
-                  borderRadius: BorderRadius.vertical(top: Radius.circular(AppRadius.sheet)),
+                  borderRadius: BorderRadius.vertical(
+                      top: Radius.circular(AppRadius.sheet)),
                   boxShadow: AppShadow.sheet,
                 ),
                 child: Stack(
@@ -6788,8 +7349,10 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                                                             Alignment.center,
                                                         decoration:
                                                             BoxDecoration(
-                                                          color:
-                                                              AppColors.purple.withValues(alpha: 0.12),
+                                                          color: AppColors
+                                                              .purple
+                                                              .withValues(
+                                                                  alpha: 0.12),
                                                           shape:
                                                               BoxShape.circle,
                                                         ),
@@ -6821,8 +7384,9 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                                                           9, 0, 4, 0),
                                                   alignment: Alignment.center,
                                                   decoration: BoxDecoration(
-                                                    color:
-                                                        AppColors.pinkSoft.withValues(alpha: 0.12),
+                                                    color: AppColors.pinkSoft
+                                                        .withValues(
+                                                            alpha: 0.12),
                                                     borderRadius:
                                                         BorderRadius.circular(
                                                             99),
@@ -7054,10 +7618,10 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                                                         horizontal: 13,
                                                         vertical: 11),
                                                 decoration: BoxDecoration(
-                                                  color:
-                                                      AppColors.fillSolid,
+                                                  color: AppColors.fillSolid,
                                                   borderRadius:
-                                                      BorderRadius.circular(AppRadius.lg),
+                                                      BorderRadius.circular(
+                                                          AppRadius.lg),
                                                 ),
                                                 child: TextField(
                                                   controller: controller,
@@ -7189,14 +7753,14 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                                               12, 7, 6, 7),
                                           decoration: BoxDecoration(
                                             color: AppColors.warnBg,
-                                            borderRadius:
-                                                BorderRadius.circular(AppRadius.md),
+                                            borderRadius: BorderRadius.circular(
+                                                AppRadius.md),
                                             border: Border.all(
-                                                color: AppColors.rust.withValues(alpha: 0.2)),
+                                                color: AppColors.rust
+                                                    .withValues(alpha: 0.2)),
                                           ),
                                           child: Row(children: [
-                                            Icon(
-                                                Icons.warning_amber_rounded,
+                                            Icon(Icons.warning_amber_rounded,
                                                 size: 16,
                                                 color: AppColors.rust),
                                             const SizedBox(width: 7),
@@ -7254,8 +7818,8 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                                               6, 2, 6, 5),
                                           decoration: BoxDecoration(
                                             color: AppColors.capsule,
-                                            borderRadius:
-                                                BorderRadius.circular(AppRadius.lg),
+                                            borderRadius: BorderRadius.circular(
+                                                AppRadius.lg),
                                             border: Border.all(
                                                 color: AppColors.frostedBorder),
                                             boxShadow: const [
@@ -7535,8 +8099,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                             decoration: BoxDecoration(
                               borderRadius: BorderRadius.circular(AppRadius.lg),
                               border: Border.all(
-                                  color: AppColors.frostedBorder,
-                                  width: 1.5),
+                                  color: AppColors.frostedBorder, width: 1.5),
                               boxShadow: const [
                                 BoxShadow(
                                     color: Color(0x33000000),
@@ -7627,7 +8190,8 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                                                 backgroundColor: AppColors.fill,
                                                 color: kBlue,
                                                 borderRadius:
-                                                    BorderRadius.circular(AppRadius.pill),
+                                                    BorderRadius.circular(
+                                                        AppRadius.pill),
                                               ),
                                             ]),
                                       ),

@@ -36,6 +36,29 @@ class PreciseRef {
     }
   }
 
+  /// 类型适用说明（面板切换类型时显示一句，避免靠猜）。
+  String get typeHint {
+    switch (type) {
+      case 'style':
+        return '借画风、配色与质感，不锁定图中人物长相。';
+      case 'character&style':
+        return '同时参考角色长相与整体画风，约束最强，提示词冲突时更易锁构图。';
+      case 'costume':
+        return '参考服装款式与配饰，不锁定人物长相（V5 专属）。';
+      default:
+        return '锁同一角色的长相、发型与标志特征，服装可随提示词变化。';
+    }
+  }
+
+  /// 把另一张的配置（类型/强度/保真度/优先同款服装）复制过来；
+  /// 不动本张的路径与启用开关（复制配置到全部时逐张启用状态保留）。
+  void copyConfigFrom(PreciseRef other) {
+    type = other.type;
+    strength = other.strength;
+    fidelity = other.fidelity;
+    preferOutfit = other.preferOutfit;
+  }
+
   /// 映射到 director_reference_descriptions 的 base_caption。
   /// V5 优先同款服装用 *_mainoutfit，关闭用 *_anyoutfit（待实机验证）。
   String captionFor(bool isV5) {
@@ -52,5 +75,6 @@ class InpaintConfig {
   String path;
   List<int> maskPng;
   String prompt;
-  InpaintConfig({required this.path, required this.maskPng, required this.prompt});
+  InpaintConfig(
+      {required this.path, required this.maskPng, required this.prompt});
 }
