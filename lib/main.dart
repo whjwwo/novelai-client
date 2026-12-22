@@ -7145,7 +7145,14 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                 (controller.text.length / 34).ceil();
             var factor = 0.55 + max(0, lines - 4) * 0.018;
             factor = factor.clamp(0.55, 0.85);
-            final sheetHeight = media.size.height * factor;
+            // beta.8：键盘弹出时面板只占键盘上方空间，不再按整屏定高
+            // 被顶出屏幕（补全遮满、编辑标签看不见的根因）
+            final sheetHeight = promptSheetHeight(
+              screenHeight: media.size.height,
+              keyboardHeight: keyboard,
+              topPadding: media.padding.top,
+              factor: factor,
+            );
 
             // 补全：当前段（最后一个逗号之后）
             final text = controller.text;
@@ -7364,6 +7371,9 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
               chromeHeight: 62 + 70 + (tab == 0 ? 44 : tab == 2 ? 118 : 0),
               suggestionCount: _settings.suggestionCount,
               suggestionTotal: visibleSuggestions.length,
+              // 键盘时编辑区保底约 4 行（光标行+上下文），补全最多 2 行
+              editorMinHeight: keyboard > 0 ? 108 : 132,
+              keyboardOpen: keyboard > 0,
             );
             final completionListHeight = completionRows * 62.0 + 8;
 
@@ -9423,7 +9433,8 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                     // 悬浮预览窗
                     if (_settings.promptFloatPreview &&
                         img != null &&
-                        !floatHidden)
+                        !floatHidden &&
+                        !(keyboard > 0 && showCompletionLayer))
                       Positioned(
                         left: floatPos.dx < 0 ? null : floatPos.dx,
                         right: floatPos.dx < 0 ? 14 : null,

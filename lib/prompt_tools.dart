@@ -23,6 +23,25 @@ String promptCostLabel({
 /// [chromeHeight] 为面板内补全/编辑区之外的固定高度估算
 /// （页签头+生成行+工具行+模式/角色卡），[panelChromeHeight]
 /// 为补全自身分类行等固定高度；每行卡片高 62。
+/// 提示词面板实际高度（beta.8 修键盘遮挡）：键盘弹出时面板只能占
+/// 键盘上方空间。旧版按整屏 55%–85% 定高再用 bottom padding 顶起，
+/// 总高超过屏幕，面板顶部被裁、补全+生成行把编辑区挤出可视区，
+/// 看不到正在编辑的标签。键盘时取 min(期望高, 屏高-键盘-顶部安全区)，
+/// 面板完整落在键盘上方；无键盘时保持原自适应高度。
+double promptSheetHeight({
+  required double screenHeight,
+  required double keyboardHeight,
+  required double topPadding,
+  required double factor,
+}) {
+  final desired = screenHeight * factor;
+  if (keyboardHeight <= 0) return desired;
+  final available = screenHeight - keyboardHeight - topPadding - 12;
+  if (available >= desired) return desired;
+  // 极端小屏/大键盘也至少留 300 给页签+补全1行+编辑行，不再顶出屏幕
+  return available < 300 ? 300 : available;
+}
+
 int completionVisibleRows({
   required double sheetHeight,
   required double chromeHeight,
@@ -30,6 +49,7 @@ int completionVisibleRows({
   required int suggestionTotal,
   double editorMinHeight = 132,
   double panelChromeHeight = 52,
+  bool keyboardOpen = false,
 }) {
   if (suggestionTotal <= 0) return 0;
   final desired = suggestionCount.clamp(4, 8);
@@ -38,7 +58,12 @@ int completionVisibleRows({
       ((sheetHeight - chromeHeight - editorMinHeight - panelChromeHeight) /
               62)
           .floor();
-  final capped = budget < 2 ? 2 : budget;
+  // 键盘时补全最多 2 行（4 张卡，下滑分页），高度优先还给编辑区，
+  // 保证光标所在标签行+上下文始终露在补全下方；空间实在不够只出 1 行，
+  // 不再像旧版保底 2 行反过来挤没编辑区。无键盘保持保底 2 行。
+  final capped = keyboardOpen
+      ? (budget < 1 ? 1 : (budget > 2 ? 2 : budget))
+      : (budget < 2 ? 2 : budget);
   var rows = desired;
   if (rows > byTotal) rows = byTotal;
   if (rows > capped) rows = capped;

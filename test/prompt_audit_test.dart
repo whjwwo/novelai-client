@@ -8,7 +8,7 @@ import 'package:novelai_client/update_check.dart';
 void main() {
   group('提示词审计 P0+P1（v0.9.1-beta.1）', () {
     test('版本单源同步', () {
-      expect(kAppVersion, '0.9.1-beta.7');
+      expect(kAppVersion, '0.9.1-beta.8');
     });
 
     test('补全行数预算：编辑区至少留约6行不被遮挡', () {
@@ -51,6 +51,52 @@ void main() {
               suggestionCount: 6,
               suggestionTotal: 0),
           0);
+    });
+
+    test('键盘时面板只占键盘上方、补全让位编辑行（beta.8）', () {
+      // 无键盘保持整屏比例
+      expect(
+          promptSheetHeight(
+              screenHeight: 900, keyboardHeight: 0, topPadding: 24, factor: 0.85),
+          765);
+      // 键盘 360：面板=900-360-24-12=504，完整落在键盘上方不被顶出
+      expect(
+          promptSheetHeight(
+              screenHeight: 900,
+              keyboardHeight: 360,
+              topPadding: 24,
+              factor: 0.85),
+          504);
+      // 键盘时补全最多 2 行，编辑区保底 108（约4行）始终可见
+      expect(
+          completionVisibleRows(
+              sheetHeight: 504,
+              chromeHeight: 176,
+              suggestionCount: 8,
+              suggestionTotal: 40,
+              editorMinHeight: 108,
+              keyboardOpen: true),
+          2);
+      // 面板更矮时只出 1 行，不挤没编辑区
+      expect(
+          completionVisibleRows(
+              sheetHeight: 440,
+              chromeHeight: 176,
+              suggestionCount: 8,
+              suggestionTotal: 40,
+              editorMinHeight: 108,
+              keyboardOpen: true),
+          1);
+      // 角色页 chrome 更大同样封顶
+      expect(
+          completionVisibleRows(
+              sheetHeight: 504,
+              chromeHeight: 250,
+              suggestionCount: 8,
+              suggestionTotal: 40,
+              editorMinHeight: 108,
+              keyboardOpen: true),
+          1);
     });
 
     test('费用短文案单行不折行', () {
