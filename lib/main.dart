@@ -7358,10 +7358,10 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
             // 卡片式补全双列；首屏行数按面板高度预算封顶（beta.4）：
             // 补全流式占位后编辑区至少留约 6 行，光标行不被遮挡，
             // 多余候选在补全内下滑分页。chrome 估算：页签头 62 +
-            // 生成行 70 + 模式行（工具菜单已并入，beta.6）/角色卡+菜单行。
+            // 生成行 70 + 模式行/角色卡（工具菜单并入页签头，beta.7 不占行）。
             final completionRows = completionVisibleRows(
               sheetHeight: sheetHeight,
-              chromeHeight: 62 + 70 + (tab == 0 ? 44 : tab == 2 ? (charSub == 2 ? 118 : 146) : 28),
+              chromeHeight: 62 + 70 + (tab == 0 ? 44 : tab == 2 ? 118 : 0),
               suggestionCount: _settings.suggestionCount,
               suggestionTotal: visibleSuggestions.length,
             );
@@ -7863,8 +7863,8 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
             }
 
 
-            // beta.6：工具收进单个「⋯」菜单，与固定标签胶囊同高（24）对平，
-            // 不再占一整行大图标（Xie：缩小对平或只留一个符号塞进去）。
+            // beta.7：⋯ 小圆钮并入页签头行（三页统一位置），不再单独占行；
+            // 待查改右上角小角标，不再挤一行空白（Xie：做小、舒服）。
             Widget promptToolsMenu() {
               final issueCount = promptIssues(controller.text).length +
                   findGluedArtists(controller.text).length;
@@ -7904,76 +7904,83 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                       ],
                     ]),
                   );
-              return Row(mainAxisSize: MainAxisSize.min, children: [
+              return Stack(clipBehavior: Clip.none, children: [
+                PopupMenuButton<String>(
+                  tooltip: '提示词工具',
+                  padding: EdgeInsets.zero,
+                  offset: const Offset(0, 40),
+                  shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(16)),
+                  child: Container(
+                    width: 36,
+                    height: 36,
+                    alignment: Alignment.center,
+                    decoration: BoxDecoration(
+                      color: AppColors.fill,
+                      shape: BoxShape.circle,
+                    ),
+                    child: Icon(Icons.more_horiz, size: 19, color: kBlue),
+                  ),
+                  onSelected: (v) {
+                    if (v == 'find') {
+                      showFindReplace();
+                    } else if (v == 'undo') {
+                      applyStack(stack.undo(controller.text));
+                    } else if (v == 'redo') {
+                      applyStack(stack.redo(controller.text));
+                    } else if (v == 'history') {
+                      showHistory();
+                    } else if (v == 'format') {
+                      showFormatPreview();
+                    } else if (v == 'check') {
+                      showIssues();
+                    } else if (v == 'top') {
+                      jumpEditor(true);
+                    } else if (v == 'bottom') {
+                      jumpEditor(false);
+                    }
+                  },
+                  itemBuilder: (_) => [
+                    item('find', Icons.search, '查找替换'),
+                    item('undo', Icons.undo, '撤销',
+                        enabled: stack.canUndo),
+                    item('redo', Icons.redo, '重做',
+                        enabled: stack.canRedo),
+                    item('history', Icons.history, '提示词历史'),
+                    item('format', Icons.auto_fix_high_rounded, '一键格式化',
+                        sub: '预览后应用'),
+                    item('check', Icons.fact_check_outlined, '标签检查',
+                        sub: issueCount > 0 ? '$issueCount处待查' : '重复 / 未闭合 / 粘连'),
+                    item('top', Icons.vertical_align_top_rounded, '回到顶部'),
+                    item('bottom', Icons.vertical_align_bottom_rounded,
+                        '回到底部'),
+                  ],
+                ),
                 if (issueCount > 0)
-                  GestureDetector(
-                    onTap: showIssues,
-                    child: Container(
-                      height: 24,
-                      alignment: Alignment.center,
-                      padding: const EdgeInsets.symmetric(horizontal: 7),
-                      margin: const EdgeInsets.only(right: 4),
-                      decoration: BoxDecoration(
-                        color: AppColors.warnBg,
-                        borderRadius: BorderRadius.circular(AppRadius.pill),
-                        border: Border.all(
-                            color: AppColors.rust.withValues(alpha: 0.25)),
+                  Positioned(
+                    right: -3,
+                    top: -3,
+                    child: IgnorePointer(
+                      child: Container(
+                        constraints:
+                            const BoxConstraints(minWidth: 15, minHeight: 15),
+                        alignment: Alignment.center,
+                        padding: const EdgeInsets.symmetric(horizontal: 4),
+                        decoration: BoxDecoration(
+                          color: AppColors.rust,
+                          borderRadius: BorderRadius.circular(AppRadius.pill),
+                          border: Border.all(
+                              color: AppColors.cardSolid, width: 1.5),
+                        ),
+                        child: Text('$issueCount',
+                            style: const TextStyle(
+                                fontSize: 9.5,
+                                height: 1,
+                                fontWeight: FontWeight.w700,
+                                color: Colors.white)),
                       ),
-                      child: Text('$issueCount处待查',
-                          style: TextStyle(
-                              fontSize: 11,
-                              fontWeight: FontWeight.w700,
-                              color: AppColors.rust)),
                     ),
                   ),
-                Material(
-                  color: AppColors.fill,
-                  borderRadius: BorderRadius.circular(AppRadius.pill),
-                  child: PopupMenuButton<String>(
-                    tooltip: '提示词工具',
-                    padding: EdgeInsets.zero,
-                    offset: const Offset(0, 28),
-                    shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(16)),
-                    constraints:
-                        const BoxConstraints(minWidth: 34, minHeight: 24),
-                    icon: Icon(Icons.more_horiz, size: 18, color: kBlue),
-                    onSelected: (v) {
-                      if (v == 'find') {
-                        showFindReplace();
-                      } else if (v == 'undo') {
-                        applyStack(stack.undo(controller.text));
-                      } else if (v == 'redo') {
-                        applyStack(stack.redo(controller.text));
-                      } else if (v == 'history') {
-                        showHistory();
-                      } else if (v == 'format') {
-                        showFormatPreview();
-                      } else if (v == 'check') {
-                        showIssues();
-                      } else if (v == 'top') {
-                        jumpEditor(true);
-                      } else if (v == 'bottom') {
-                        jumpEditor(false);
-                      }
-                    },
-                    itemBuilder: (_) => [
-                      item('find', Icons.search, '查找替换'),
-                      item('undo', Icons.undo, '撤销',
-                          enabled: stack.canUndo),
-                      item('redo', Icons.redo, '重做',
-                          enabled: stack.canRedo),
-                      item('history', Icons.history, '提示词历史'),
-                      item('format', Icons.auto_fix_high_rounded, '一键格式化',
-                          sub: '预览后应用'),
-                      item('check', Icons.fact_check_outlined, '标签检查',
-                          sub: '重复 / 未闭合 / 粘连'),
-                      item('top', Icons.vertical_align_top_rounded, '回到顶部'),
-                      item('bottom', Icons.vertical_align_bottom_rounded,
-                          '回到底部'),
-                    ],
-                  ),
-                ),
               ]);
             }
 
@@ -8013,24 +8020,42 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                                 completionArmed = false;
                               });
                             })),
+                            if (tab < 3) ...[
+                              const SizedBox(width: 6),
+                              promptToolsMenu(),
+                            ],
                             IconButton(
                               tooltip: '提示词预设',
+                              visualDensity: VisualDensity.compact,
+                              constraints: const BoxConstraints(
+                                  minWidth: 36, minHeight: 36),
+                              padding: EdgeInsets.zero,
                               onPressed: _openPresets,
-                              icon: Icon(Icons.bookmark_outline, color: kBlue),
+                              icon: Icon(Icons.bookmark_outline,
+                                  size: 21, color: kBlue),
                             ),
                             if (_settings.promptFloatPreview &&
                                 floatHidden &&
                                 img != null)
                               IconButton(
                                 tooltip: '显示悬浮预览',
+                                visualDensity: VisualDensity.compact,
+                                constraints: const BoxConstraints(
+                                    minWidth: 36, minHeight: 36),
+                                padding: EdgeInsets.zero,
                                 onPressed: () =>
                                     setSheet(() => floatHidden = false),
-                                icon: Icon(Icons.image_outlined, color: kBlue),
+                                icon: Icon(Icons.image_outlined,
+                                    size: 21, color: kBlue),
                               ),
                             IconButton(
                               tooltip: '关闭',
+                              visualDensity: VisualDensity.compact,
+                              constraints: const BoxConstraints(
+                                  minWidth: 36, minHeight: 36),
+                              padding: EdgeInsets.zero,
                               onPressed: () => Navigator.pop(context),
-                              icon: Icon(Icons.close, color: kGray),
+                              icon: Icon(Icons.close, size: 21, color: kGray),
                             ),
                           ]),
                         ),
@@ -8150,8 +8175,6 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                                                     ),
                                                   ]),
                                             ),
-                                          const SizedBox(width: 6),
-                                          promptToolsMenu(),
                                         ]),
                                         // 固定段 chips：拖动重排、点按修改、长按取消固定
                                         if (_fixedSegs.isNotEmpty) ...[
@@ -8852,19 +8875,6 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                                           );
                                         }),
                                       ],
-                                      // beta.6：正面页工具菜单已并入固定标签行；
-                                      // 负面/角色页只留一行 24 高右对齐「⋯」菜单。
-                                      if (tab != 0 &&
-                                          tab < 3 &&
-                                          !(tab == 2 && charSub == 2))
-                                        Padding(
-                                          padding: const EdgeInsets.only(
-                                              bottom: 4),
-                                          child: Row(children: [
-                                            const Spacer(),
-                                            promptToolsMenu(),
-                                          ]),
-                                        ),
                                       // 补全在编辑区顶部流式占位（不悬浮覆盖）：
                                       // 编辑区被压到补全下方，光标行始终可见，
                                       // 参考图浮层在输入框上方留可见行的效果。
