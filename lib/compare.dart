@@ -26,6 +26,7 @@ class CompareView extends StatefulWidget {
 
 class _CompareViewState extends State<CompareView> {
   final ValueNotifier<double> _split = ValueNotifier(0.5);
+  bool _zoom = false;
 
   @override
   void dispose() {
@@ -56,16 +57,20 @@ class _CompareViewState extends State<CompareView> {
               child: Stack(
                 fit: StackFit.expand,
                 children: [
-                  // 底层：超分图（右侧揭示）
-                  RepaintBoundary(
+                  // 底层：超分图（右侧揭示）；放大态居中 2.2 倍看细节
+                  AnimatedScale(
+                    scale: _zoom ? 2.2 : 1,
+                    duration: const Duration(milliseconds: 260),
+                    child: RepaintBoundary(
                     child: Image.file(
                       File(widget.upscaledPath),
                       fit: BoxFit.cover,
-                      cacheWidth: 1080,
+                      cacheWidth: 2160,
                       errorBuilder: (_, __, ___) => ColoredBox(
                         color: AppColors.fillSolid,
                         child: Center(child: Text('超分图加载失败')),
                       ),
+                    ),
                     ),
                   ),
                   // 上层：原图，只显示分割线左侧
@@ -75,7 +80,10 @@ class _CompareViewState extends State<CompareView> {
                       clipper: _LeftClipper(split),
                       child: child,
                     ),
-                    child: RepaintBoundary(
+                    child: AnimatedScale(
+                      scale: _zoom ? 2.2 : 1,
+                      duration: const Duration(milliseconds: 260),
+                      child: RepaintBoundary(
                       child: Image.file(
                         File(widget.originalPath),
                         fit: BoxFit.cover,
@@ -84,6 +92,7 @@ class _CompareViewState extends State<CompareView> {
                           color: AppColors.fillSolid,
                           child: Center(child: Text('原图加载失败')),
                         ),
+                      ),
                       ),
                     ),
                   ),
@@ -128,6 +137,26 @@ class _CompareViewState extends State<CompareView> {
                         ),
                       ]);
                     },
+                  ),
+                  Positioned(
+                    right: 10,
+                    bottom: 10,
+                    child: GestureDetector(
+                      onTap: () => setState(() => _zoom = !_zoom),
+                      child: Container(
+                        width: 40,
+                        height: 40,
+                        decoration: BoxDecoration(
+                          color: AppColors.cardSolid,
+                          shape: BoxShape.circle,
+                          boxShadow: AppShadow.md,
+                        ),
+                        child: Icon(
+                            _zoom ? Icons.zoom_out : Icons.zoom_in,
+                            size: 20,
+                            color: AppColors.blueDeep),
+                      ),
+                    ),
                   ),
                 ],
               ),

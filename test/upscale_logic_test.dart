@@ -44,4 +44,33 @@ void main() {
     b[22] = 0x04; b[23] = 0xC0; // 1216
     expect(parseImageSizeHeader(b), (832, 1216));
   });
+
+  test('estimate range ordered and model factor matters', () {
+    final (lo, hi) = estimateUpscaleRange(832, 1216, 2);
+    expect(hi, greaterThan(lo));
+    final slow = estimateUpscaleRange(832, 1216, 4, speedFactor: 6);
+    final fast = estimateUpscaleRange(832, 1216, 4);
+    expect(slow.$1, greaterThan(fast.$1));
+  });
+  test('output mb grows with scale', () {
+    expect(estimateOutputMb(832, 1216, 4),
+        greaterThan(estimateOutputMb(832, 1216, 2)));
+  });
+  test('stage label human words', () {
+    expect(upscaleStageLabel('推理'), '放大');
+    expect(upscaleStageLabel('验证'), '检测');
+    expect(upscaleStageLabel('擦除'), '擦除');
+  });
+  test('error hint targeted', () {
+    expect(upscaleErrorHint('OOM', ''), contains('降低倍数'));
+    expect(upscaleErrorHint('MODEL_MISSING', ''), contains('重新下载'));
+    expect(upscaleErrorHint('', 'No space left'), contains('存储'));
+  });
+  test('span param blob rename whole word only', () {
+    const param = 'Input in0 0 1 in0\nPixelShuffle up 1 1 x out0 0=2\n';
+    final out = renameSpanParamBlobs(param);
+    expect(out, contains('Input data 0 1 data'));
+    expect(out, contains('x output'));
+    expect(renameSpanParamBlobs('in0x xout0'), 'in0x xout0');
+  });
 }

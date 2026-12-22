@@ -1533,6 +1533,22 @@ class _SettingsPageState extends State<SettingsPage>
               ),
               _sliderEnds('50% · 小体积', '100% · 高画质'),
             ])),
+            settingDivider,
+            _pad(Row(children: [
+              Expanded(
+                child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      const Text('自动超分', style: TextStyle(fontSize: 15)),
+                      const SizedBox(height: 4),
+                      Text(
+                          _settings.autoUpscale
+                              ? '开${_settings.autoUpscaleStrip ? ' · 同时擦除' : ''} · ${kUpscaleModels.firstWhere((m) => m.dirName == _settings.upscaleModel, orElse: () => kUpscaleModels.first).label} x${_settings.upscaleScale}；每张生成多花时间与存储，在图片的超分面板里修改'
+                              : '关；在图片的超分面板里开启，生成后自动放大（本地运行，不耗 Anlas）',
+                          style: TextStyle(fontSize: 12.5, color: kGray)),
+                    ]),
+              ),
+            ])),
           ]),
           _section('智能补全', children: [
             SettingSwitchRow(

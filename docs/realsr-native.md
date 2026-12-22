@@ -63,6 +63,7 @@ Flutter 目录型 asset 不含子目录，所以 `assets/realsr/` 与三个 `mod
 | `inputPath` | String | 输入图绝对路径 |
 | `outputPath` | String | 输出 PNG 绝对路径（父目录自动建） |
 | `modelDirName` | String | `models-Real-ESRGAN-anime` / `models-Real-ESRGANv3-anime` / `models-RealeSR-general-v3` |
+| `modelDirPath` | String? | 可选下载模型目录绝对路径（须在 filesDir 内），给了则优先于内置目录；beta.14 起 IllustrationJaNai/NomosUni/x4plus 首次使用下载到文档目录 |
 | `scale` | Int | 2/3/4；模型不提供的档位报 `MODEL_MISSING`（如 anime 只有 x4） |
 | `stripMetadata` | Boolean | 默认 true；false 时直接拷贝推理结果 |
 | `deepAntiWatermark` | Boolean | 默认 false；微裁剪重采样 + ±1 抖动 |

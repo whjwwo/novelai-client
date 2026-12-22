@@ -2035,6 +2035,15 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
       _toast('自动超分跳过：${sizeCheck.reason}');
       return false;
     }
+    String? modelDirPath;
+    if (model.downloadable) {
+      if (!await UpscaleModelStore.isDownloaded(model, scale)) {
+        AppLog.instance.warn('自动超分', '可选模型未下载，跳过：${model.label}');
+        _toast('自动超分跳过：${model.label} 未下载，先在超分面板下载');
+        return false;
+      }
+      modelDirPath = (await UpscaleModelStore.dirFor(model)).path;
+    }
     if (!await RealsrEngine.isSupported()) {
       AppLog.instance.warn('自动超分', '设备不支持本地超分，跳过（原图保留）');
       _toast('自动超分跳过：设备不支持，原图保留');
@@ -2052,7 +2061,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     final sub = RealsrEngine.progressStream().listen((e) {
       final raw = (e['percent'] as num?)?.toDouble() ?? -1;
       _autoUpN.value = (
-        stage: e['stage'] as String? ?? _autoUpN.value?.stage ?? '推理',
+        stage: e['stage'] as String? ?? _autoUpN.value?.stage ?? '放大',
         percent: normalizePercent(raw),
       );
       final cur = _autoUpN.value;
@@ -2067,6 +2076,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
         inputPath: img.path,
         outputPath: outputPath,
         modelDirName: model.dirName,
+        modelDirPath: modelDirPath,
         scale: scale,
         stripMetadata: strip,
         deepAntiWatermark: strip && st.upscaleDeep,
@@ -3705,7 +3715,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
           ListTile(
             leading: Icon(Icons.zoom_in, color: kBlue),
             title: const Text('超分放大'),
-            subtitle: const Text('本地 RealSR · 默认擦除元数据'),
+            subtitle: const Text('本地放大 · 不耗 Anlas'),
             onTap: () {
               Navigator.pop(context);
               _openUpscale(img);
@@ -3739,6 +3749,10 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
       context,
       inputPath: img.path,
       outputPath: outputPath,
+      alreadyUpscaledLabel:
+          img.kind == '超分' && img.scaleLabel.isNotEmpty
+              ? img.scaleLabel
+              : null,
       onDone: (result, model, scale, stripped) {
         final up = GenImage(
           path: result.outputPath,

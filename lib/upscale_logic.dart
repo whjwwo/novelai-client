@@ -70,9 +70,9 @@ double normalizePercent(num? raw) {
 
 /// 粗略耗时预估（秒）：按输出像素线性估，擦除再加固定开销。仅供 UI 提示。
 int estimateUpscaleSeconds(int inW, int inH, int scale,
-    {bool strip = false, bool deep = false}) {
+    {bool strip = false, bool deep = false, double speedFactor = 1}) {
   final outMp = inW * inH * scale * scale / 1000000.0;
-  var sec = 4 + outMp * 2.2;
+  var sec = 4 + outMp * 2.2 * speedFactor;
   if (strip) sec += 3 + outMp * 0.5;
   if (deep) sec += outMp * 0.4;
   return sec.round().clamp(3, 900);
@@ -123,3 +123,44 @@ String upscaleOutputName(String prefix, int micros, int randomSuffix) =>
   }
   return null;
 }
+
+/// 耗时区间（秒）：单点预估是假精确，UI 报区间。设备差异大，上下浮动约 ±35%。
+(int, int) estimateUpscaleRange(int inW, int inH, int scale,
+    {bool strip = false, bool deep = false, double speedFactor = 1}) {
+  final mid = estimateUpscaleSeconds(inW, inH, scale,
+      strip: strip, deep: deep, speedFactor: speedFactor);
+  final lo = (mid * 0.65).round().clamp(2, 900);
+  final hi = (mid * 1.45).round().clamp(lo + 1, 1200);
+  return (lo, hi);
+}
+
+/// 输出 PNG 体积粗估（MB）：插画 PNG 约每百万像素 1.2–2.2MB，取中值。
+double estimateOutputMb(int inW, int inH, int scale) =>
+    inW * inH * scale * scale / 1000000.0 * 1.7;
+
+/// 引擎阶段名换人话（推理 -> 放大）。
+String upscaleStageLabel(String stage) => switch (stage) {
+      '推理' => '放大',
+      '验证' => '检测',
+      _ => stage,
+    };
+
+/// 错误码 -> 针对性建议（存储不足别再让用户换模型）。
+String upscaleErrorHint(String code, String message) {
+  final m = message.toLowerCase();
+  if (code == 'BUSY') return '已有超分任务在跑，等它完成再试';
+  if (code == 'OOM' || code == 'TOO_LARGE') return '降低倍数或换小图再试';
+  if (code == 'MODEL_MISSING') return '模型文件缺失，重新下载该模型';
+  if (code == 'UNSUPPORTED') return '当前设备不支持本地超分';
+  if (m.contains('no space') || m.contains('storage') || m.contains('空间')) {
+    return '清理存储空间后重试';
+  }
+  if (code == 'TIMEOUT') return '耗时过长已终止，降低倍数再试';
+  return '换个模型或倍率再试';
+}
+
+/// SPAN 系 ncnn param 的 blob 名是 in0/out0，RealSR 引擎固定读 data/output，
+/// 下载后把 param 文本里的 blob 名改齐（只改整词，避免误伤层名）。
+String renameSpanParamBlobs(String param) => param
+    .replaceAll(RegExp(r'\bin0\b'), 'data')
+    .replaceAll(RegExp(r'\bout0\b'), 'output');

@@ -585,7 +585,10 @@ class AppSettings {
       upscaleModel: const [
         'models-Real-ESRGANv3-anime',
         'models-Real-ESRGAN-anime',
-        'models-RealeSR-general-v3'
+        'models-RealeSR-general-v3',
+        'models-illustrationjanai-span',
+        'models-nomosuni-span',
+        'models-realesrgan-x4plus'
       ].contains(json['upscaleModel'])
           ? json['upscaleModel'] as String
           : defaults.upscaleModel,

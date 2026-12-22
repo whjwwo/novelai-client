@@ -209,6 +209,7 @@ class RealsrEngine(private val context: Context) {
         val inputPath = args["inputPath"] as? String
         val outputPath = args["outputPath"] as? String
         val modelDirName = args["modelDirName"] as? String
+        val modelDirPath = args["modelDirPath"] as? String
         val scale = (args["scale"] as? Number)?.toInt()
         val stripMetadata = args["stripMetadata"] as? Boolean ?: true
         val deepAntiWatermark = args["deepAntiWatermark"] as? Boolean ?: false
@@ -240,7 +241,7 @@ class RealsrEngine(private val context: Context) {
             try {
                 val out = runUpscale(
                     File(inputPath), File(outputPath), modelDirName, scale,
-                    stripMetadata, deepAntiWatermark
+                    stripMetadata, deepAntiWatermark, modelDirPath
                 )
                 mainHandler.post { result.success(out) }
             } catch (e: EngineException) {
@@ -258,7 +259,8 @@ class RealsrEngine(private val context: Context) {
 
     private fun runUpscale(
         input: File, output: File, modelDirName: String, scale: Int,
-        stripMetadata: Boolean, deepAntiWatermark: Boolean
+        stripMetadata: Boolean, deepAntiWatermark: Boolean,
+        modelDirPath: String? = null
     ): Map<String, Any> {
         if (!isSupported()) {
             throw EngineException(
@@ -281,7 +283,17 @@ class RealsrEngine(private val context: Context) {
 
         emitProgress("准备", 0.0, "释放模型并准备引擎")
         val realsrHome = ensureAssetsReleased()
-        val modelDir = File(realsrHome, modelDirName)
+        // 可选下载模型在文档目录：只允许 filesDir 内的绝对路径
+        val modelDir = if (!modelDirPath.isNullOrEmpty()) {
+            val dir = File(modelDirPath).canonicalFile
+            val home = context.filesDir.canonicalFile
+            if (!dir.path.startsWith(home.path + File.separator)) {
+                throw EngineException("BAD_ARGS", "非法 modelDirPath: $modelDirPath")
+            }
+            dir
+        } else {
+            File(realsrHome, modelDirName)
+        }
         val param = File(modelDir, "x$scale.param")
         val bin = File(modelDir, "x$scale.bin")
         if (!param.exists() || !bin.exists()) {
@@ -298,7 +310,7 @@ class RealsrEngine(private val context: Context) {
         var success = false
         try {
             // ---------------- 推理 ----------------
-            emitProgress("推理", -1.0, "RealSR 推理中（$modelDirName x$scale）")
+            emitProgress("放大", -1.0, "放大中（$modelDirName x$scale）")
             runEngine(input, tmpOutput, modelDir, scale)
             checkCancelled()
             if (!tmpOutput.exists() || tmpOutput.length() == 0L) {
@@ -318,7 +330,7 @@ class RealsrEngine(private val context: Context) {
             checkCancelled()
 
             // ---------------- 验证 ----------------
-            emitProgress("验证", -1.0, "回读验证输出文件")
+            emitProgress("检测", -1.0, "回读检测输出文件")
             val verify = verifyOutput(output, stripMetadata)
             report.append(verify.text)
             if (stripMetadata) stripped = stripped && verify.clean
@@ -365,7 +377,7 @@ class RealsrEngine(private val context: Context) {
             if (logTail.size >= 40) logTail.removeFirst()
             logTail.addLast(line)
             PERCENT_REGEX.find(line)?.groupValues?.get(1)?.toDoubleOrNull()?.let { pct ->
-                emitProgress("推理", (pct / 100.0).coerceIn(0.0, 1.0), line.trim())
+                emitProgress("放大", (pct / 100.0).coerceIn(0.0, 1.0), line.trim())
             }
         }
         if (cancelled) throw EngineException("CANCELLED", "任务已取消")
