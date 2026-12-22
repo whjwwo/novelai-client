@@ -554,6 +554,7 @@ class _GalleryPageState extends State<GalleryPage> {
               Positioned.fill(
                 child: Hero(
                   tag: 'gallery:$index:${img.path}',
+                  createRectTween: galleryHeroRectTween,
                   flightShuttleBuilder: galleryHeroShuttle(FileImage(File(
                       ThumbCache.instance.thumbPathSync(img.path) ??
                           img.path))),

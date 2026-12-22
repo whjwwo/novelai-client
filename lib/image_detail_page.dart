@@ -735,6 +735,8 @@ class _ImageDetailPageState extends State<ImageDetailPage> {
                   onDoubleTap: _onDoubleTap,
                   child: PageView.builder(
                     controller: _page,
+                    // 不预建邻页，避免邻图原图解码抢飞行帧
+                    cacheExtent: 0,
                     // 缩放时锁翻页，单指拖动平移图片
                     physics: _zoomed
                         ? const NeverScrollableScrollPhysics()
@@ -802,8 +804,11 @@ class _ImageDetailPageState extends State<ImageDetailPage> {
                                 ? imageBox
                                 : Hero(
                                     tag: 'gallery:$i:${e.path}',
-                                    flightShuttleBuilder:
-                                        galleryHeroShuttle(FileImage(File(e.path))),
+                                    createRectTween: galleryHeroRectTween,
+                                    flightShuttleBuilder: galleryHeroShuttle(
+                                        FileImage(File(ThumbCache.instance
+                                                .thumbPathSync(e.path) ??
+                                            e.path))),
                                     placeholderBuilder: (c, size, child) =>
                                         galleryHeroPlaceholder(
                                             _fullscreen ? 0 : AppRadius.float),

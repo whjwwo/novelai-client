@@ -261,13 +261,18 @@ HeroFlightShuttleBuilder galleryHeroShuttle(ImageProvider image) {
         );
       },
       child: Image(
-        image: image,
+        // 飞行只用已解码的缩略图尺寸，避免原图解码卡顿后跳变归位
+        image: ResizeImage(image, width: 600),
         fit: BoxFit.cover,
         gaplessPlayback: true,
       ),
     );
   };
 }
+
+/// Hero 线性轨迹：默认弧线轨迹会让图片绕弯后归位，看着卡顿。
+RectTween galleryHeroRectTween(Rect? begin, Rect? end) =>
+    RectTween(begin: begin, end: end);
 
 /// Hero 飞行期间原位占位：填实底圆角块，避免卡片阴影/边框只剩四角。
 Widget galleryHeroPlaceholder(double radius) {
