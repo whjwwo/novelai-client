@@ -1315,8 +1315,12 @@ class _GalleryPageState extends State<GalleryPage> {
     final index = list.indexOf(img);
     Navigator.push(
       context,
-      MaterialPageRoute(
-        builder: (context) => ImageDetailPage(
+      // 只淡入、不缩放/滑动整页：默认 Material 转场会缩放详情页，
+      // 与 Hero 飞行叠加后图片落位再被整页带着「归位」一下。
+      PageRouteBuilder(
+        transitionDuration: const Duration(milliseconds: 320),
+        reverseTransitionDuration: const Duration(milliseconds: 280),
+        pageBuilder: (context, animation, secondary) => ImageDetailPage(
           images: list,
           initialIndex: index < 0 ? 0 : index,
           onChanged: () {
@@ -1346,6 +1350,12 @@ class _GalleryPageState extends State<GalleryPage> {
             widget.onChanged();
             if (mounted) setState(() {});
           },
+        ),
+        transitionsBuilder: (context, animation, secondary, child) =>
+            FadeTransition(
+          opacity: CurvedAnimation(
+              parent: animation, curve: Curves.easeOutCubic),
+          child: child,
         ),
       ),
     );

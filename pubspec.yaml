@@ -1,7 +1,7 @@
 name: novelai_client
 description: 水苍玉 — NovelAI third-party client (Flutter).
 publish_to: 'none'
-version: 0.9.1-beta.12+98
+version: 0.9.1-beta.13+99
 
 environment:
   sdk: '>=3.3.0 <4.0.0'
