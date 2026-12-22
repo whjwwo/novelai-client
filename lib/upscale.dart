@@ -39,13 +39,22 @@ class UpscaleModel {
   /// SPAN 系 param blob 名 in0/out0，下载后改名为引擎读的 data/output。
   final bool renameBlobs;
 
+  /// 磁盘上的模型目录名（默认同 dirName）。realsr-ncnn 按目录名判定类型：
+  /// 路径须含 models-DF2K / models-Real / models-ESRGAN 之一，否则报
+  /// unknown model dir type（beta.14/15 三个可选模型全栽在这）。dirName
+  /// 是设置里存的 id 不能改，可选模型用带 models-Real 前缀的磁盘目录名。
+  final String? engineDirName;
+
+  String get diskDirName => engineDirName ?? dirName;
+
   const UpscaleModel(this.dirName, this.label, this.scales, this.desc,
       {this.speedFactor = 1,
       this.downloadParamUrl,
       this.downloadBinUrl,
       this.downloadParamBytes = 0,
       this.downloadBinBytes = 0,
-      this.renameBlobs = false});
+      this.renameBlobs = false,
+      this.engineDirName});
 
   bool get downloadable => downloadParamUrl != null && downloadBinUrl != null;
   int get downloadBytes => downloadParamBytes + downloadBinBytes;
@@ -66,7 +75,8 @@ const List<UpscaleModel> kUpscaleModels = [
           'https://github.com/GuptaAman777/mangajanai-illustrationjanai-ncnn-vulkan/releases/download/v1.0.0/2x_IllustrationJaNai_V3detail_SPAN_S_40k_fp16.ncnn.bin',
       downloadParamBytes: 5834,
       downloadBinBytes: 823528,
-      renameBlobs: true),
+      renameBlobs: true,
+      engineDirName: 'models-Real-illustrationjanai-span'),
   UpscaleModel('models-nomosuni-span', 'NomosUni（半写实快）', [2],
       '半写实/厚涂保纹理与景深，不扁平化，仅 x2 · CC BY',
       speedFactor: 0.8,
@@ -76,7 +86,8 @@ const List<UpscaleModel> kUpscaleModels = [
           'https://raw.githubusercontent.com/Viel0320/komikku_img_upscale/8e76c6526c1404fae446d20917d757cc0c7e421e/app/src/main/assets/span-nomosuni/2x-NomosUni-SPAN-multijpg-ldl/2x-NomosUni-SPAN-multijpg-ldl.bin',
       downloadParamBytes: 6046,
       downloadBinBytes: 1642900,
-      renameBlobs: true),
+      renameBlobs: true,
+      engineDirName: 'models-Real-nomosuni-span'),
   UpscaleModel('models-realesrgan-x4plus', 'x4plus（半写实强）', [4],
       '补纹理最强，半写实/照片向，仅 x4，慢且吃内存 · BSD-3',
       speedFactor: 6,
@@ -85,7 +96,8 @@ const List<UpscaleModel> kUpscaleModels = [
       downloadBinUrl:
           'https://huggingface.co/edgetools/realesrgan/resolve/main/realesrgan-x4plus.bin',
       downloadParamBytes: 116029,
-      downloadBinBytes: 33424520),
+      downloadBinBytes: 33424520,
+      engineDirName: 'models-Real-x4plus'),
   UpscaleModel('models-Real-ESRGAN-anime', 'anime', [4],
       '旧版动漫模型，仅 x4，线条更锐但更慢 · 内置',
       speedFactor: 3),
@@ -99,7 +111,18 @@ const List<UpscaleModel> kUpscaleModels = [
 class UpscaleModelStore {
   static Future<Directory> dirFor(UpscaleModel model) async {
     final docs = await getApplicationDocumentsDirectory();
-    return Directory('${docs.path}/realsr-models/${model.dirName}');
+    final dir = Directory('${docs.path}/realsr-models/${model.diskDirName}');
+    // beta.14/15 已下载到旧目录名（引擎不认），原地改名迁移免重下。
+    if (model.diskDirName != model.dirName && !await dir.exists()) {
+      final legacy =
+          Directory('${docs.path}/realsr-models/${model.dirName}');
+      if (await legacy.exists()) {
+        try {
+          await legacy.rename(dir.path);
+        } catch (_) {}
+      }
+    }
+    return dir;
   }
 
   static Future<bool> isDownloaded(UpscaleModel model, int scale) async {

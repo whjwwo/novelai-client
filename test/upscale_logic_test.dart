@@ -1,4 +1,5 @@
 import 'package:flutter_test/flutter_test.dart';
+import 'package:novelai_client/upscale.dart';
 import 'package:novelai_client/upscale_logic.dart';
 
 void main() {
@@ -72,5 +73,15 @@ void main() {
     expect(out, contains('Input data 0 1 data'));
     expect(out, contains('x output'));
     expect(renameSpanParamBlobs('in0x xout0'), 'in0x xout0');
+  });
+  test('all model disk dirs recognized by realsr-ncnn', () {
+    // 引擎按路径子串判定类型：models-DF2K / models-Real / models-ESRGAN，
+    // 否则 unknown model dir type（beta.14/15 可选模型全栽）。
+    for (final m in kUpscaleModels) {
+      final ok = m.diskDirName.contains('models-DF2K') ||
+          m.diskDirName.contains('models-Real') ||
+          m.diskDirName.contains('models-ESRGAN');
+      expect(ok, isTrue, reason: '${m.label} diskDir=${m.diskDirName}');
+    }
   });
 }
