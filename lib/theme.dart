@@ -241,6 +241,44 @@ class AppRadius {
   static const double pill = 99;
 }
 
+/// 画廊→详情 Hero 飞行组件：只飞圆角裁剪的图片本身。
+/// 默认 shuttle 用详情页 imageBox（带阴影+底色 Container），矩形形变时
+/// 阴影与底色在四角露出成「四个边框角」；这里去掉阴影/底色，
+/// 圆角随飞行在卡片 lg 与详情 float 之间插值。
+HeroFlightShuttleBuilder galleryHeroShuttle(ImageProvider image) {
+  return (context, animation, direction, fromContext, toContext) {
+    return AnimatedBuilder(
+      animation: animation,
+      builder: (context, child) {
+        final t = direction == HeroFlightDirection.push
+            ? animation.value
+            : 1 - animation.value;
+        final radius = AppRadius.lg + (AppRadius.float - AppRadius.lg) * t;
+        return ClipRRect(
+          borderRadius: BorderRadius.circular(radius),
+          clipBehavior: Clip.antiAlias,
+          child: child,
+        );
+      },
+      child: Image(
+        image: image,
+        fit: BoxFit.cover,
+        gaplessPlayback: true,
+      ),
+    );
+  };
+}
+
+/// Hero 飞行期间原位占位：填实底圆角块，避免卡片阴影/边框只剩四角。
+Widget galleryHeroPlaceholder(double radius) {
+  return Container(
+    decoration: BoxDecoration(
+      color: AppColors.fillSolid,
+      borderRadius: BorderRadius.circular(radius),
+    ),
+  );
+}
+
 /// 间距与关键尺寸（--edge 16、--gen-h 56、--fab 60、胶囊高 40）。
 class AppSpace {
   AppSpace._();

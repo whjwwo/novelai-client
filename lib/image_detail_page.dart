@@ -802,6 +802,11 @@ class _ImageDetailPageState extends State<ImageDetailPage> {
                                 ? imageBox
                                 : Hero(
                                     tag: 'gallery:$i:${e.path}',
+                                    flightShuttleBuilder:
+                                        galleryHeroShuttle(FileImage(File(e.path))),
+                                    placeholderBuilder: (c, size, child) =>
+                                        galleryHeroPlaceholder(
+                                            _fullscreen ? 0 : AppRadius.float),
                                     child: imageBox),
                           ),
                         );
