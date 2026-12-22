@@ -1,4 +1,3 @@
-
 import 'package:flutter/material.dart';
 
 /// 一套完整色板（浅/深各一份，字段与 [AppColors] 一一对应）。
@@ -541,7 +540,8 @@ class _TopToastState extends State<_TopToast> {
       if (mounted) setState(() => _shown = true);
     });
     // 带撤销等操作时停留更久，给足点按时间
-    final hold = widget.actionLabel != null ? 3200 : (widget.isError ? 2800 : 1500);
+    final hold =
+        widget.actionLabel != null ? 3200 : (widget.isError ? 2800 : 1500);
     Future.delayed(Duration(milliseconds: hold), () {
       if (mounted) setState(() => _shown = false);
     });
@@ -579,8 +579,7 @@ class _TopToastState extends State<_TopToast> {
                             ? Icons.error_outline
                             : Icons.check_circle,
                         size: 17,
-                        color:
-                            widget.isError ? AppColors.red : AppColors.blue),
+                        color: widget.isError ? AppColors.red : AppColors.blue),
                     const SizedBox(width: 7),
                     Flexible(
                       child: Text(widget.message,
@@ -653,6 +652,10 @@ Future<T?> showFrostedPanel<T>(
   required WidgetBuilder builder,
   double maxHeightFactor = 0.88,
   bool dragToClose = false,
+
+  /// 筛选/菜单类面板用近不透明实底（cardSolid），避免身后卡片徽章透出
+  /// 与选项文字重叠（画廊审计 P0-1）；默认保持原毛玻璃面。
+  bool opaque = false,
 }) {
   return showGeneralDialog<T>(
     context: context,
@@ -674,7 +677,7 @@ Future<T?> showFrostedPanel<T>(
               enabled: dragToClose,
               child: Frosted(
                 blur: 6,
-                color: AppColors.frosted,
+                color: opaque ? AppColors.cardSolid : AppColors.frosted,
                 borderRadius: BorderRadius.circular(AppRadius.panel),
                 shadows: AppShadow.lg,
                 child: Material(
@@ -755,8 +758,8 @@ class _DragClosePanelState extends State<_DragClosePanel>
   }
 
   void _springBack() {
-    final anim = Tween<double>(begin: _dy.value, end: 0).animate(
-        CurvedAnimation(parent: _back, curve: AppMotion.fluidSpring));
+    final anim = Tween<double>(begin: _dy.value, end: 0)
+        .animate(CurvedAnimation(parent: _back, curve: AppMotion.fluidSpring));
     _anim = anim;
     anim.addListener(() {
       if (mounted && identical(_anim, anim)) _dy.value = anim.value;

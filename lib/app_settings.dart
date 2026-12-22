@@ -226,6 +226,12 @@ class AppSettings {
   /// 「更多」菜单上次使用的功能 id，菜单里标小点提示。
   String funcMenuLast;
 
+  /// 画廊瀑布流列数（2/3/4，默认 2 与旧版一致；新 key，旧文件缺失走默认）。
+  int galleryColumns;
+
+  /// 画廊最近搜索（最多 8 条，新 key，旧文件缺失为空）。
+  List<String> gallerySearchHistory;
+
   AppSettings({
     this.cancelMode = CancelMode.tap,
     this.autoCollapseSheet = false,
@@ -290,7 +296,10 @@ class AppSettings {
     this.aiVision = true,
     Map<String, int>? funcMenuCounts,
     this.funcMenuLast = '',
-  }) : funcMenuCounts = funcMenuCounts ?? <String, int>{};
+    this.galleryColumns = 2,
+    List<String>? gallerySearchHistory,
+  })  : funcMenuCounts = funcMenuCounts ?? <String, int>{},
+        gallerySearchHistory = gallerySearchHistory ?? <String>[];
 
   AppSettings copyWith({
     CancelMode? cancelMode,
@@ -356,6 +365,8 @@ class AppSettings {
     bool? aiVision,
     Map<String, int>? funcMenuCounts,
     String? funcMenuLast,
+    int? galleryColumns,
+    List<String>? gallerySearchHistory,
   }) {
     return AppSettings(
       cancelMode: cancelMode ?? this.cancelMode,
@@ -422,6 +433,9 @@ class AppSettings {
       aiVision: aiVision ?? this.aiVision,
       funcMenuCounts: funcMenuCounts ?? Map.of(this.funcMenuCounts),
       funcMenuLast: funcMenuLast ?? this.funcMenuLast,
+      galleryColumns: galleryColumns ?? this.galleryColumns,
+      gallerySearchHistory:
+          gallerySearchHistory ?? List.of(this.gallerySearchHistory),
     );
   }
 
@@ -489,6 +503,8 @@ class AppSettings {
         'aiVision': aiVision,
         'funcMenuCounts': funcMenuCounts,
         'funcMenuLast': funcMenuLast,
+        'galleryColumns': galleryColumns,
+        'gallerySearchHistory': gallerySearchHistory,
         'schemaVersion': SettingsStore.schemaVersion,
       };
 
@@ -642,8 +658,8 @@ class AppSettings {
           _parseBool(json['aiLockFixedPrompt']) ?? defaults.aiLockFixedPrompt,
       aiAutoGenerate:
           _parseBool(json['aiAutoGenerate']) ?? defaults.aiAutoGenerate,
-      aiMaxImagesEnabled: _parseBool(json['aiMaxImagesEnabled']) ??
-          defaults.aiMaxImagesEnabled,
+      aiMaxImagesEnabled:
+          _parseBool(json['aiMaxImagesEnabled']) ?? defaults.aiMaxImagesEnabled,
       aiMaxImages: ((_parseInt(json['aiMaxImages']) ?? defaults.aiMaxImages)
               .clamp(1, 50))
           .toInt(),
@@ -652,7 +668,24 @@ class AppSettings {
       funcMenuLast: json['funcMenuLast'] is String
           ? json['funcMenuLast'] as String
           : defaults.funcMenuLast,
+      galleryColumns:
+          const [2, 3, 4].contains(_parseInt(json['galleryColumns']))
+              ? _parseInt(json['galleryColumns'])!
+              : defaults.galleryColumns,
+      gallerySearchHistory: _parseStringList(json['gallerySearchHistory']),
     );
+  }
+
+  static List<String> _parseStringList(Object? value) {
+    if (value is! List) return <String>[];
+    final out = <String>[];
+    for (final e in value) {
+      if (e is String && e.trim().isNotEmpty && !out.contains(e.trim())) {
+        out.add(e.trim());
+      }
+      if (out.length >= 8) break;
+    }
+    return out;
   }
 
   static Map<String, int> _parseCounts(Object? value) {
