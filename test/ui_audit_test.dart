@@ -7,7 +7,7 @@ import 'package:novelai_client/update_check.dart';
 void main() {
   group('界面审计 P0+P1（v0.8.75）', () {
     test('版本单源同步', () {
-      expect(kAppVersion, '0.9.1-beta.8');
+      expect(kAppVersion, '0.9.1-beta.9');
     });
 
     test('更多菜单频次：默认值与 JSON 往返，旧文件无字段不崩', () {
@@ -30,6 +30,24 @@ void main() {
       });
       expect(dirty.funcMenuCounts, {'precise': 2});
       expect(dirty.funcMenuLast, '');
+    });
+
+    test('设置折叠态：默认折叠词库管理，展开后不回默认，旧文件走默认', () {
+      final fresh = AppSettings();
+      expect(fresh.settingsCollapsed, ['词库管理']);
+      // 用户展开全部后存空列表，往返不回默认
+      fresh.settingsCollapsed = [];
+      expect(AppSettings.fromJson(fresh.toJson()).settingsCollapsed, isEmpty);
+      // 折叠多组往返保留；旧文件缺字段走默认，其余设置不回退
+      final legacy = AppSettings.fromJson({'themeMode': 2});
+      expect(legacy.settingsCollapsed, ['词库管理']);
+      expect(legacy.themeMode, 2);
+      final folded = AppSettings.fromJson({
+        'settingsCollapsed': ['关于', '日志', '关于'],
+      });
+      expect(folded.settingsCollapsed, ['关于', '日志']);
+      // copyWith 不丢折叠态
+      expect(folded.copyWith(themeMode: 1).settingsCollapsed, ['关于', '日志']);
     });
 
     test('深色 token 不是白块，浅色保持原值', () {

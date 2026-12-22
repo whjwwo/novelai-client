@@ -322,6 +322,8 @@ class MainActivity : FlutterActivity() {
     private fun permissionState(): Map<String, Any> = mapOf(
         "notifications" to notificationsGranted(),
         "batteryWhitelist" to batteryWhitelisted(),
+        // 相册权限真检测（beta.9 设置审计 P0-2：不再假「检测中」）
+        "media" to (startupPermState()["media"] == true),
         "sdk" to Build.VERSION.SDK_INT,
         "manufacturer" to (Build.MANUFACTURER ?: "")
     )

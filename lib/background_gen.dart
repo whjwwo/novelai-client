@@ -10,12 +10,16 @@ class BackgroundPermState {
   /// 已加入电池优化白名单（不受系统省电冻结）。
   final bool batteryWhitelist;
 
+  /// 相册（读图）权限已授予（beta.9 真检测，不再假「检测中」）。
+  final bool media;
+
   final int sdk;
   final String manufacturer;
 
   const BackgroundPermState({
     required this.notifications,
     required this.batteryWhitelist,
+    this.media = false,
     required this.sdk,
     required this.manufacturer,
   });
@@ -112,6 +116,7 @@ class BackgroundGen {
       return BackgroundPermState(
         notifications: m['notifications'] == true,
         batteryWhitelist: m['batteryWhitelist'] == true,
+        media: m['media'] == true,
         sdk: (m['sdk'] as num?)?.toInt() ?? 0,
         manufacturer: m['manufacturer'] as String? ?? '',
       );

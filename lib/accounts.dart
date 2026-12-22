@@ -427,19 +427,45 @@ class AccountSwitcher extends StatelessWidget {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Text(
-                      account.name,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        fontSize: 14,
-                        letterSpacing: -0.14,
-                        fontWeight:
-                            isActive ? FontWeight.w600 : FontWeight.w400,
-                        color: _kInk,
+                    // 第一行：账号名 + 当前徽章（beta.9 P1-6，不再与删除钮挤一行）
+                    Row(children: [
+                      Flexible(
+                        child: Text(
+                          account.name,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontSize: 14,
+                            letterSpacing: -0.14,
+                            fontWeight:
+                                isActive ? FontWeight.w600 : FontWeight.w400,
+                            color: _kInk,
+                          ),
+                        ),
                       ),
-                    ),
+                      if (isActive) ...[
+                        const SizedBox(width: 6),
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 8, vertical: 2),
+                          decoration: BoxDecoration(
+                            color: _kBlueTint,
+                            borderRadius:
+                                BorderRadius.circular(AppRadius.pill),
+                          ),
+                          child: Text(
+                            '当前',
+                            style: TextStyle(
+                              fontSize: 11.5,
+                              fontWeight: FontWeight.w600,
+                              color: _kBlueDark,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ]),
                     const SizedBox(height: 1),
+                    // 第二行：套餐 · Anlas 全量 · 掩码，额度是关键信息不截断
                     ValueListenableBuilder<int>(
                       valueListenable:
                           AccountStatusStore.instance.revision,
@@ -449,9 +475,8 @@ class AccountSwitcher extends StatelessWidget {
                         final err = status?.error != null &&
                             status?.sub == null;
                         return Text(
-                          '${account.masked}\n${status?.summary ?? '尚未查询'}',
-                          maxLines: 2,
-                          overflow: TextOverflow.ellipsis,
+                          '${status?.summary ?? '尚未查询'} · ${account.masked}',
+                          softWrap: true,
                           style: TextStyle(
                               fontSize: 12,
                               height: 1.35,
@@ -462,31 +487,23 @@ class AccountSwitcher extends StatelessWidget {
                   ],
                 ),
               ),
-              if (isActive) ...[
-                Container(
-                  padding:
-                      const EdgeInsets.symmetric(horizontal: 9, vertical: 3),
-                  decoration: BoxDecoration(
-                    color: _kBlueTint,
-                    borderRadius: BorderRadius.circular(AppRadius.pill),
+              // 删除收进 ⋯ 菜单（确认弹窗保留），不再常驻垃圾桶图标
+              PopupMenuButton<String>(
+                tooltip: '账号操作',
+                icon: Icon(Icons.more_horiz, size: 20, color: _kGray),
+                color: AppColors.cardSolid,
+                shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(AppRadius.md)),
+                onSelected: (v) {
+                  if (v == 'delete') _confirmDelete(context, account);
+                },
+                itemBuilder: (_) => [
+                  PopupMenuItem<String>(
+                    value: 'delete',
+                    child: Text('删除账号',
+                        style: TextStyle(color: AppColors.red)),
                   ),
-                  child: Text(
-                    '当前',
-                    style: TextStyle(
-                      fontSize: 12,
-                      fontWeight: FontWeight.w600,
-                      color: _kBlueDark,
-                    ),
-                  ),
-                ),
-                const SizedBox(width: 4),
-              ],
-              IconButton(
-                onPressed: () => _confirmDelete(context, account),
-                icon: const Icon(Icons.delete_outline, size: 20),
-                color: _kGray,
-                tooltip: '删除账号',
-                visualDensity: VisualDensity.compact,
+                ],
               ),
             ],
           ),
@@ -528,9 +545,9 @@ class AccountSwitcher extends StatelessWidget {
           Container(
             padding: const EdgeInsets.all(5),
             decoration: BoxDecoration(
-              color: AppColors.card,
+              color: AppColors.fillSolid,
               borderRadius: BorderRadius.circular(AppRadius.cardXl),
-              border: Border.all(color: AppColors.frostedBorder),
+              border: Border.all(color: AppColors.line),
             ),
             child: Column(
               mainAxisSize: MainAxisSize.min,

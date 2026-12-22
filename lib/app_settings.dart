@@ -232,6 +232,11 @@ class AppSettings {
   /// 画廊最近搜索（最多 8 条，新 key，旧文件缺失为空）。
   List<String> gallerySearchHistory;
 
+  /// 设置页折叠的分组名（beta.9 设置审计 P0-5）。
+  /// 默认折叠低频大块「词库管理」；旧文件缺字段走此默认，
+  /// 用户展开后存空列表，升级不回默认、其余设置不受影响。
+  List<String> settingsCollapsed;
+
   AppSettings({
     this.cancelMode = CancelMode.tap,
     this.autoCollapseSheet = false,
@@ -298,8 +303,10 @@ class AppSettings {
     this.funcMenuLast = '',
     this.galleryColumns = 2,
     List<String>? gallerySearchHistory,
+    List<String>? settingsCollapsed,
   })  : funcMenuCounts = funcMenuCounts ?? <String, int>{},
-        gallerySearchHistory = gallerySearchHistory ?? <String>[];
+        gallerySearchHistory = gallerySearchHistory ?? <String>[],
+        settingsCollapsed = settingsCollapsed ?? <String>['词库管理'];
 
   AppSettings copyWith({
     CancelMode? cancelMode,
@@ -367,6 +374,7 @@ class AppSettings {
     String? funcMenuLast,
     int? galleryColumns,
     List<String>? gallerySearchHistory,
+    List<String>? settingsCollapsed,
   }) {
     return AppSettings(
       cancelMode: cancelMode ?? this.cancelMode,
@@ -436,6 +444,8 @@ class AppSettings {
       galleryColumns: galleryColumns ?? this.galleryColumns,
       gallerySearchHistory:
           gallerySearchHistory ?? List.of(this.gallerySearchHistory),
+      settingsCollapsed:
+          settingsCollapsed ?? List.of(this.settingsCollapsed),
     );
   }
 
@@ -505,6 +515,7 @@ class AppSettings {
         'funcMenuLast': funcMenuLast,
         'galleryColumns': galleryColumns,
         'gallerySearchHistory': gallerySearchHistory,
+        'settingsCollapsed': settingsCollapsed,
         'schemaVersion': SettingsStore.schemaVersion,
       };
 
@@ -673,17 +684,21 @@ class AppSettings {
               ? _parseInt(json['galleryColumns'])!
               : defaults.galleryColumns,
       gallerySearchHistory: _parseStringList(json['gallerySearchHistory']),
+      // 缺字段=旧文件走默认折叠词库；存了空列表=用户已展开，不回默认
+      settingsCollapsed: json['settingsCollapsed'] is List
+          ? _parseStringList(json['settingsCollapsed'], max: 32)
+          : defaults.settingsCollapsed,
     );
   }
 
-  static List<String> _parseStringList(Object? value) {
+  static List<String> _parseStringList(Object? value, {int max = 8}) {
     if (value is! List) return <String>[];
     final out = <String>[];
     for (final e in value) {
       if (e is String && e.trim().isNotEmpty && !out.contains(e.trim())) {
         out.add(e.trim());
       }
-      if (out.length >= 8) break;
+      if (out.length >= max) break;
     }
     return out;
   }

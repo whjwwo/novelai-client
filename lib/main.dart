@@ -5759,9 +5759,10 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
             borderRadius: BorderRadius.circular(AppRadius.panel),
             child: Container(
               decoration: BoxDecoration(
-                color: AppColors.frosted,
+                // beta.9 设置审计 P0-1：面板实底，身后图片/看板娘不再透出干扰阅读
+                color: AppColors.bg,
                 borderRadius: BorderRadius.circular(AppRadius.panel),
-                border: Border.all(color: AppColors.frostedBorder),
+                border: Border.all(color: AppColors.line),
                 boxShadow: [
                   BoxShadow(
                     color: Colors.black.withOpacity(0.06),
@@ -5776,6 +5777,11 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                 ],
               ),
               child: SettingsPage(
+                // 设置里「去灵感图库管理」直达（P1-11）：关设置面板后打开图库
+                onOpenExplore: () {
+                  Navigator.of(context).pop();
+                  _openExplore();
+                },
                 onAccountsChanged: () {
                   setState(() {
                     _sub = null;

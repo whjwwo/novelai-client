@@ -5,10 +5,14 @@ part of 'main.dart';
 class SettingsPage extends StatefulWidget {
   final VoidCallback onAccountsChanged;
   final VoidCallback onSettingsChanged;
+
+  /// 「去灵感图库管理」直达（beta.9 P1-11）：主页关设置面板后打开图库。
+  final VoidCallback? onOpenExplore;
   const SettingsPage({
     super.key,
     required this.onAccountsChanged,
     required this.onSettingsChanged,
+    this.onOpenExplore,
   });
   @override
   State<SettingsPage> createState() => _SettingsPageState();
@@ -35,30 +39,196 @@ class _SettingsPageState extends State<SettingsPage>
   BackgroundPermState? _bgPerm;
   final _searchCtrl = TextEditingController();
   String _query = '';
+  final _scrollCtrl = ScrollController();
+  bool _showTop = false;
 
-  /// 分组搜索关键词：搜行标题/常用词也能定位到分组。
+  /// 权限详情展开态：null=自动（有未启用项展开、全启用收起，P1-9）。
+  bool? _permExpanded;
+
+  /// API 风险长文展开（官方时默认收起一行，P1-14）。
+  bool _showApiRisk = false;
+
+  /// 本轮 build 搜索命中的行数（build 先建分组再建头部，故可显示「N 项」）。
+  int _matchCount = 0;
+  final _sectionKeys = <String, GlobalKey>{};
+  GlobalKey _keyFor(String title) =>
+      _sectionKeys.putIfAbsent(title, () => GlobalKey());
+
+  /// 分组兜底关键词：行文本搜不到的常用词（代理等）仍能定位到分组。
+  /// 行级索引本身自动取自每行控件的标题/说明文字，不再手维护（P0-4）。
   static const _sectionKeywords = <String, String>{
     'NovelAI 账号': '账号 token 登录 添加 切换 anlas 额度',
     'API 站点': 'api 站点 官方 第三方 自定义 地址 url 代理',
-    '生成与显示': '主题 深色 浅色 外观 取消 额度 圆点 氛围 悬浮 流式 看板娘 刷新率 尺寸 步数 显示',
-    '后台生成': '后台 通知 权限 电池 白名单 自启动 保活 锁屏',
+    '外观与显示': '主题 深色 浅色 外观 额度 圆点 氛围 看板娘 刷新率 显示',
+    '生成行为': '取消 收起 悬浮 流式 尺寸 步数 生成',
+    '后台生成': '后台 通知 权限 电池 白名单 自启动 保活 锁屏 相册',
     '保存与导出': '保存 导出 格式 png jpg webp 质量 相册',
     '智能补全': '补全 词库 字典 法典 拼音 译名 热度 danbooru amenorira ecdict 下载',
     '灵感图库': '灵感 图库 来源 分级 danbooru gelbooru 账户',
     '日志': '日志 导出 错误 记录 log',
     '版本更新': '更新 版本 预览版 正式版 检查 github 下载 安装',
-    '关于': '关于 版本 仓库 致谢 水苍玉',
+    '关于': '关于 版本 仓库 致谢 水苍玉 看板娘',
   };
 
-  bool _sectionVisible(String title) {
-    final q = _query.trim().toLowerCase();
-    if (q.isEmpty) return true;
-    return title.toLowerCase().contains(q) ||
-        (_sectionKeywords[title] ?? '').contains(q);
+  /// 搜索同义词：口语词映射到行文本里的词。
+  static const _synonyms = <String, List<String>>{
+    '主题': ['外观主题'],
+    '暗色': ['深色'],
+    '夜间': ['深色'],
+    '相册': ['相册权限', '权限状态'],
+    '通知': ['通知权限', '完成通知', '权限状态'],
+    '额度': ['v5 额度', 'anlas'],
+    '词库': ['词库管理', '对照表', '标签库', '拼音数据', '词典', '法典'],
+    '下载': ['词库管理', '检查更新'],
+  };
+
+  /// 顶部目录（P0-3/4）：快捷胶囊改为真分组导航，点按滚动定位。
+  static const _directory = <(String, String)>[
+    ('账号', 'NovelAI 账号'),
+    ('站点', 'API 站点'),
+    ('外观', '外观与显示'),
+    ('生成', '生成行为'),
+    ('后台', '后台生成'),
+    ('导出', '保存与导出'),
+    ('补全', '智能补全'),
+    ('灵感', '灵感图库'),
+    ('日志', '日志'),
+    ('更新', '版本更新'),
+    ('关于', '关于'),
+  ];
+
+  bool get _searching => _query.trim().isNotEmpty;
+
+  bool _isDivider(Widget w) => w is Padding && w.child is Divider;
+
+  /// 自动行级索引：递归收集一行控件里的可见文字（标题/说明/按钮/分段标签）。
+  String _widgetText(Widget w, [int depth = 0]) {
+    if (depth > 8) return '';
+    final buf = StringBuffer();
+    void add(Widget? c) {
+      if (c != null) buf.write(' ${_widgetText(c, depth + 1)}');
+    }
+
+    if (w is Text) {
+      buf.write(w.data ?? w.textSpan?.toPlainText() ?? '');
+    } else if (w is SettingSwitchRow) {
+      buf.write('${w.title} ${w.subtitle ?? ''}');
+    } else if (w is ListTile) {
+      add(w.title);
+      add(w.subtitle);
+    } else if (w is DragSegmented) {
+      buf.write(w.items.map((e) => e.$2).join(' '));
+    } else if (w is ChoiceChip) {
+      add(w.label);
+    } else if (w is FilledButton) {
+      add(w.child);
+    } else if (w is OutlinedButton) {
+      add(w.child);
+    } else if (w is TextButton) {
+      add(w.child);
+    } else if (w is TextField) {
+      buf.write(
+          '${w.decoration?.labelText ?? ''} ${w.decoration?.hintText ?? ''}');
+    } else if (w is AccountSwitcher) {
+      buf.write(
+          '添加账号 当前 删除账号 ${w.accounts.map((a) => a.name).join(' ')}');
+    } else if (w is MascotAboutCard) {
+      buf.write('水苍玉 看板娘 苍青 米白 雾白 深水青 发色');
+    } else if (w is Flex) {
+      for (final c in w.children) {
+        add(c);
+      }
+    } else if (w is Wrap) {
+      for (final c in w.children) {
+        add(c);
+      }
+    } else if (w is Padding) {
+      add(w.child);
+    } else if (w is Container) {
+      add(w.child);
+    } else if (w is Expanded) {
+      add(w.child);
+    } else if (w is Flexible) {
+      add(w.child);
+    } else if (w is Align) {
+      add(w.child);
+    } else if (w is Center) {
+      add(w.child);
+    } else if (w is SizedBox) {
+      add(w.child);
+    } else if (w is InkWell) {
+      add(w.child);
+    } else if (w is Material) {
+      add(w.child);
+    } else if (w is GestureDetector) {
+      add(w.child);
+    } else if (w is Opacity) {
+      add(w.child);
+    } else if (w is IgnorePointer) {
+      add(w.child);
+    } else if (w is ClipRRect) {
+      add(w.child);
+    } else if (w is Pressable) {
+      buf.write(w.semanticLabel ?? '');
+      add(w.child);
+    } else if (w is IconButton) {
+      buf.write(w.tooltip ?? '');
+    } else if (w is PopupMenuButton) {
+      buf.write(w.tooltip ?? '');
+    }
+    return buf.toString();
   }
 
-  bool get _anySectionVisible =>
-      _sectionKeywords.keys.any(_sectionVisible);
+  bool _rowMatches(Widget w, String q) {
+    final text = _widgetText(w).toLowerCase();
+    if (text.contains(q)) return true;
+    for (final term in _synonyms[q] ?? const <String>[]) {
+      if (text.contains(term)) return true;
+    }
+    return false;
+  }
+
+  bool _isCollapsed(String title) =>
+      _settings.settingsCollapsed.contains(title);
+
+  void _toggleCollapsed(String title) {
+    final list = _settings.settingsCollapsed;
+    setState(() {
+      if (list.contains(title)) {
+        list.remove(title);
+      } else {
+        list.add(title);
+      }
+    });
+    SettingsStore.instance.save();
+  }
+
+  void _jumpTo(String title) {
+    if (_isCollapsed(title)) _toggleCollapsed(title);
+    void ensure() {
+      final ctx = _keyFor(title).currentContext;
+      if (ctx != null) {
+        Scrollable.ensureVisible(ctx,
+            duration: const Duration(milliseconds: 380),
+            curve: Curves.easeOutCubic,
+            alignment: 0.02);
+      }
+    }
+
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (_keyFor(title).currentContext != null) {
+        ensure();
+      } else if (_scrollCtrl.hasClients) {
+        // 目标分组还没构建（长列表懒构建）：先滚到底触发构建再定位
+        _scrollCtrl
+            .animateTo(_scrollCtrl.position.maxScrollExtent,
+                duration: const Duration(milliseconds: 300),
+                curve: Curves.easeOut)
+            .then((_) => WidgetsBinding.instance
+                .addPostFrameCallback((_) => ensure()));
+      }
+    });
+  }
 
   AppSettings get _settings => SettingsStore.instance.settings;
 
@@ -66,6 +236,10 @@ class _SettingsPageState extends State<SettingsPage>
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    _scrollCtrl.addListener(() {
+      final show = _scrollCtrl.hasClients && _scrollCtrl.offset > 700;
+      if (show != _showTop && mounted) setState(() => _showTop = show);
+    });
     _loadBooruAccounts();
     _loadBgPerm();
   }
@@ -81,12 +255,26 @@ class _SettingsPageState extends State<SettingsPage>
     if (mounted && perm != null) setState(() => _bgPerm = perm);
   }
 
+  bool get _permHasProblem =>
+      _bgPerm != null &&
+      (!_bgPerm!.notifications || !_bgPerm!.media || !_bgPerm!.batteryWhitelist);
+
+  String get _permSummary {
+    final p = _bgPerm;
+    if (p == null) return '读取中…';
+    String st(bool v) => v ? '已启用' : '未启用';
+    return '通知 ${st(p.notifications)} · 相册 ${st(p.media)} · 电池 ${st(p.batteryWhitelist)}';
+  }
+
   /// 后台保护权限行：状态徽章（已启用蓝/未启用橙）+ 点按跳转启用。
+  /// [neutralAction]=系统无法检测的项（自启动）：徽章「去设置」中性文案，
+  /// 不装检测状态（beta.9 P0-2）；enabled=null 且可检测=真读取中（中性灰）。
   Widget _bgPermRow({
     required String title,
     required String subtitle,
     required bool? enabled,
     required VoidCallback onTap,
+    bool neutralAction = false,
   }) {
     return InkWell(
       onTap: onTap,
@@ -114,17 +302,27 @@ class _SettingsPageState extends State<SettingsPage>
             Container(
               padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
               decoration: BoxDecoration(
-                color: enabled == true
+                color: enabled == true && !neutralAction
                     ? kBlue.withOpacity(0.10)
-                    : AppColors.orange.withOpacity(0.12),
+                    : enabled == false && !neutralAction
+                        ? AppColors.orange.withOpacity(0.12)
+                        : AppColors.fillSolid,
                 borderRadius: BorderRadius.circular(AppRadius.pill),
               ),
               child: Text(
-                enabled == null ? '检测中' : (enabled ? '已启用' : '未启用'),
+                neutralAction
+                    ? '去设置'
+                    : enabled == null
+                        ? '读取中'
+                        : (enabled ? '已启用' : '未启用'),
                 style: TextStyle(
                     fontSize: 12,
                     fontWeight: FontWeight.w600,
-                    color: enabled == true ? kBlue : AppColors.warnText),
+                    color: neutralAction || enabled == null
+                        ? kGray
+                        : enabled
+                            ? kBlue
+                            : AppColors.warnText),
               ),
             ),
             const SizedBox(width: 4),
@@ -153,6 +351,7 @@ class _SettingsPageState extends State<SettingsPage>
     WidgetsBinding.instance.removeObserver(this);
     _codexUrl.dispose();
     _searchCtrl.dispose();
+    _scrollCtrl.dispose();
     super.dispose();
   }
 
@@ -590,7 +789,7 @@ class _SettingsPageState extends State<SettingsPage>
           labelText: label,
           hintText: hint,
           filled: true,
-          fillColor: kCard,
+          fillColor: AppColors.fillSolid,
           isDense: true,
           border: OutlineInputBorder(
             borderRadius: BorderRadius.circular(AppRadius.md),
@@ -604,26 +803,149 @@ class _SettingsPageState extends State<SettingsPage>
   Widget _section(String title,
       {required List<Widget> children,
       EdgeInsetsGeometry innerPadding = EdgeInsets.zero}) {
-    if (!_sectionVisible(title)) return const SizedBox.shrink();
-    return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-      Padding(
-        padding: const EdgeInsets.fromLTRB(4, 22, 16, 7),
-        child: Text(title,
-            style: TextStyle(
-                fontSize: 12,
-                fontWeight: FontWeight.w600,
-                letterSpacing: 0.6,
-                color: AppColors.ink2)),
-      ),
-      Container(
-        clipBehavior: Clip.antiAlias,
-        decoration: BoxDecoration(
-          color: AppColors.capsule,
-          borderRadius: BorderRadius.circular(AppRadius.xl),
+    final q = _query.trim().toLowerCase();
+    var rows = children;
+    if (q.isNotEmpty) {
+      // 行级搜索（P0-4）：只留命中行并高亮，其余行折叠；搜分组全名显整组；
+      // 行文本无命中但兜底关键词命中（如「代理」）显整组。
+      final nonDivider = children.where((w) => !_isDivider(w)).toList();
+      final matched = nonDivider.where((w) => _rowMatches(w, q)).toList();
+      final whole = title.toLowerCase() == q ||
+          (matched.isEmpty &&
+              (_sectionKeywords[title] ?? '').contains(q));
+      if (!whole && matched.isEmpty) return const SizedBox.shrink();
+      final shown = whole ? nonDivider : matched;
+      _matchCount += shown.length;
+      rows = [
+        for (var i = 0; i < shown.length; i++) ...[
+          if (i > 0) settingDivider,
+          if (whole)
+            shown[i]
+          else
+            Container(color: AppColors.blueTint, child: shown[i]),
+        ],
+      ];
+    }
+    final collapsed = q.isEmpty && _isCollapsed(title);
+    return Column(
+        key: _keyFor(title),
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          InkWell(
+            onTap: q.isEmpty ? () => _toggleCollapsed(title) : null,
+            borderRadius: BorderRadius.circular(AppRadius.sm),
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(4, 22, 4, 7),
+              child: Row(children: [
+                Text(title,
+                    style: TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w600,
+                        letterSpacing: 0.6,
+                        color: AppColors.ink2)),
+                const Spacer(),
+                if (collapsed)
+                  Text('已折叠',
+                      style: TextStyle(fontSize: 11.5, color: kGray)),
+                Icon(
+                    collapsed
+                        ? Icons.chevron_right
+                        : Icons.expand_more,
+                    size: 16,
+                    color: kGray),
+              ]),
+            ),
+          ),
+          if (!collapsed)
+            Container(
+              clipBehavior: Clip.antiAlias,
+              decoration: BoxDecoration(
+                // P0-1 实底：白卡（深色深灰蓝卡）+ 描边，不再半透明叠透
+                color: AppColors.cardSolid,
+                borderRadius: BorderRadius.circular(AppRadius.xl),
+                border: Border.all(color: AppColors.line),
+              ),
+              child: Padding(
+                padding: innerPadding,
+                child: Column(children: rows),
+              ),
+            ),
+        ]);
+  }
+
+  /// 依赖禁用包裹（P1-8）：父开关关时子控件置灰不可调。
+  Widget _dimmed(bool disabled, Widget child) => Opacity(
+        opacity: disabled ? 0.42 : 1,
+        child: IgnorePointer(ignoring: disabled, child: child),
+      );
+
+  /// 滑杆两端小字（P1-13）。
+  Widget _sliderEnds(String left, String right) => Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 4),
+        child: Row(children: [
+          Text(left, style: TextStyle(fontSize: 11, color: kGray)),
+          const Spacer(),
+          Text(right, style: TextStyle(fontSize: 11, color: kGray)),
+        ]),
+      );
+
+  /// 词库按钮层级（P1-7）：已下载时「检查更新」为主钮、重新下载收进 ⋯；
+  /// 未下载时下载为主钮。两钮等高、文字不折行。
+  Widget _dictButtons({
+    required bool downloaded,
+    required bool busy,
+    required String downloadLabel,
+    required VoidCallback onDownload,
+    required VoidCallback onCheck,
+  }) {
+    if (downloaded) {
+      return Row(children: [
+        Expanded(
+          child: SizedBox(
+            height: 40,
+            child: FilledButton(
+              style: FilledButton.styleFrom(backgroundColor: kBlue),
+              onPressed: busy ? null : onCheck,
+              child: const Text('检查更新', maxLines: 1),
+            ),
+          ),
         ),
-        child: Padding(
-          padding: innerPadding,
-          child: Column(children: children),
+        const SizedBox(width: 6),
+        PopupMenuButton<String>(
+          tooltip: '更多',
+          icon: Icon(Icons.more_horiz, size: 20, color: kGray),
+          color: AppColors.cardSolid,
+          shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(AppRadius.md)),
+          onSelected: (v) {
+            if (v == 'redownload' && !busy) onDownload();
+          },
+          itemBuilder: (_) => const [
+            PopupMenuItem<String>(
+                value: 'redownload', child: Text('重新下载')),
+          ],
+        ),
+      ]);
+    }
+    return Row(children: [
+      Expanded(
+        child: SizedBox(
+          height: 40,
+          child: FilledButton(
+            style: FilledButton.styleFrom(backgroundColor: kBlue),
+            onPressed: busy ? null : onDownload,
+            child: Text(downloadLabel, maxLines: 1),
+          ),
+        ),
+      ),
+      const SizedBox(width: 10),
+      Expanded(
+        child: SizedBox(
+          height: 40,
+          child: OutlinedButton(
+            onPressed: busy ? null : onCheck,
+            child: const Text('检查更新', maxLines: 1),
+          ),
         ),
       ),
     ]);
@@ -635,114 +957,9 @@ class _SettingsPageState extends State<SettingsPage>
   @override
   Widget build(BuildContext context) {
     final accounts = AccountManager.instance.accounts;
-    return Scaffold(
-      backgroundColor: Colors.transparent,
-      appBar: AppBar(
-        title: const Text('设置',
-            style: TextStyle(
-                fontSize: 17,
-                fontWeight: FontWeight.w600,
-                letterSpacing: -0.34)),
-        toolbarHeight: 56,
-        titleSpacing: 16,
-        backgroundColor: Colors.transparent,
-        elevation: 0,
-        foregroundColor: kInk,
-        automaticallyImplyLeading: false,
-        actions: [
-          Padding(
-            padding: const EdgeInsets.only(right: 14),
-            child: IconButton(
-              tooltip: '关闭',
-              style: IconButton.styleFrom(
-                  backgroundColor: AppColors.fill,
-                  fixedSize: const Size(34, 34),
-                  minimumSize: const Size(34, 34),
-                  padding: EdgeInsets.zero),
-              onPressed: () => Navigator.pop(context),
-              icon: Icon(Icons.close, size: 17, color: kGray),
-            ),
-          ),
-        ],
-      ),
-      body: Column(children: [
-        Padding(
-          padding: const EdgeInsets.fromLTRB(16, 2, 16, 4),
-          child: Column(children: [
-            TextField(
-              controller: _searchCtrl,
-              onChanged: (v) => setState(() => _query = v),
-              textInputAction: TextInputAction.search,
-              decoration: InputDecoration(
-                hintText: '搜索设置，如：深色 / 权限 / 更新',
-                prefixIcon: Icon(Icons.search, size: 19, color: kGray),
-                suffixIcon: _query.isEmpty
-                    ? null
-                    : IconButton(
-                        tooltip: '清除搜索',
-                        icon: Icon(Icons.cancel, size: 18, color: kGray),
-                        onPressed: () => setState(() {
-                          _searchCtrl.clear();
-                          _query = '';
-                        }),
-                      ),
-                filled: true,
-                fillColor: AppColors.fill,
-                isDense: true,
-                contentPadding:
-                    const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-                border: OutlineInputBorder(
-                  borderRadius: BorderRadius.circular(AppRadius.md),
-                  borderSide: BorderSide.none,
-                ),
-              ),
-            ),
-            const SizedBox(height: 8),
-            FadeScrollRow(spacing: 8, children: [
-              for (final kw in const ['更新', '权限', '日志', '深色', '补全', '导出'])
-                Pressable(
-                  semanticLabel: '搜索$kw',
-                  onTap: () => setState(() {
-                    _searchCtrl.text = kw;
-                    _query = kw;
-                  }),
-                  child: Container(
-                    padding:
-                        const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-                    decoration: BoxDecoration(
-                      color: _query == kw
-                          ? kBlue.withOpacity(0.12)
-                          : AppColors.fill,
-                      borderRadius: BorderRadius.circular(AppRadius.pill),
-                    ),
-                    child: Text(kw,
-                        style: TextStyle(
-                            fontSize: 12.5,
-                            fontWeight: FontWeight.w600,
-                            color: _query == kw ? kBlue : kGray)),
-                  ),
-                ),
-            ]),
-          ]),
-        ),
-        Expanded(
-          child: !_anySectionVisible
-              ? AppEmptyState(
-                  icon: Icons.search_off,
-                  title: '没有找到「$_query」相关设置',
-                  message: '换个关键词试试，如深色、权限、更新、补全。',
-                  actionLabel: '清除搜索',
-                  onAction: () => setState(() {
-                    _searchCtrl.clear();
-                    _query = '';
-                  }),
-                )
-              : ListView(
-                  physics: const BouncingScrollPhysics(
-                      parent: AlwaysScrollableScrollPhysics()),
-                  cacheExtent: 600,
-                  padding: const EdgeInsets.fromLTRB(16, 0, 16, 44),
-                  children: [
+    // 先构建分组拿到搜索命中行数，头部才能显示「找到 N 项」（P0-4）
+    _matchCount = 0;
+    final sections = <Widget>[
           _section('NovelAI 账号',
               innerPadding: const EdgeInsets.fromLTRB(16, 14, 16, 14),
               children: [
@@ -770,15 +987,17 @@ class _SettingsPageState extends State<SettingsPage>
                       _snack('已删除账号「${account.name}」');
                     },
                   ),
-                const SizedBox(height: 10),
-                SizedBox(
-                  width: double.infinity,
-                  child: FilledButton(
-                    style: FilledButton.styleFrom(backgroundColor: kBlue),
-                    onPressed: _addAccount,
-                    child: const Text('添加账号'),
+                if (accounts.isEmpty) ...[
+                  const SizedBox(height: 10),
+                  SizedBox(
+                    width: double.infinity,
+                    child: FilledButton(
+                      style: FilledButton.styleFrom(backgroundColor: kBlue),
+                      onPressed: _addAccount,
+                      child: const Text('添加账号'),
+                    ),
                   ),
-                ),
+                ],
                 const SizedBox(height: 8),
                 Text('Token 只保存在本机安全存储，界面掩码显示，不会上传第三方，也不会写进源码。长按账号胶囊拖动可切换。',
                     style: TextStyle(fontSize: 12, color: kGray)),
@@ -788,14 +1007,23 @@ class _SettingsPageState extends State<SettingsPage>
                 Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
               const Text('请求发送到', style: TextStyle(fontSize: 15)),
               const SizedBox(height: 4),
-              Text('当前：${ApiSite.label}（${ApiSite.base}）',
-                  style: TextStyle(fontSize: 12.5, color: kGray)),
+              Text(
+                  '当前：${ApiSite.label}'
+                  '${_settings.apiSite == 'official' ? '' : '（第三方，非 NovelAI 官方）'}',
+                  style: TextStyle(
+                      fontSize: 13,
+                      fontWeight: FontWeight.w600,
+                      color: kInk)),
+              Text(ApiSite.base,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(fontSize: 12, color: kGray)),
               const SizedBox(height: 10),
               Wrap(spacing: 8, runSpacing: 8, children: [
                 for (final site in const [
                   ('official', 'NovelAI 官方'),
-                  ('pkppkq', 'nai.pkppkq.bond'),
-                  ('pkppkq-direct', 'nai-direct.pkppkq.bond'),
+                  ('pkppkq', 'pkppkq'),
+                  ('pkppkq-direct', 'pkppkq 直连'),
                   ('custom', '自定义'),
                 ])
                   ChoiceChip(
@@ -843,12 +1071,23 @@ class _SettingsPageState extends State<SettingsPage>
                 ),
               ],
               const SizedBox(height: 10),
-              Text(
-                  '风险提示：选择第三方站点后，你的 Token 与提示词会发送给该站点运营方，对方理论上可留存或滥用；额度查询等官方接口第三方可能不支持（生成不受影响）。默认官方，仅在你主动选择时启用，账号安全风险自担。',
-                  style: TextStyle(fontSize: 12, height: 1.45, color: kGray)),
+              if (_settings.apiSite != 'official' || _showApiRisk)
+                Text(
+                    '风险提示：选择第三方站点后，你的 Token 与提示词会发送给该站点运营方，对方理论上可留存或滥用；额度查询等官方接口第三方可能不支持（生成不受影响）。默认官方，仅在你主动选择时启用，账号安全风险自担。',
+                    style:
+                        TextStyle(fontSize: 12, height: 1.45, color: kGray))
+              else
+                InkWell(
+                  onTap: () => setState(() => _showApiRisk = true),
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 2),
+                    child: Text('默认官方；切第三方前会有风险确认 · 了解风险 ›',
+                        style: TextStyle(fontSize: 12, color: kGray)),
+                  ),
+                ),
             ])),
           ]),
-          _section('生成与显示', children: [
+          _section('外观与显示', children: [
             _pad(
                 Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
               const Text('外观主题', style: TextStyle(fontSize: 15)),
@@ -864,6 +1103,81 @@ class _SettingsPageState extends State<SettingsPage>
               ),
             ])),
             settingDivider,
+            SettingSwitchRow(
+              title: '显示 V5 额度',
+              value: _settings.showQuota,
+              onChanged: (v) {
+                _settings.showQuota = v;
+                _saveSettings();
+              },
+            ),
+            settingDivider,
+            SettingSwitchRow(
+              title: '历史圆点指示',
+              value: _settings.showDots,
+              onChanged: (v) {
+                _settings.showDots = v;
+                _saveSettings();
+              },
+            ),
+            settingDivider,
+            _pad(
+                Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              const Text('圆点显示数量', style: TextStyle(fontSize: 15)),
+              const SizedBox(height: 4),
+              Text(
+                  _settings.showDots
+                      ? '圆点窗口随当前图滑动，当前胶囊居中'
+                      : '历史圆点已关闭，开启后可调数量',
+                  style: TextStyle(fontSize: 12.5, color: kGray)),
+              const SizedBox(height: 10),
+              _dimmed(
+                !_settings.showDots,
+                DragSegmented<int>(
+                  items: const [(3, '3'), (5, '5'), (7, '7'), (9, '9')],
+                  selected: _settings.dotsWindow,
+                  onChanged: (v) {
+                    _settings.dotsWindow = v;
+                    _saveSettings();
+                    setState(() {});
+                  },
+                ),
+              ),
+            ])),
+            settingDivider,
+            SettingSwitchRow(
+              title: '界面感知图片',
+              subtitle: '氛围与胶囊色温随当前图片呼吸过渡',
+              value: _settings.ambientTint,
+              onChanged: (v) {
+                _settings.ambientTint = v;
+                _saveSettings();
+              },
+            ),
+            settingDivider,
+            SettingSwitchRow(
+              title: '水苍玉看板娘',
+              subtitle: '主页右下 Q 版陪伴小人、空状态与关于页展示',
+              value: _settings.showMascot,
+              onChanged: (v) {
+                _settings.showMascot = v;
+                _saveSettings();
+                setState(() {});
+              },
+            ),
+            settingDivider,
+            SettingSwitchRow(
+              title: '高刷新率',
+              subtitle: '使用屏幕最高刷新率（如 120Hz），滑动动画更流畅',
+              value: _settings.highRefreshRate,
+              onChanged: (v) {
+                _settings.highRefreshRate = v;
+                applyHighRefreshRate(v);
+                _saveSettings();
+              },
+            ),
+          ]),
+          _section('生成行为', children: [
             _pad(
                 Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
               const Text('生成取消方式', style: TextStyle(fontSize: 15)),
@@ -890,52 +1204,6 @@ class _SettingsPageState extends State<SettingsPage>
             ),
             settingDivider,
             SettingSwitchRow(
-              title: '显示 V5 额度',
-              value: _settings.showQuota,
-              onChanged: (v) {
-                _settings.showQuota = v;
-                _saveSettings();
-              },
-            ),
-            settingDivider,
-            SettingSwitchRow(
-              title: '历史圆点指示',
-              value: _settings.showDots,
-              onChanged: (v) {
-                _settings.showDots = v;
-                _saveSettings();
-              },
-            ),
-            settingDivider,
-            _pad(
-                Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              const Text('圆点显示数量', style: TextStyle(fontSize: 15)),
-              const SizedBox(height: 4),
-              Text('圆点窗口随当前图滑动，当前胶囊居中',
-                  style: TextStyle(fontSize: 12.5, color: kGray)),
-              const SizedBox(height: 10),
-              DragSegmented<int>(
-                items: const [(3, '3'), (5, '5'), (7, '7'), (9, '9')],
-                selected: _settings.dotsWindow,
-                onChanged: (v) {
-                  _settings.dotsWindow = v;
-                  _saveSettings();
-                  setState(() {});
-                },
-              ),
-            ])),
-            settingDivider,
-            SettingSwitchRow(
-              title: '界面感知图片',
-              subtitle: '氛围与胶囊色温随当前图片呼吸过渡',
-              value: _settings.ambientTint,
-              onChanged: (v) {
-                _settings.ambientTint = v;
-                _saveSettings();
-              },
-            ),
-            settingDivider,
-            SettingSwitchRow(
               title: '提示词悬浮预览',
               subtitle: '打开提示词页时右上角悬浮显示效果图',
               value: _settings.promptFloatPreview,
@@ -951,28 +1219,6 @@ class _SettingsPageState extends State<SettingsPage>
               value: _settings.streamPreview,
               onChanged: (v) {
                 _settings.streamPreview = v;
-                _saveSettings();
-              },
-            ),
-            settingDivider,
-            SettingSwitchRow(
-              title: '水苍玉看板娘',
-              subtitle: '主页右下 Q 版陪伴小人、空状态与关于页展示',
-              value: _settings.showMascot,
-              onChanged: (v) {
-                _settings.showMascot = v;
-                _saveSettings();
-                setState(() {});
-              },
-            ),
-            settingDivider,
-            SettingSwitchRow(
-              title: '高刷新率',
-              subtitle: '使用屏幕最高刷新率（如 120Hz），滑动动画更流畅',
-              value: _settings.highRefreshRate,
-              onChanged: (v) {
-                _settings.highRefreshRate = v;
-                applyHighRefreshRate(v);
                 _saveSettings();
               },
             ),
@@ -1049,6 +1295,10 @@ class _SettingsPageState extends State<SettingsPage>
                 },
                 onChangeEnd: (_) => _saveSettings(),
               ),
+              _sliderEnds('10 · 快', '40 · 精细'),
+              const SizedBox(height: 4),
+              Text('步数越多越慢、细节越稳；额度内免费上限以官方为准，下次生成生效',
+                  style: TextStyle(fontSize: 12, color: kGray)),
             ])),
           ]),
           _section('后台生成', children: [
@@ -1075,77 +1325,152 @@ class _SettingsPageState extends State<SettingsPage>
             settingDivider,
             SettingSwitchRow(
               title: '完成通知',
-              subtitle: '后台生成完成或失败时发手机通知（带缩略图）；在应用内时不弹',
+              subtitle: _settings.backgroundGenerate
+                  ? '后台生成完成或失败时发手机通知（带缩略图）；在应用内时不弹'
+                  : '后台生成保护已关闭，开启后完成通知才生效',
               value: _settings.notifyOnComplete,
-              onChanged: (v) {
-                _settings.notifyOnComplete = v;
-                _saveSettings();
-              },
+              onChanged: _settings.backgroundGenerate
+                  ? (v) {
+                      _settings.notifyOnComplete = v;
+                      _saveSettings();
+                    }
+                  : null,
             ),
             settingDivider,
-            _bgPermRow(
-              title: '通知权限',
-              subtitle: '进度常驻通知与完成提醒都需要；点按申请或跳转系统设置开启',
-              enabled: _bgPerm?.notifications,
-              onTap: () async {
-                if (_bgPerm?.notifications == true) {
-                  await BackgroundGen.openNotificationSettings();
-                } else {
-                  // 先主动申请运行时权限；已被拒绝不再弹框时跳系统设置
-                  final ok =
-                      await BackgroundGen.requestNotificationPermission();
-                  await _loadBgPerm();
-                  if (!ok && mounted) {
-                    _snack('系统未弹出授权框，正在跳转通知设置手动开启');
+            // 权限合并一行摘要（P1-9）：全启用时收起，点按展开详情
+            InkWell(
+              onTap: () => setState(() => _permExpanded =
+                  !(_permExpanded ?? _permHasProblem)),
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(minHeight: 52),
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 8, 12, 8),
+                  child: Row(children: [
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        children: [
+                          const Text('权限状态',
+                              style: TextStyle(
+                                  fontSize: 15, letterSpacing: -0.15)),
+                          const SizedBox(height: 2),
+                          Text(_permSummary,
+                              style: TextStyle(
+                                  fontSize: 12, height: 1.35, color: kGray)),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(width: 12),
+                    if (_bgPerm != null && !_permHasProblem)
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 9, vertical: 4),
+                        decoration: BoxDecoration(
+                          color: kBlue.withOpacity(0.10),
+                          borderRadius:
+                              BorderRadius.circular(AppRadius.pill),
+                        ),
+                        child: Text('全部已启用',
+                            style: TextStyle(
+                                fontSize: 12,
+                                fontWeight: FontWeight.w600,
+                                color: kBlue)),
+                      )
+                    else if (_bgPerm != null)
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 9, vertical: 4),
+                        decoration: BoxDecoration(
+                          color: AppColors.orange.withOpacity(0.12),
+                          borderRadius:
+                              BorderRadius.circular(AppRadius.pill),
+                        ),
+                        child: Text('有未启用',
+                            style: TextStyle(
+                                fontSize: 12,
+                                fontWeight: FontWeight.w600,
+                                color: AppColors.warnText)),
+                      ),
+                    const SizedBox(width: 4),
+                    Icon(
+                        (_permExpanded ?? _permHasProblem) || _searching
+                            ? Icons.expand_more
+                            : Icons.chevron_right,
+                        size: 18,
+                        color: kGray),
+                  ]),
+                ),
+              ),
+            ),
+            if ((_permExpanded ?? _permHasProblem) || _searching) ...[
+              settingDivider,
+              _bgPermRow(
+                title: '通知权限',
+                subtitle: '进度常驻通知与完成提醒都需要；点按申请或跳转系统设置开启',
+                enabled: _bgPerm?.notifications,
+                onTap: () async {
+                  if (_bgPerm?.notifications == true) {
                     await BackgroundGen.openNotificationSettings();
+                  } else {
+                    // 先主动申请运行时权限；已被拒绝不再弹框时跳系统设置
+                    final ok =
+                        await BackgroundGen.requestNotificationPermission();
+                    await _loadBgPerm();
+                    if (!ok && mounted) {
+                      _snack('系统未弹出授权框，正在跳转通知设置手动开启');
+                      await BackgroundGen.openNotificationSettings();
+                    }
                   }
-                }
-                _loadBgPerm();
-              },
-            ),
-            settingDivider,
-            _bgPermRow(
-              title: '应用权限（通知+相册）',
-              subtitle: '一次补开通知与相册权限；系统不再弹框时跳转应用设置手动开启',
-              enabled: null,
-              onTap: () async {
-                final r = await BackgroundGen.requestStartupPermissions();
-                await _loadBgPerm();
-                if (mounted &&
-                    (r['notifications'] != true || r['media'] != true)) {
-                  _snack('仍有权限未授予，正在跳转应用设置手动开启');
-                  await BackgroundGen.openAppSettings();
-                }
-              },
-            ),
-            settingDivider,
-            _bgPermRow(
-              title: '电池优化白名单',
-              subtitle: '允许应用在后台持续运行，不被省电策略冻结；点按跳转启用',
-              enabled: _bgPerm?.batteryWhitelist,
-              onTap: () async {
-                await BackgroundGen.openBatterySettings();
-                _loadBgPerm();
-              },
-            ),
-            settingDivider,
-            _bgPermRow(
-              title: '自启动 / 后台运行',
-              subtitle: _bgPerm?.isXiaomi == true
-                  ? '澎湃 OS 需额外允许自启动与后台运行：点按跳自启动管理，另在最近任务里给本应用加锁'
-                  : '部分机型需在系统设置允许自启动与后台运行；点按跳转应用设置',
-              enabled: null,
-              onTap: () async {
-                if (_bgPerm?.isXiaomi == true) {
-                  await BackgroundGen.openAutostartSettings();
-                } else {
-                  await BackgroundGen.openAppSettings();
-                }
-              },
-            ),
-            _pad(Text(
-                '说明：后台生成靠前台服务常驻通知保活，生成期间通知栏会显示进度。澎湃 OS 还建议：设置 → 应用设置 → 本应用 → 省电策略选「无限制」，并在最近任务界面下拉给本应用加锁，避免被一键清理杀掉。',
-                style: TextStyle(fontSize: 12, height: 1.45, color: kGray))),
+                  _loadBgPerm();
+                },
+              ),
+              settingDivider,
+              _bgPermRow(
+                title: '相册权限',
+                subtitle: '保存到相册与从相册导入需要；点按申请，系统不再弹框时跳转应用设置',
+                enabled: _bgPerm?.media,
+                onTap: () async {
+                  final r = await BackgroundGen.requestStartupPermissions();
+                  await _loadBgPerm();
+                  if (mounted && r['media'] != true) {
+                    _snack('相册权限未授予，正在跳转应用设置手动开启');
+                    await BackgroundGen.openAppSettings();
+                  }
+                },
+              ),
+              settingDivider,
+              _bgPermRow(
+                title: '电池优化白名单',
+                subtitle: '允许应用在后台持续运行，不被省电策略冻结；点按跳转启用',
+                enabled: _bgPerm?.batteryWhitelist,
+                onTap: () async {
+                  await BackgroundGen.openBatterySettings();
+                  _loadBgPerm();
+                },
+              ),
+              settingDivider,
+              _bgPermRow(
+                title: '自启动 / 后台运行',
+                subtitle: _bgPerm?.isXiaomi == true
+                    ? '澎湃 OS 需额外允许自启动与后台运行：点按跳自启动管理，另在最近任务里给本应用加锁'
+                    : '部分机型需在系统设置允许自启动与后台运行；点按跳转应用设置',
+                enabled: null,
+                neutralAction: true,
+                onTap: () async {
+                  if (_bgPerm?.isXiaomi == true) {
+                    await BackgroundGen.openAutostartSettings();
+                  } else {
+                    await BackgroundGen.openAppSettings();
+                  }
+                },
+              ),
+              if (_permHasProblem)
+                _pad(Text(
+                    '后台保活说明：后台生成靠前台服务常驻通知保活，生成期间通知栏会显示进度。澎湃 OS 还建议：设置 → 应用设置 → 本应用 → 省电策略选「无限制」，并在最近任务界面下拉给本应用加锁，避免被一键清理杀掉。',
+                    style: TextStyle(
+                        fontSize: 12, height: 1.45, color: kGray))),
+            ],
           ]),
           _section('保存与导出', children: [
             _pad(
@@ -1169,31 +1494,45 @@ class _SettingsPageState extends State<SettingsPage>
                 },
               ),
             ])),
-            if (_settings.exportFormat != 'png') ...[
-              settingDivider,
-              _pad(Column(children: [
-                Row(children: [
-                  const Text('导出质量', style: TextStyle(fontSize: 15)),
-                  const Spacer(),
-                  Text('${_settings.exportQuality}',
-                      style: TextStyle(
-                          color: kBlue,
-                          fontFeatures: [FontFeature.tabularFigures()])),
-                ]),
+            settingDivider,
+            _pad(Column(children: [
+              Row(children: [
+                const Text('导出质量', style: TextStyle(fontSize: 15)),
+                const Spacer(),
+                Text('${_settings.exportQuality}%',
+                    style: TextStyle(
+                        color: _settings.exportFormat == 'png'
+                            ? kGray
+                            : kBlue,
+                        fontFeatures: [FontFeature.tabularFigures()])),
+              ]),
+              if (_settings.exportFormat == 'png') ...[
+                const SizedBox(height: 4),
+                Align(
+                  alignment: Alignment.centerLeft,
+                  child: Text('PNG 无损保存，无需质量；切 JPG / WebP 后可调',
+                      style: TextStyle(fontSize: 12, color: kGray)),
+                ),
+              ],
+              _dimmed(
+                _settings.exportFormat == 'png',
                 Slider(
                   value: _settings.exportQuality.toDouble(),
                   min: 50,
                   max: 100,
                   divisions: 50,
                   activeColor: kBlue,
-                  onChanged: (v) {
-                    _settings.exportQuality = v.round();
-                    setState(() {});
-                  },
+                  onChanged: _settings.exportFormat == 'png'
+                      ? null
+                      : (v) {
+                          _settings.exportQuality = v.round();
+                          setState(() {});
+                        },
                   onChangeEnd: (_) => _saveSettings(),
                 ),
-              ])),
-            ],
+              ),
+              _sliderEnds('50% · 小体积', '100% · 高画质'),
+            ])),
           ]),
           _section('智能补全', children: [
             SettingSwitchRow(
@@ -1211,49 +1550,120 @@ class _SettingsPageState extends State<SettingsPage>
                 const Text('补全列表高度', style: TextStyle(fontSize: 15)),
                 const Spacer(),
                 Text('${_settings.suggestionCount} 行',
-                    style: TextStyle(color: kBlue)),
+                    style: TextStyle(
+                        color: _settings.completionEnabled ? kBlue : kGray)),
               ]),
-              Slider(
-                value: _settings.suggestionCount.toDouble(),
-                min: 4,
-                max: 8,
-                divisions: 4,
-                activeColor: kBlue,
-                onChanged: (v) {
-                  _settings.suggestionCount = v.round();
-                  setState(() {});
-                },
-                onChangeEnd: (_) => _saveSettings(),
+              const SizedBox(height: 4),
+              Align(
+                alignment: Alignment.centerLeft,
+                child: Text(
+                    _settings.completionEnabled
+                        ? '键盘弹出时自动收至 2 行，保编辑行可见；无键盘时按此高度'
+                        : '智能补全已关闭，开启后可调高度',
+                    style: TextStyle(fontSize: 12, color: kGray)),
               ),
+              _dimmed(
+                !_settings.completionEnabled,
+                Slider(
+                  value: _settings.suggestionCount.toDouble(),
+                  min: 4,
+                  max: 8,
+                  divisions: 4,
+                  activeColor: kBlue,
+                  onChanged: _settings.completionEnabled
+                      ? (v) {
+                          _settings.suggestionCount = v.round();
+                          setState(() {});
+                        }
+                      : null,
+                  onChangeEnd: (_) => _saveSettings(),
+                ),
+              ),
+              _sliderEnds('4 行', '8 行'),
             ])),
             settingDivider,
             SettingSwitchRow(
               title: '显示中文译名',
+              subtitle: _settings.completionEnabled
+                  ? null
+                  : '智能补全已关闭，开启后生效',
               value: _settings.showCnName,
-              onChanged: (v) {
-                _settings.showCnName = v;
-                _saveSettings();
-              },
+              onChanged: _settings.completionEnabled
+                  ? (v) {
+                      _settings.showCnName = v;
+                      _saveSettings();
+                    }
+                  : null,
             ),
             settingDivider,
             SettingSwitchRow(
               title: '显示热度',
+              subtitle: _settings.completionEnabled
+                  ? null
+                  : '智能补全已关闭，开启后生效',
               value: _settings.showHeat,
-              onChanged: (v) {
-                _settings.showHeat = v;
-                _saveSettings();
-              },
+              onChanged: _settings.completionEnabled
+                  ? (v) {
+                      _settings.showHeat = v;
+                      _saveSettings();
+                    }
+                  : null,
             ),
             settingDivider,
             SettingSwitchRow(
               title: '启用法典补全',
-              subtitle: '已导入法典词条时在补全里带「法典」标出现',
+              subtitle: _settings.completionEnabled
+                  ? '已导入法典词条时在补全里带「法典」标出现'
+                  : '智能补全已关闭，开启后生效',
               value: _settings.codexEnabled,
-              onChanged: (v) {
-                _settings.codexEnabled = v;
-                _saveSettings();
-              },
+              onChanged: _settings.completionEnabled
+                  ? (v) {
+                      _settings.codexEnabled = v;
+                      _saveSettings();
+                    }
+                  : null,
             ),
+            settingDivider,
+            // 词库管理低频大块默认折叠（P0-5），状态摘要一行，展开态记住
+            InkWell(
+              onTap: () => _toggleCollapsed('词库管理'),
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(minHeight: 52),
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 8, 12, 8),
+                  child: Row(children: [
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        children: [
+                          const Text('词库管理',
+                              style: TextStyle(
+                                  fontSize: 15, letterSpacing: -0.15)),
+                          const SizedBox(height: 2),
+                          Text(
+                              '对照表 ${DictManager.instance.downloaded ? '已下载' : '未下载'} · '
+                              'amenorira ${AmenoriraManager.instance.downloaded ? '已下载' : '未下载'} · '
+                              '拼音 ${PinyinDataManager.instance.downloaded ? '已下载' : '未下载'} · '
+                              'ECDICT ${EcdictManager.instance.downloaded ? '已下载' : '未下载'} · '
+                              '法典 ${CodexManager.instance.count > 0 ? '${CodexManager.instance.count} 条' : '未导入'}',
+                              style: TextStyle(
+                                  fontSize: 12, height: 1.35, color: kGray)),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(width: 12),
+                    Icon(
+                        (!_isCollapsed('词库管理') || _searching)
+                            ? Icons.expand_more
+                            : Icons.chevron_right,
+                        size: 18,
+                        color: kGray),
+                  ]),
+                ),
+              ),
+            ),
+            if (!_isCollapsed('词库管理') || _searching) ...[
             settingDivider,
             _pad(
                 Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
@@ -1271,7 +1681,7 @@ class _SettingsPageState extends State<SettingsPage>
                 LinearProgressIndicator(
                   value: _dictProgress,
                   minHeight: 6,
-                  backgroundColor: kCard,
+                  backgroundColor: AppColors.fillSolid,
                   color: kBlue,
                   borderRadius: BorderRadius.circular(3),
                 ),
@@ -1283,21 +1693,13 @@ class _SettingsPageState extends State<SettingsPage>
                         fontFeatures: [FontFeature.tabularFigures()])),
                 const SizedBox(height: 8),
               ],
-              Row(children: [
-                Expanded(
-                  child: FilledButton(
-                    style: FilledButton.styleFrom(backgroundColor: kBlue),
-                    onPressed: _dictProgress != null ? null : _downloadDict,
-                    child: Text(
-                        DictManager.instance.downloaded ? '重新下载完整版' : '下载完整版'),
-                  ),
-                ),
-                const SizedBox(width: 10),
-                OutlinedButton(
-                  onPressed: _dictProgress != null ? null : _checkDictUpdate,
-                  child: const Text('检查更新'),
-                ),
-              ]),
+              _dictButtons(
+                downloaded: DictManager.instance.downloaded,
+                busy: _dictProgress != null,
+                downloadLabel: '下载完整版',
+                onDownload: _downloadDict,
+                onCheck: _checkDictUpdate,
+              ),
             ])),
             settingDivider,
             _pad(
@@ -1316,7 +1718,7 @@ class _SettingsPageState extends State<SettingsPage>
                 LinearProgressIndicator(
                   value: _ameProgress,
                   minHeight: 6,
-                  backgroundColor: kCard,
+                  backgroundColor: AppColors.fillSolid,
                   color: kBlue,
                   borderRadius: BorderRadius.circular(3),
                 ),
@@ -1331,22 +1733,13 @@ class _SettingsPageState extends State<SettingsPage>
                         fontFeatures: [FontFeature.tabularFigures()])),
                 const SizedBox(height: 8),
               ],
-              Row(children: [
-                Expanded(
-                  child: FilledButton(
-                    style: FilledButton.styleFrom(backgroundColor: kBlue),
-                    onPressed: _ameProgress != null ? null : _downloadAme,
-                    child: Text(AmenoriraManager.instance.downloaded
-                        ? '重新下载更新'
-                        : '下载标签库'),
-                  ),
-                ),
-                const SizedBox(width: 10),
-                OutlinedButton(
-                  onPressed: _ameProgress != null ? null : _checkAmeUpdate,
-                  child: const Text('检查更新'),
-                ),
-              ]),
+              _dictButtons(
+                downloaded: AmenoriraManager.instance.downloaded,
+                busy: _ameProgress != null,
+                downloadLabel: '下载标签库',
+                onDownload: _downloadAme,
+                onCheck: _checkAmeUpdate,
+              ),
               const SizedBox(height: 14),
               const Text('补全词库来源', style: TextStyle(fontSize: 15)),
               const SizedBox(height: 3),
@@ -1384,7 +1777,7 @@ class _SettingsPageState extends State<SettingsPage>
                 LinearProgressIndicator(
                   value: _pyProgress,
                   minHeight: 6,
-                  backgroundColor: kCard,
+                  backgroundColor: AppColors.fillSolid,
                   color: kBlue,
                   borderRadius: BorderRadius.circular(3),
                 ),
@@ -1399,22 +1792,13 @@ class _SettingsPageState extends State<SettingsPage>
                         fontFeatures: [FontFeature.tabularFigures()])),
                 const SizedBox(height: 8),
               ],
-              Row(children: [
-                Expanded(
-                  child: FilledButton(
-                    style: FilledButton.styleFrom(backgroundColor: kBlue),
-                    onPressed: _pyProgress != null ? null : _downloadPinyin,
-                    child: Text(PinyinDataManager.instance.downloaded
-                        ? '重新下载更新'
-                        : '下载拼音数据'),
-                  ),
-                ),
-                const SizedBox(width: 10),
-                OutlinedButton(
-                  onPressed: _pyProgress != null ? null : _checkPinyinUpdate,
-                  child: const Text('检查更新'),
-                ),
-              ]),
+              _dictButtons(
+                downloaded: PinyinDataManager.instance.downloaded,
+                busy: _pyProgress != null,
+                downloadLabel: '下载拼音数据',
+                onDownload: _downloadPinyin,
+                onCheck: _checkPinyinUpdate,
+              ),
             ])),
             settingDivider,
             _pad(
@@ -1433,7 +1817,7 @@ class _SettingsPageState extends State<SettingsPage>
                 LinearProgressIndicator(
                   value: _ecProgress,
                   minHeight: 6,
-                  backgroundColor: kCard,
+                  backgroundColor: AppColors.fillSolid,
                   color: kBlue,
                   borderRadius: BorderRadius.circular(3),
                 ),
@@ -1450,30 +1834,27 @@ class _SettingsPageState extends State<SettingsPage>
                         fontFeatures: [FontFeature.tabularFigures()])),
                 const SizedBox(height: 8),
               ],
-              Row(children: [
-                Expanded(
-                  child: FilledButton(
-                    style: FilledButton.styleFrom(backgroundColor: kBlue),
-                    onPressed: _ecProgress != null ? null : _downloadEcdict,
-                    child: Text(
-                        EcdictManager.instance.downloaded ? '重新下载更新' : '下载词典'),
-                  ),
-                ),
-                const SizedBox(width: 10),
-                OutlinedButton(
-                  onPressed: _ecProgress != null ? null : _checkEcdictUpdate,
-                  child: const Text('检查更新'),
-                ),
-              ]),
+              _dictButtons(
+                downloaded: EcdictManager.instance.downloaded,
+                busy: _ecProgress != null,
+                downloadLabel: '下载词典',
+                onDownload: _downloadEcdict,
+                onCheck: _checkEcdictUpdate,
+              ),
             ])),
             settingDivider,
             SettingSwitchRow(
               title: '词库自动更新',
+              subtitle: _settings.completionEnabled
+                  ? null
+                  : '智能补全已关闭，开启后生效',
               value: _settings.autoUpdateDict,
-              onChanged: (v) {
-                _settings.autoUpdateDict = v;
-                _saveSettings();
-              },
+              onChanged: _settings.completionEnabled
+                  ? (v) {
+                      _settings.autoUpdateDict = v;
+                      _saveSettings();
+                    }
+                  : null,
             ),
             settingDivider,
             _pad(
@@ -1491,48 +1872,66 @@ class _SettingsPageState extends State<SettingsPage>
                   hint: '粘贴你自行下载的数据包直链'),
               Row(children: [
                 Expanded(
-                  child: FilledButton(
-                    style: FilledButton.styleFrom(backgroundColor: kBlue),
-                    onPressed: _codexBusy ? null : _importCodexUrl,
-                    child: const Text('从 URL 导入'),
+                  child: SizedBox(
+                    height: 40,
+                    child: FilledButton(
+                      style: FilledButton.styleFrom(backgroundColor: kBlue),
+                      onPressed: _codexBusy ? null : _importCodexUrl,
+                      child: const Text('URL 导入', maxLines: 1),
+                    ),
                   ),
                 ),
                 const SizedBox(width: 10),
-                OutlinedButton(
-                  onPressed: _codexBusy ? null : _importCodexFile,
-                  child: const Text('选本地 JSON'),
+                Expanded(
+                  child: SizedBox(
+                    height: 40,
+                    child: OutlinedButton(
+                      onPressed: _codexBusy ? null : _importCodexFile,
+                      child: const Text('本地 JSON', maxLines: 1),
+                    ),
+                  ),
                 ),
                 if (CodexManager.instance.count > 0) ...[
-                  const SizedBox(width: 10),
-                  OutlinedButton(
-                    onPressed: () async {
-                      await CodexManager.instance.clear();
-                      if (mounted) {
-                        setState(() => _codexStatus = '法典词条已清除');
-                      }
-                    },
-                    child: const Text('清除'),
+                  const SizedBox(width: 6),
+                  SizedBox(
+                    height: 40,
+                    child: TextButton(
+                      onPressed: () async {
+                        await CodexManager.instance.clear();
+                        if (mounted) {
+                          setState(() => _codexStatus = '法典词条已清除');
+                        }
+                      },
+                      child: const Text('清除', maxLines: 1),
+                    ),
                   ),
                 ],
               ]),
             ])),
+            ],
           ]),
           _section('灵感图库',
               innerPadding: const EdgeInsets.fromLTRB(16, 14, 16, 14),
               children: [
-                Row(children: [
-                  Icon(Icons.explore_outlined, color: kBlue, size: 20),
-                  const SizedBox(width: 8),
-                  const Expanded(
-                    child: Text('账户登录与管理在灵感图库右上角头像',
-                        style: TextStyle(
-                            fontSize: 14, fontWeight: FontWeight.w500)),
-                  ),
-                ]),
-                const SizedBox(height: 8),
+                const Align(
+                  alignment: Alignment.centerLeft,
+                  child: Text('图库账户',
+                      style: TextStyle(
+                          fontSize: 15, fontWeight: FontWeight.w500)),
+                ),
+                const SizedBox(height: 6),
                 Text(
-                    'Danbooru ${_danSaved ? '已登录' : '未登录'} · Gelbooru ${_gelSaved ? '已登录' : '未登录'}。点头像可登录、同步收藏、退出；API Key 只存本机安全存储。',
+                    'Danbooru ${_danSaved ? '已登录' : '未登录'} · Gelbooru ${_gelSaved ? '已登录' : '未登录'}。在灵感图库右上角点头像可登录、同步收藏、退出；API Key 只存本机安全存储，两站机制分开。',
                     style: TextStyle(fontSize: 12, height: 1.5, color: kGray)),
+                const SizedBox(height: 10),
+                SizedBox(
+                  width: double.infinity,
+                  height: 40,
+                  child: OutlinedButton(
+                    onPressed: widget.onOpenExplore,
+                    child: const Text('去灵感图库管理 ›', maxLines: 1),
+                  ),
+                ),
                 const SizedBox(height: 14),
                 const Align(
                   alignment: Alignment.centerLeft,
@@ -1573,12 +1972,10 @@ class _SettingsPageState extends State<SettingsPage>
                   },
                 ),
               ]),
-          _section('日志',
-              innerPadding: const EdgeInsets.fromLTRB(16, 14, 16, 14),
-              children: [
+          _section('日志', children: [
                 ListTile(
-                  contentPadding: EdgeInsets.zero,
-                  leading: Icon(Icons.receipt_long_outlined, color: kBlue),
+                  contentPadding:
+                      const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
                   title:
                       const Text('查看 / 导出日志', style: TextStyle(fontSize: 15)),
                   subtitle: Text('记录账户查询、生成与错误，可导出发给开发者修复；不含 Token 原文',
@@ -1589,7 +1986,6 @@ class _SettingsPageState extends State<SettingsPage>
                 ),
               ]),
           _section('版本更新',
-              innerPadding: const EdgeInsets.fromLTRB(16, 6, 16, 6),
               children: [
                 SettingSwitchRow(
                   title: '启动时自动检查更新',
@@ -1614,8 +2010,8 @@ class _SettingsPageState extends State<SettingsPage>
                 ),
                 settingDivider,
                 ListTile(
-                  contentPadding: EdgeInsets.zero,
-                  leading: Icon(Icons.system_update_outlined, color: kBlue),
+                  contentPadding:
+                      const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
                   title: const Text('检查更新', style: TextStyle(fontSize: 15)),
                   subtitle: Text('当前 v$kAppVersion · 从 GitHub Release 下载安装',
                       style: TextStyle(fontSize: 12, color: kGray)),
@@ -1627,7 +2023,7 @@ class _SettingsPageState extends State<SettingsPage>
               innerPadding: const EdgeInsets.fromLTRB(16, 14, 16, 14),
               children: [
                 if (_settings.showMascot) ...[
-                  const MascotAboutCard(),
+                  MascotAboutCard(onCopyColor: _snack),
                   const SizedBox(height: 16),
                 ],
                 ListTile(
@@ -1637,8 +2033,156 @@ class _SettingsPageState extends State<SettingsPage>
                       '仓库：github.com/whjwwo/novelai-client\n数据源致谢：ffdkj Danbooru 中英对照表（MIT）、amenorira danbooru-tags-data-zh 中文标签库、mozillazg pinyin-data 拼音数据、skywind3000 ECDICT 英汉词典、AgIzT NovelAI-Tag 法典（用户自行下载）、Danbooru、Gelbooru'),
                 ),
               ]),
-                  ],
+    ];
+    return Scaffold(
+      backgroundColor: Colors.transparent,
+      appBar: AppBar(
+        title: const Text('设置',
+            style: TextStyle(
+                fontSize: 17,
+                fontWeight: FontWeight.w600,
+                letterSpacing: -0.34)),
+        toolbarHeight: 56,
+        titleSpacing: 16,
+        backgroundColor: Colors.transparent,
+        elevation: 0,
+        foregroundColor: kInk,
+        automaticallyImplyLeading: false,
+        actions: [
+          Padding(
+            padding: const EdgeInsets.only(right: 14),
+            child: IconButton(
+              tooltip: '关闭',
+              style: IconButton.styleFrom(
+                  backgroundColor: AppColors.fillSolid,
+                  fixedSize: const Size(34, 34),
+                  minimumSize: const Size(34, 34),
+                  padding: EdgeInsets.zero),
+              onPressed: () => Navigator.pop(context),
+              icon: Icon(Icons.close, size: 17, color: kGray),
+            ),
+          ),
+        ],
+      ),
+      // 固定区只剩搜索一行（标题在 AppBar），快捷胶囊改为列表内目录（P0-3）
+      body: Column(children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 2, 16, 4),
+          child: Column(children: [
+            TextField(
+              controller: _searchCtrl,
+              onChanged: (v) => setState(() => _query = v),
+              textInputAction: TextInputAction.search,
+              decoration: InputDecoration(
+                hintText: '搜索设置，如：深色 / 步数 / 法典',
+                prefixIcon: Icon(Icons.search, size: 19, color: kGray),
+                suffixIcon: _query.isEmpty
+                    ? null
+                    : IconButton(
+                        tooltip: '清除搜索',
+                        icon: Icon(Icons.cancel, size: 18, color: kGray),
+                        onPressed: () => setState(() {
+                          _searchCtrl.clear();
+                          _query = '';
+                        }),
+                      ),
+                filled: true,
+                fillColor: AppColors.fillSolid,
+                isDense: true,
+                contentPadding:
+                    const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                border: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(AppRadius.md),
+                  borderSide: BorderSide.none,
                 ),
+              ),
+            ),
+            if (_searching)
+              Padding(
+                padding: const EdgeInsets.fromLTRB(4, 6, 4, 0),
+                child: Row(children: [
+                  Text('找到 $_matchCount 项',
+                      style: TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w600,
+                          color: kBlue)),
+                  const SizedBox(width: 8),
+                  Text('命中行已高亮，其余已折叠',
+                      style: TextStyle(fontSize: 12, color: kGray)),
+                ]),
+              ),
+          ]),
+        ),
+        Expanded(
+          child: Stack(children: [
+            if (_searching && _matchCount == 0)
+              Positioned.fill(
+                child: AppEmptyState(
+                  icon: Icons.search_off,
+                  title: '没有找到「$_query」相关设置',
+                  message: '换个关键词试试，如深色、步数、权限、法典。',
+                  actionLabel: '清除搜索',
+                  onAction: () => setState(() {
+                    _searchCtrl.clear();
+                    _query = '';
+                  }),
+                ),
+              )
+            else
+              ListView(
+                controller: _scrollCtrl,
+                physics: const BouncingScrollPhysics(
+                    parent: AlwaysScrollableScrollPhysics()),
+                cacheExtent: 4000,
+                padding: const EdgeInsets.fromLTRB(16, 0, 16, 44),
+                children: [
+                  if (!_searching) ...[
+                    const SizedBox(height: 8),
+                    FadeScrollRow(spacing: 8, children: [
+                      for (final (label, title) in _directory)
+                        Pressable(
+                          semanticLabel: '跳到$title',
+                          onTap: () => _jumpTo(title),
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(
+                                horizontal: 12, vertical: 6),
+                            decoration: BoxDecoration(
+                              color: AppColors.fillSolid,
+                              border: Border.all(color: AppColors.line),
+                              borderRadius:
+                                  BorderRadius.circular(AppRadius.pill),
+                            ),
+                            child: Text(label,
+                                style: TextStyle(
+                                    fontSize: 12.5,
+                                    fontWeight: FontWeight.w600,
+                                    color: kGray)),
+                          ),
+                        ),
+                    ]),
+                  ],
+                  ...sections,
+                ],
+              ),
+            if (_showTop)
+              Positioned(
+                right: 16,
+                bottom: 18,
+                child: Material(
+                  color: AppColors.cardSolid,
+                  shape: CircleBorder(
+                      side: BorderSide(color: AppColors.line)),
+                  elevation: 3,
+                  child: IconButton(
+                    tooltip: '回到顶部',
+                    icon: Icon(Icons.arrow_upward, size: 18, color: kGray),
+                    onPressed: () => _scrollCtrl.animateTo(0,
+                        duration: const Duration(milliseconds: 420),
+                        curve: Curves.easeOutCubic),
+                  ),
+                ),
+              ),
+          ]),
         ),
       ]),
     );

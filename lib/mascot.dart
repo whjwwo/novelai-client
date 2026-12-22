@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:math';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import 'theme.dart';
 
@@ -998,16 +999,19 @@ class MascotAvatar extends StatelessWidget {
         child: Image.asset(
           'assets/mascot/face.webp',
           fit: BoxFit.cover,
-          cacheWidth: 216,
-        ),
-      ),
-    );
-  }
+          cacheWidth:/// 关于页看板娘卡：横幅图（点按展开/收起）+ 配色 + 一句话。
+/// beta.9 设置审计 P0-5：默认矮横幅不再占 1.5 屏；P1-12 色卡点按复制色值。
+class MascotAboutCard extends StatefulWidget {
+  /// 色卡复制回调（设置页弹提示）；null 时只复制不提示。
+  final ValueChanged<String>? onCopyColor;
+  const MascotAboutCard({super.key, this.onCopyColor});
+
+  @override
+  State<MascotAboutCard> createState() => _MascotAboutCardState();
 }
 
-/// 关于页看板娘卡：大图 + 配色 + 一句话。
-class MascotAboutCard extends StatelessWidget {
-  const MascotAboutCard({super.key});
+class _MascotAboutCardState extends State<MascotAboutCard> {
+  bool _expanded = false;
 
   static const _palette = <(Color, String)>[
     (Color(0xFFF7F4EC), '米白'),
@@ -1017,23 +1021,38 @@ class MascotAboutCard extends StatelessWidget {
     (Color(0xFF8AA9B3), '发色'),
   ];
 
+  static String _hex(Color c) =>
+      '#${c.value.toRadixString(16).padLeft(8, '0').substring(2).toUpperCase()}';
+
   @override
   Widget build(BuildContext context) {
     return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-      ClipRRect(
-        borderRadius: BorderRadius.circular(18),
-        child: Image.asset(
-          'assets/mascot/about.webp',
-          height: 300,
-          width: double.infinity,
-          fit: BoxFit.cover,
-          alignment: Alignment.topCenter,
-          cacheWidth: 720,
+      GestureDetector(
+        onTap: () => setState(() => _expanded = !_expanded),
+        child: ClipRRect(
+          borderRadius: BorderRadius.circular(18),
+          child: AnimatedContainer(
+            duration: const Duration(milliseconds: 320),
+            curve: Curves.easeOutCubic,
+            height: _expanded ? 300 : 132,
+            width: double.infinity,
+            child: Image.asset(
+              'assets/mascot/about.webp',
+              fit: BoxFit.cover,
+              alignment: Alignment.topCenter,
+              cacheWidth: 720,
+            ),
+          ),
         ),
       ),
-      const SizedBox(height: 12),
-      const Text('水苍玉 · 看板娘',
-          style: TextStyle(fontSize: 15, fontWeight: FontWeight.w600)),
+      const SizedBox(height: 10),
+      Row(children: [
+        const Text('水苍玉 · 看板娘',
+            style: TextStyle(fontSize: 15, fontWeight: FontWeight.w600)),
+        const SizedBox(width: 8),
+        Text(_expanded ? '点图收起' : '点图展开',
+            style: TextStyle(fontSize: 11.5, color: kGrayMascot)),
+      ]),
       const SizedBox(height: 4),
       const Text(
         '苍青长发低束，玉璧小发饰，水滴耳坠。以水为墨，以玉为心——陪你把灵感慢慢画出来。',
@@ -1043,20 +1062,27 @@ class MascotAboutCard extends StatelessWidget {
       Row(
         children: [
           for (final (color, name) in _palette) ...[
-            Column(children: [
-              Container(
-                width: 34,
-                height: 34,
-                decoration: BoxDecoration(
-                  color: color,
-                  shape: BoxShape.circle,
-                  border: Border.all(color: const Color(0xFFE3E3E8)),
+            GestureDetector(
+              onTap: () {
+                final hex = _hex(color);
+                Clipboard.setData(ClipboardData(text: hex));
+                widget.onCopyColor?.call('$name $hex 已复制');
+              },
+              child: Column(children: [
+                Container(
+                  width: 34,
+                  height: 34,
+                  decoration: BoxDecoration(
+                    color: color,
+                    shape: BoxShape.circle,
+                    border: Border.all(color: const Color(0xFFE3E3E8)),
+                  ),
                 ),
-              ),
-              const SizedBox(height: 4),
-              Text(name,
-                  style: const TextStyle(fontSize: 10.5, color: kGrayMascot)),
-            ]),
+                const SizedBox(height: 4),
+                Text(name,
+                    style: const TextStyle(fontSize: 10.5, color: kGrayMascot)),
+              ]),
+            ),
             const SizedBox(width: 12),
           ],
         ],

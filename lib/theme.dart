@@ -893,9 +893,13 @@ class SettingSwitchRow extends StatelessWidget {
   });
   @override
   Widget build(BuildContext context) {
+    // onChanged=null 为依赖禁用态（父开关关闭）：整行置灰，不装可调
+    final disabled = onChanged == null;
     return InkWell(
-      onTap: onChanged == null ? null : () => onChanged!(!value),
-      child: ConstrainedBox(
+      onTap: disabled ? null : () => onChanged!(!value),
+      child: Opacity(
+        opacity: disabled ? 0.42 : 1,
+        child: ConstrainedBox(
         constraints: BoxConstraints(minHeight: compact ? 46 : 52),
         child: Padding(
           padding:
@@ -923,6 +927,7 @@ class SettingSwitchRow extends StatelessWidget {
             const SizedBox(width: 12),
             IosSwitch(value: value, onChanged: onChanged, compact: compact),
           ]),
+        ),
         ),
       ),
     );
