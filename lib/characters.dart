@@ -1,12 +1,14 @@
 /// 多角色分栏数据：每角色独立正面/负面/位置/启停。
 /// 纯逻辑，可单测；UI 控制器在 main.dart。
 class CharSlotData {
+  String name; // 角色名（可改名，空=显示「角色N」；只作 UI 标识不发送）
   String prompt;
   String uc;
   double x;
   double y;
   bool enabled;
   CharSlotData({
+    this.name = '',
     this.prompt = '',
     this.uc = '',
     this.x = 0.5,
@@ -15,6 +17,7 @@ class CharSlotData {
   });
 
   Map<String, dynamic> toJson() => {
+        'name': name,
         'prompt': prompt,
         'uc': uc,
         'x': x,
@@ -23,6 +26,7 @@ class CharSlotData {
       };
 
   factory CharSlotData.fromJson(Map<dynamic, dynamic> j) => CharSlotData(
+        name: j['name'] is String ? j['name'] as String : '',
         prompt: (j['prompt'] ?? '') as String,
         uc: (j['uc'] ?? '') as String,
         x: ((j['x'] as num?)?.toDouble() ?? 0.5).clamp(0.0, 1.0),
@@ -30,8 +34,12 @@ class CharSlotData {
         enabled: j['enabled'] != false,
       );
 
-  CharSlotData copy() =>
-      CharSlotData(prompt: prompt, uc: uc, x: x, y: y, enabled: enabled);
+  CharSlotData copy() => CharSlotData(
+      name: name, prompt: prompt, uc: uc, x: x, y: y, enabled: enabled);
+
+  /// UI 展示名：有名字用名字，否则「角色N」（index 从 0 起）。
+  String displayName(int index) =>
+      name.trim().isEmpty ? '角色${index + 1}' : name.trim();
 }
 
 /// 旧版单角色文本迁移为一个分栏（空文本也保留一个空栏）。
@@ -40,19 +48,15 @@ List<CharSlotData> migrateLegacyChar(String? legacy) =>
 
 List<CharSlotData> decodeCharacters(dynamic raw, String? legacy) {
   if (raw is List && raw.isNotEmpty) {
-    final list = raw
-        .whereType<Map>()
-        .map(CharSlotData.fromJson)
-        .toList();
+    final list = raw.whereType<Map>().map(CharSlotData.fromJson).toList();
     if (list.isNotEmpty) return list;
   }
   return migrateLegacyChar(legacy);
 }
 
 /// 启用且正面非空的角色（真正发给 API 的）。
-List<CharSlotData> activeCharacters(List<CharSlotData> all) => all
-    .where((c) => c.enabled && c.prompt.trim().isNotEmpty)
-    .toList();
+List<CharSlotData> activeCharacters(List<CharSlotData> all) =>
+    all.where((c) => c.enabled && c.prompt.trim().isNotEmpty).toList();
 
 String _withPrefix(String text) {
   final t = text.trim();
@@ -93,6 +97,5 @@ bool useCharCoords(List<CharSlotData> all) {
 }
 
 /// 兼容旧字段：启用角色正面合并文本（预设/画廊详情展示）。
-String joinedCharPrompt(List<CharSlotData> all) => activeCharacters(all)
-    .map((c) => c.prompt.trim())
-    .join(' | ');
+String joinedCharPrompt(List<CharSlotData> all) =>
+    activeCharacters(all).map((c) => c.prompt.trim()).join(' | ');

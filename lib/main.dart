@@ -27,6 +27,7 @@ import 'characters.dart';
 import 'app_settings.dart';
 import 'codex.dart';
 import 'presets.dart';
+import 'prompt_tools.dart';
 import 'drag_select.dart';
 import 'inpaint.dart';
 import 'mascot.dart';
@@ -800,22 +801,42 @@ class HighlightController extends TextEditingController {
       final seg = m.group(0)!;
       final isWeight = m.group(1) != null;
       final isNegative = isWeight && seg.startsWith('-');
-      spans.add(TextSpan(
-        text: seg,
-        style: TextStyle(
-          color: isNegative
-              ? AppColors.rust
-              : isWeight
-                  ? kBlueDark
-                  : AppColors.purple,
-          fontWeight: FontWeight.w600,
-          backgroundColor: isNegative
-              ? AppColors.rust.withValues(alpha: 0.18)
-              : isWeight
-                  ? AppColors.blue.withValues(alpha: 0.18)
-                  : AppColors.purpleSoft.withValues(alpha: 0.18),
-        ),
-      ));
+      final accent = isNegative
+          ? AppColors.rust
+          : isWeight
+              ? kBlueDark
+              : AppColors.purple;
+      final tint = isNegative
+          ? AppColors.rust
+          : isWeight
+              ? AppColors.blue
+              : AppColors.purpleSoft;
+      // 审计 P0：权重不再是大块蓝底（像系统选中文本）。正文只留极浅底
+      // + 下划线，权重数字/括号段加深如徽章；选中态由 selectionColor
+      // 的深蓝底区分，一眼分清「权重」与「选中」。
+      TextStyle segStyle({bool badge = false}) => TextStyle(
+            color: accent,
+            fontWeight: badge ? FontWeight.w800 : FontWeight.w600,
+            backgroundColor: tint.withValues(alpha: badge ? 0.22 : 0.07),
+            decoration: TextDecoration.underline,
+            decorationColor: tint.withValues(alpha: 0.55),
+            decorationThickness: 1.6,
+          );
+      if (isWeight) {
+        final open = seg.indexOf('::') + 2;
+        spans.add(TextSpan(
+            text: seg.substring(0, open), style: segStyle(badge: true)));
+        spans.add(TextSpan(
+            text: seg.substring(open, seg.length - 2), style: segStyle()));
+        spans.add(TextSpan(text: '::', style: segStyle(badge: true)));
+      } else {
+        spans.add(
+            TextSpan(text: seg.substring(0, 2), style: segStyle(badge: true)));
+        spans.add(TextSpan(
+            text: seg.substring(2, seg.length - 2), style: segStyle()));
+        spans.add(TextSpan(
+            text: seg.substring(seg.length - 2), style: segStyle(badge: true)));
+      }
       last = m.end;
     }
     if (last < text.length) spans.add(TextSpan(text: text.substring(last)));
@@ -873,17 +894,21 @@ class HighlightController extends TextEditingController {
 class _CharEditor {
   final HighlightController pos;
   final HighlightController neg;
+  String name;
   double x;
   double y;
   bool enabled;
   _CharEditor(CharSlotData d)
       : pos = HighlightController(text: d.prompt),
         neg = HighlightController(text: d.uc),
+        name = d.name,
         x = d.x,
         y = d.y,
         enabled = d.enabled;
   CharSlotData toData() => CharSlotData(
-      prompt: pos.text, uc: neg.text, x: x, y: y, enabled: enabled);
+      name: name, prompt: pos.text, uc: neg.text, x: x, y: y, enabled: enabled);
+  String displayName(int index) =>
+      name.trim().isEmpty ? '角色${index + 1}' : name.trim();
   void dispose() {
     pos.dispose();
     neg.dispose();
@@ -948,6 +973,28 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
   bool _fixedMode = false; // 固定标签开关
   bool _artistTestMode = false; // 画师测试开关
   List<({int start, int end, String text})> _fixedSegs = [];
+  // 提示词历史快照（审计 P1）：自动/操作前/手动，落盘 index.json 上限 20
+  List<PromptSnapshot> _promptHistory = [];
+
+  PromptSnapshot _currentSnapshot(String label) => PromptSnapshot(
+        createdAt: DateTime.now().millisecondsSinceEpoch,
+        label: label,
+        prompt: _prompt.text,
+        uc: _uc.text,
+        characters: _charData.map((c) => c.copy()).toList(),
+      );
+
+  /// 存快照：与最近一条内容相同则跳过（防自动快照刷屏），超上限丢最旧。
+  void _pushPromptSnapshot(String label) {
+    final snap = _currentSnapshot(label);
+    if (_promptHistory.isNotEmpty &&
+        _promptHistory.first.fingerprint == snap.fingerprint) {
+      return;
+    }
+    _promptHistory = [snap, ..._promptHistory].take(20).toList();
+    _saveIndex();
+  }
+
   // 画廊/灵感图库保活：页面常驻主页 Stack，隐藏切换不销毁，
   // 滚动位置/筛选/已加载列表全保留，不再重载，也不用返回悬浮窗。
   bool _galleryVisible = false;
@@ -1264,6 +1311,11 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
             .toList();
         _syncFixedHighlight();
         _syncSlotHighlight();
+        _promptHistory = ((data['promptHistory'] as List?) ?? const [])
+            .whereType<Map>()
+            .map(PromptSnapshot.fromJson)
+            .take(20)
+            .toList();
         _records = ((data['records'] as List?) ?? const [])
             .map((e) => GenRecord.fromJson(e as Map<String, dynamic>))
             .toList();
@@ -1478,6 +1530,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
       'fixedSegs': _fixedSegs
           .map((e) => {'start': e.start, 'end': e.end, 'text': e.text})
           .toList(),
+      'promptHistory': _promptHistory.map((e) => e.toJson()).toList(),
       'records': _records.map((e) => e.toJson()).toList(),
     };
     final encoded = await compute(jsonEncode, data);
@@ -1607,6 +1660,11 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     }
     return '约 −$_costAnlas Anlas';
   }
+
+  /// 单行短费用（提示词面板底部/参数页顶行）：审计 P0 折行压叠修复，
+  /// 如「额度内 · 参考−5」，永不折两行。
+  String get _costTextShort => promptCostLabel(
+      inQuota: _inQuota, refCount: _activeRefCount, costAnlas: _costAnlas);
 
   /// 按当前生图设置预估：每张消耗的 V5 额度 %（832×1216·23步 ≈0.06%，
   /// 随像素数与步数缩放）。
@@ -6817,55 +6875,128 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     setState(() => _galleryVisible = true);
   }
 
+  /// 角色位置九宫格（审计 P0）：选中格蓝边+浅蓝底+角色编号，
+  /// 其他角色以编号小点标在各自格里，格子缩小不再占半屏。
+  /// 自由坐标（旧数据 x=0.4）高亮最近格并注明，不改坐标本身。
   Widget _charPositionPanel(
-      _CharEditor e, void Function(void Function()) setSheet) {
+      _CharEditor e, int charIx, void Function(void Function()) setSheet) {
     const pts = [0.25, 0.5, 0.75];
+    final selected = nearestGridIndex(e.x, e.y);
+    final exact = e.x == pts[selected % 3] && e.y == pts[selected ~/ 3];
     return Container(
       padding: const EdgeInsets.all(AppSpace.cardPad),
       decoration: BoxDecoration(
         color: AppColors.fillSolid,
         borderRadius: BorderRadius.circular(AppRadius.lg),
       ),
-      child: Column(children: [
-        const Text('点选角色在画面中的位置（多角色时生效）', style: TextStyle(fontSize: 12.5)),
-        const SizedBox(height: 12),
-        Expanded(
-          child: AspectRatio(
-            aspectRatio: 0.75,
-            child: GridView.count(
-              crossAxisCount: 3,
-              mainAxisSpacing: 8,
-              crossAxisSpacing: 8,
-              physics: const NeverScrollableScrollPhysics(),
-              children: [
-                for (final y in pts)
-                  for (final x in pts)
+      child: SingleChildScrollView(
+        child: Column(children: [
+          Text('${e.displayName(charIx)} 在画面中的位置（多角色时生效）',
+              style:
+                  const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600)),
+          const SizedBox(height: 10),
+          ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 264, maxHeight: 264),
+            child: AspectRatio(
+              aspectRatio: 1,
+              child: GridView.count(
+                crossAxisCount: 3,
+                mainAxisSpacing: 7,
+                crossAxisSpacing: 7,
+                physics: const NeverScrollableScrollPhysics(),
+                children: [
+                  for (var i = 0; i < 9; i++)
                     GestureDetector(
                       onTap: () => setSheet(() {
-                        e.x = x;
-                        e.y = y;
+                        e.x = pts[i % 3];
+                        e.y = pts[i ~/ 3];
                         _saveIndex();
                       }),
                       child: Container(
                         decoration: BoxDecoration(
-                          color: (e.x == x && e.y == y)
-                              ? kBlue.withOpacity(0.85)
+                          color: i == selected
+                              ? kBlue.withValues(alpha: 0.13)
                               : AppColors.cardSolid,
                           borderRadius: BorderRadius.circular(AppRadius.md),
-                          border: Border.all(color: AppColors.separator),
+                          border: Border.all(
+                            color: i == selected ? kBlue : AppColors.separator,
+                            width: i == selected ? 2.2 : 1,
+                          ),
                         ),
-                        child: Icon(Icons.person,
-                            color:
-                                (e.x == x && e.y == y) ? Colors.white : kGray),
+                        child: Stack(children: [
+                          Center(
+                            child: Icon(Icons.person,
+                                size: i == selected ? 26 : 20,
+                                color: i == selected ? kBlue : kGray),
+                          ),
+                          if (i == selected)
+                            Positioned(
+                              top: 4,
+                              left: 4,
+                              child: Container(
+                                padding: const EdgeInsets.symmetric(
+                                    horizontal: 5, vertical: 1),
+                                decoration: BoxDecoration(
+                                  color: kBlue,
+                                  borderRadius:
+                                      BorderRadius.circular(AppRadius.pill),
+                                ),
+                                child: Text('${charIx + 1}',
+                                    style: const TextStyle(
+                                        fontSize: 10.5,
+                                        fontWeight: FontWeight.w800,
+                                        color: Colors.white)),
+                              ),
+                            ),
+                          // 其他角色的位置点（编号小圆点，停用变灰）
+                          Positioned(
+                            right: 4,
+                            bottom: 4,
+                            child:
+                                Row(mainAxisSize: MainAxisSize.min, children: [
+                              for (var j = 0; j < _chars.length; j++)
+                                if (j != charIx &&
+                                    nearestGridIndex(
+                                            _chars[j].x, _chars[j].y) ==
+                                        i)
+                                  Container(
+                                    width: 15,
+                                    height: 15,
+                                    margin: const EdgeInsets.only(left: 3),
+                                    alignment: Alignment.center,
+                                    decoration: BoxDecoration(
+                                      color: _chars[j].enabled
+                                          ? AppColors.purple
+                                          : AppColors.ink3,
+                                      shape: BoxShape.circle,
+                                    ),
+                                    child: Text('${j + 1}',
+                                        style: const TextStyle(
+                                            fontSize: 9.5,
+                                            fontWeight: FontWeight.w800,
+                                            color: Colors.white)),
+                                  ),
+                            ]),
+                          ),
+                        ]),
                       ),
                     ),
-              ],
+                ],
+              ),
             ),
           ),
-        ),
-        const SizedBox(height: 8),
-        Text('位置 x=${e.x} y=${e.y}', style: const TextStyle(fontSize: 12)),
-      ]),
+          const SizedBox(height: 10),
+          Text(
+              exact
+                  ? '已选「${kGridLabels[selected]}」· x=${e.x} y=${e.y}'
+                  : '坐标 x=${e.x} y=${e.y} · 最近格「${kGridLabels[selected]}」，点格可对齐',
+              style: TextStyle(
+                  fontSize: 12, fontWeight: FontWeight.w600, color: kBlueDark)),
+          const SizedBox(height: 4),
+          Text('紫点为其他角色位置；角色顺序即站位顺序，可在上方左右移动调整',
+              style: TextStyle(fontSize: 11.5, color: kGray)),
+        ]),
+      ),
     );
   }
 
@@ -6896,6 +7027,15 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     var cachedCounts = const <int, int>{};
     var writtenKey = '';
     var cachedWritten = const <String>[];
+    // 审计 P0+P1：每字段撤销栈、编辑区滚动（跳顶/底）、参数折叠、
+    // 打开时指纹（关闭时内容变了才存自动快照）
+    final undoStacks = <HighlightController, PromptUndoStack>{};
+    final lastTexts = <HighlightController, String>{};
+    final editorScroll = ScrollController();
+    var paramsMoreExpanded = false;
+    final openFingerprint = _currentSnapshot('').fingerprint;
+    PromptUndoStack stackFor(HighlightController c) =>
+        undoStacks.putIfAbsent(c, PromptUndoStack.new);
 
     HighlightController controllerFor(int t) {
       if (t == 0) return _prompt;
@@ -6914,6 +7054,14 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
             final media = MediaQuery.of(context);
             final keyboard = media.viewInsets.bottom;
             final controller = controllerFor(tab);
+            // 同步各字段上次文本，供 onChanged 记撤销步（变更前全文）
+            for (final c in [
+              _prompt,
+              _uc,
+              for (final e in _chars) ...[e.pos, e.neg],
+            ]) {
+              lastTexts[c] = c.text;
+            }
             // 自适应抬高：按内容行数估算，封顶 85%
             final lines = '\n'.allMatches(controller.text).length +
                 (controller.text.length / 34).ceil();
@@ -7154,6 +7302,8 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
               final after = built.$2;
               final head = before.substring(0, segStart);
               final newText = '$head $insert, $after'.replaceAll('  ', ' ');
+              stackFor(controller).record(controller.text,
+                  nowMs: DateTime.now().millisecondsSinceEpoch, force: true);
               controller.value = TextEditingValue(
                 text: newText,
                 selection: TextSelection.collapsed(
@@ -7184,6 +7334,8 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
               final after = built.$2;
               final head = before.substring(0, segStart);
               final newText = '$head $insert, $after'.replaceAll('  ', ' ');
+              stackFor(controller).record(controller.text,
+                  nowMs: DateTime.now().millisecondsSinceEpoch, force: true);
               controller.value = TextEditingValue(
                 text: newText,
                 selection: TextSelection.collapsed(
@@ -7196,13 +7348,402 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
               _saveIndex();
             }
 
+            // ---- 审计 P0+P1 工具：撤销/查找/格式化/检查/历史 ----
+            String fieldLabel() => tab == 0
+                ? '正面'
+                : tab == 1
+                    ? '负面'
+                    : '${_chars[charIx.clamp(0, _chars.length - 1)].displayName(charIx.clamp(0, _chars.length - 1))}${charSub == 1 ? '负面' : '正面'}';
+
+            void applyText(HighlightController c, String newText,
+                {int? cursor}) {
+              if (c.text == newText) return;
+              stackFor(c).record(c.text,
+                  nowMs: DateTime.now().millisecondsSinceEpoch, force: true);
+              c.value = TextEditingValue(
+                text: newText,
+                selection: TextSelection.collapsed(
+                    offset:
+                        (cursor ?? newText.length).clamp(0, newText.length)),
+              );
+              completionArmed = false;
+              _saveIndex();
+              setSheet(() {});
+            }
+
+            void jumpEditor(bool top) {
+              final c = controllerFor(tab);
+              c.selection =
+                  TextSelection.collapsed(offset: top ? 0 : c.text.length);
+              if (editorScroll.hasClients) {
+                editorScroll.animateTo(
+                    top ? 0 : editorScroll.position.maxScrollExtent,
+                    duration: const Duration(milliseconds: 260),
+                    curve: Curves.easeOut);
+              }
+              setSheet(() {});
+            }
+
+            Future<void> showFormatPreview() async {
+              final c = controllerFor(tab);
+              final result = formatPrompt(c.text);
+              if (result.text == c.text) {
+                _toast('已是整齐格式，无需格式化');
+                return;
+              }
+              final ok = await showDialog<bool>(
+                context: context,
+                builder: (ctx) => AlertDialog(
+                  title: Text('格式化${fieldLabel()}（预览）'),
+                  content: SizedBox(
+                    width: double.maxFinite,
+                    child: SingleChildScrollView(
+                      child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                                '将去掉 ${result.removedDuplicates} 个重复标签、${result.removedEmpty} 个空段，逗号空格统一。权重组内部不动，画师名不自动补空格。',
+                                style: TextStyle(
+                                    fontSize: 12.5,
+                                    color: kGray,
+                                    height: 1.45)),
+                            const SizedBox(height: 10),
+                            const Text('格式化后',
+                                style: TextStyle(
+                                    fontSize: 12.5,
+                                    fontWeight: FontWeight.w700)),
+                            const SizedBox(height: 5),
+                            Container(
+                              width: double.infinity,
+                              padding: const EdgeInsets.all(10),
+                              decoration: BoxDecoration(
+                                color: AppColors.fillSolid,
+                                borderRadius:
+                                    BorderRadius.circular(AppRadius.md),
+                              ),
+                              child: SelectableText(result.text,
+                                  style: const TextStyle(
+                                      fontSize: 12.5, height: 1.55)),
+                            ),
+                          ]),
+                    ),
+                  ),
+                  actions: [
+                    TextButton(
+                        onPressed: () => Navigator.pop(ctx, false),
+                        child: const Text('取消')),
+                    FilledButton(
+                        style: FilledButton.styleFrom(backgroundColor: kBlue),
+                        onPressed: () => Navigator.pop(ctx, true),
+                        child: const Text('应用')),
+                  ],
+                ),
+              );
+              if (ok == true) {
+                _pushPromptSnapshot('格式化前');
+                applyText(c, result.text);
+                _toast('已格式化，可撤销');
+              }
+            }
+
+            Future<void> showIssues() async {
+              final c = controllerFor(tab);
+              final issues = promptIssues(c.text);
+              final glued = findGluedArtists(c.text);
+              await showDialog<void>(
+                context: context,
+                builder: (ctx) => AlertDialog(
+                  title: Text('${fieldLabel()}标签检查'),
+                  content: SingleChildScrollView(
+                    child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          if (issues.isEmpty && glued.isEmpty)
+                            const Text('未发现重复标签、未闭合权重或画师名粘连。',
+                                style: TextStyle(fontSize: 13.5, height: 1.5)),
+                          for (final i in issues)
+                            Padding(
+                              padding: const EdgeInsets.only(bottom: 7),
+                              child: Row(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Icon(Icons.warning_amber_rounded,
+                                        size: 16, color: AppColors.rust),
+                                    const SizedBox(width: 7),
+                                    Expanded(
+                                        child: Text(i.message,
+                                            style: const TextStyle(
+                                                fontSize: 13.5, height: 1.45))),
+                                  ]),
+                            ),
+                          for (final g in glued)
+                            Padding(
+                              padding: const EdgeInsets.only(bottom: 7),
+                              child: Row(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Icon(Icons.warning_amber_rounded,
+                                        size: 16, color: AppColors.rust),
+                                    const SizedBox(width: 7),
+                                    Expanded(
+                                        child: Text(
+                                            '画师名可能粘连：artist:$g 后需空格（只警告，不自动加）',
+                                            style: const TextStyle(
+                                                fontSize: 13.5, height: 1.45))),
+                                  ]),
+                            ),
+                        ]),
+                  ),
+                  actions: [
+                    if (glued.isNotEmpty)
+                      TextButton(
+                          onPressed: () {
+                            Navigator.pop(ctx);
+                            applyText(c, fixGluedArtists(c.text));
+                            _toast('已为画师名补空格，可撤销');
+                          },
+                          child: const Text('补空格')),
+                    if (duplicatePromptTags(c.text).isNotEmpty)
+                      TextButton(
+                          onPressed: () {
+                            Navigator.pop(ctx);
+                            showFormatPreview();
+                          },
+                          child: const Text('格式化去重')),
+                    FilledButton(
+                        style: FilledButton.styleFrom(backgroundColor: kBlue),
+                        onPressed: () => Navigator.pop(ctx),
+                        child: const Text('知道了')),
+                  ],
+                ),
+              );
+            }
+
+            Future<void> showFindReplace() async {
+              final findCtrl = TextEditingController();
+              final replCtrl = TextEditingController();
+              var allFields = false;
+              List<(String, HighlightController)> targets() => allFields
+                  ? [
+                      ('正面', _prompt),
+                      ('负面', _uc),
+                      for (var i = 0; i < _chars.length; i++) ...[
+                        ('${_chars[i].displayName(i)}正面', _chars[i].pos),
+                        ('${_chars[i].displayName(i)}负面', _chars[i].neg),
+                      ],
+                    ]
+                  : [(fieldLabel(), controllerFor(tab))];
+              await showDialog<void>(
+                context: context,
+                builder: (ctx) => StatefulBuilder(
+                  builder: (ctx, setDlg) {
+                    final q = findCtrl.text;
+                    final total = q.isEmpty
+                        ? 0
+                        : targets().fold<int>(
+                            0, (a, t) => a + countOccurrences(t.$2.text, q));
+                    return AlertDialog(
+                      title: const Text('查找替换'),
+                      content:
+                          Column(mainAxisSize: MainAxisSize.min, children: [
+                        TextField(
+                          controller: findCtrl,
+                          autofocus: true,
+                          decoration: const InputDecoration(
+                              labelText: '查找', hintText: '如 blue hair'),
+                          onChanged: (_) => setDlg(() {}),
+                        ),
+                        const SizedBox(height: 10),
+                        TextField(
+                          controller: replCtrl,
+                          decoration: const InputDecoration(
+                              labelText: '替换为', hintText: '留空即删除'),
+                        ),
+                        SwitchListTile(
+                          contentPadding: EdgeInsets.zero,
+                          title: const Text('跨全部字段（正面/负面/角色）',
+                              style: TextStyle(fontSize: 13.5)),
+                          value: allFields,
+                          onChanged: (v) => setDlg(() => allFields = v),
+                        ),
+                        Align(
+                          alignment: Alignment.centerLeft,
+                          child: Text(
+                              q.isEmpty
+                                  ? '输入查找词后显示命中数'
+                                  : total == 0
+                                      ? '未找到「$q」'
+                                      : '共命中 $total 处${allFields ? '（全部字段）' : '（${fieldLabel()}）'}',
+                              style: TextStyle(fontSize: 12.5, color: kGray)),
+                        ),
+                      ]),
+                      actions: [
+                        TextButton(
+                            onPressed: () => Navigator.pop(ctx),
+                            child: const Text('关闭')),
+                        TextButton(
+                            onPressed: total == 0
+                                ? null
+                                : () {
+                                    final c = controllerFor(tab);
+                                    final from = c.selection.isValid
+                                        ? c.selection.end
+                                        : 0;
+                                    final at = nextOccurrence(c.text, q, from);
+                                    Navigator.pop(ctx);
+                                    if (at >= 0) {
+                                      c.selection = TextSelection(
+                                          baseOffset: at,
+                                          extentOffset: at + q.length);
+                                      setSheet(() {});
+                                    } else {
+                                      _toast('当前字段无命中（命中在其他字段）');
+                                    }
+                                  },
+                            child: const Text('查找下一个')),
+                        FilledButton(
+                            style:
+                                FilledButton.styleFrom(backgroundColor: kBlue),
+                            onPressed: total == 0
+                                ? null
+                                : () {
+                                    _pushPromptSnapshot('替换前');
+                                    var done = 0;
+                                    for (final t in targets()) {
+                                      final r = replaceAllInsensitive(
+                                          t.$2.text, q, replCtrl.text);
+                                      if (r.$2 > 0) {
+                                        done += r.$2;
+                                        stackFor(t.$2).record(t.$2.text,
+                                            nowMs: DateTime.now()
+                                                .millisecondsSinceEpoch,
+                                            force: true);
+                                        t.$2.value = TextEditingValue(
+                                          text: r.$1,
+                                          selection: TextSelection.collapsed(
+                                              offset: r.$1.length),
+                                        );
+                                      }
+                                    }
+                                    _syncFixedHighlight();
+                                    _saveIndex();
+                                    Navigator.pop(ctx);
+                                    setSheet(() {});
+                                    _toast('已替换 $done 处，可撤销/回滚');
+                                  },
+                            child: const Text('全部替换')),
+                      ],
+                    );
+                  },
+                ),
+              );
+              findCtrl.dispose();
+              replCtrl.dispose();
+            }
+
+            String snapTime(int ms) {
+              final d = DateTime.fromMillisecondsSinceEpoch(ms);
+              String two(int v) => v.toString().padLeft(2, '0');
+              return '${d.month}月${d.day}日 ${two(d.hour)}:${two(d.minute)}';
+            }
+
+            Future<void> showHistory() async {
+              await showDialog<void>(
+                context: context,
+                builder: (ctx) => StatefulBuilder(
+                  builder: (ctx, setDlg) => AlertDialog(
+                    title: const Text('提示词历史'),
+                    content: SizedBox(
+                      width: double.maxFinite,
+                      child: _promptHistory.isEmpty
+                          ? const Text('暂无快照。编辑后关闭面板会自动存一份，也可点下方「存当前」。',
+                              style: TextStyle(fontSize: 13.5, height: 1.5))
+                          : ConstrainedBox(
+                              constraints: const BoxConstraints(maxHeight: 420),
+                              child: ListView.separated(
+                                shrinkWrap: true,
+                                itemCount: _promptHistory.length,
+                                separatorBuilder: (_, __) =>
+                                    const Divider(height: 1),
+                                itemBuilder: (_, i) {
+                                  final snap = _promptHistory[i];
+                                  final diff = snapshotTagDiff(
+                                      snap, _prompt.text, _uc.text);
+                                  final same = snap.fingerprint ==
+                                      _currentSnapshot('').fingerprint;
+                                  return ListTile(
+                                    contentPadding: EdgeInsets.zero,
+                                    title: Text(
+                                        '${snap.label} · ${snapTime(snap.createdAt)}${same ? '（与当前相同）' : ''}',
+                                        style: const TextStyle(
+                                            fontSize: 13.5,
+                                            fontWeight: FontWeight.w600)),
+                                    subtitle: Text(
+                                      same
+                                          ? '正面 ${snap.prompt.length} 字 · 角色 ${snap.characters.length} 个'
+                                          : '与当前比：新增 ${diff.$1.length} 标签、移除 ${diff.$2.length} 标签'
+                                              '${diff.$1.isEmpty ? '' : '\n新增：${diff.$1.take(6).join(', ')}'}'
+                                              '${diff.$2.isEmpty ? '' : '\n移除：${diff.$2.take(6).join(', ')}'}',
+                                      style: TextStyle(
+                                          fontSize: 12,
+                                          color: kGray,
+                                          height: 1.45),
+                                    ),
+                                    trailing: same
+                                        ? null
+                                        : TextButton(
+                                            onPressed: () {
+                                              _pushPromptSnapshot('回滚前');
+                                              _prompt.text = snap.prompt;
+                                              _uc.text = snap.uc;
+                                              _setCharacters(snap.characters
+                                                  .map((c) => c.copy())
+                                                  .toList());
+                                              charIx = 0;
+                                              _syncFixedHighlight();
+                                              _relocateSlot();
+                                              _syncSlotHighlight();
+                                              undoStacks.clear();
+                                              completionArmed = false;
+                                              _saveIndex();
+                                              Navigator.pop(ctx);
+                                              setSheet(() {});
+                                              _toast('已回滚到该快照（回滚前已另存）');
+                                            },
+                                            child: const Text('回滚'),
+                                          ),
+                                  );
+                                },
+                              ),
+                            ),
+                    ),
+                    actions: [
+                      TextButton(
+                          onPressed: () {
+                            _pushPromptSnapshot('手动快照');
+                            setDlg(() {});
+                            _toast('已存当前为快照');
+                          },
+                          child: const Text('存当前')),
+                      FilledButton(
+                          style: FilledButton.styleFrom(backgroundColor: kBlue),
+                          onPressed: () => Navigator.pop(ctx),
+                          child: const Text('关闭')),
+                    ],
+                  ),
+                ),
+              );
+            }
+
             final img = _currentImage;
             return Padding(
               padding: EdgeInsets.only(bottom: keyboard),
               child: Container(
                 height: sheetHeight,
                 decoration: BoxDecoration(
-                  color: AppColors.frosted,
+                  // 审计 P0：提示词面板实底，身后胶囊/看板娘/操作台不透出
+                  color: AppColors.cardSolid,
                   borderRadius: BorderRadius.vertical(
                       top: Radius.circular(AppRadius.sheet)),
                   boxShadow: AppShadow.sheet,
@@ -7254,7 +7795,10 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                         ),
                         Expanded(
                           child: tab == 3
-                              ? _paramsTab(setSheet)
+                              ? _paramsTab(setSheet,
+                                  moreExpanded: paramsMoreExpanded,
+                                  onMore: (v) =>
+                                      setSheet(() => paramsMoreExpanded = v))
                               : Padding(
                                   padding: const EdgeInsets.symmetric(
                                       horizontal: 14),
@@ -7505,7 +8049,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                                         const SizedBox(height: 8),
                                       ],
                                       if (tab == 2) ...[
-                                        // 角色分栏：角色切换 + 正面/负面/位置 + 启停/增删
+                                        // 角色分栏（审计 P1）：名字+启用点、改名/复制/排序、删除可撤销
                                         SizedBox(
                                           height: 34,
                                           child: ListView(
@@ -7519,8 +8063,29 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                                                       const EdgeInsets.only(
                                                           right: 6),
                                                   child: ChoiceChip(
-                                                    label: Text(
-                                                        '角色${i + 1}${_chars[i].enabled ? '' : '（停用）'}'),
+                                                    label: Row(
+                                                        mainAxisSize:
+                                                            MainAxisSize.min,
+                                                        children: [
+                                                          Container(
+                                                            width: 7,
+                                                            height: 7,
+                                                            decoration:
+                                                                BoxDecoration(
+                                                              color: _chars[i]
+                                                                      .enabled
+                                                                  ? kBlue
+                                                                  : AppColors
+                                                                      .ink3,
+                                                              shape: BoxShape
+                                                                  .circle,
+                                                            ),
+                                                          ),
+                                                          const SizedBox(
+                                                              width: 5),
+                                                          Text(
+                                                              '${_chars[i].displayName(i)}${_chars[i].enabled ? '' : '（停用）'}'),
+                                                        ]),
                                                     selected: charIx == i,
                                                     onSelected: (_) =>
                                                         setSheet(() {
@@ -7576,7 +8141,9 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                                           const Spacer(),
                                           const Text('启用',
                                               style: TextStyle(fontSize: 12)),
-                                          Switch(
+                                          const SizedBox(width: 4),
+                                          IosSwitch(
+                                            compact: true,
                                             value: _chars[charIx.clamp(
                                                     0, _chars.length - 1)]
                                                 .enabled,
@@ -7587,30 +8154,407 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                                               _saveIndex();
                                             }),
                                           ),
-                                          IconButton(
-                                            tooltip: '删除此角色',
-                                            onPressed: _chars.length <= 1
-                                                ? null
-                                                : () => setSheet(() {
-                                                      _chars
-                                                          .removeAt(charIx)
-                                                          .dispose();
-                                                      charIx = charIx.clamp(
-                                                          0, _chars.length - 1);
-                                                      _saveIndex();
-                                                    }),
-                                            icon: const Icon(
-                                                Icons.delete_outline,
-                                                size: 20),
-                                          ),
                                         ]),
-                                        const SizedBox(height: 8),
+                                        Row(children: [
+                                          Builder(builder: (context) {
+                                            final ix = charIx.clamp(
+                                                0, _chars.length - 1);
+                                            final e = _chars[ix];
+                                            Widget act(
+                                                    IconData icon,
+                                                    String tip,
+                                                    VoidCallback? onTap) =>
+                                                IconButton(
+                                                  tooltip: tip,
+                                                  visualDensity:
+                                                      VisualDensity.compact,
+                                                  constraints:
+                                                      const BoxConstraints(
+                                                          minWidth: 36,
+                                                          minHeight: 34),
+                                                  padding: EdgeInsets.zero,
+                                                  onPressed: onTap,
+                                                  icon: Icon(icon,
+                                                      size: 19,
+                                                      color: onTap == null
+                                                          ? AppColors.ink3
+                                                          : kBlue),
+                                                );
+                                            return Row(children: [
+                                              act(Icons.edit_outlined, '改名',
+                                                  () async {
+                                                final ctrl =
+                                                    TextEditingController(
+                                                        text: e.name);
+                                                final name =
+                                                    await showDialog<String>(
+                                                  context: context,
+                                                  builder: (ctx) => AlertDialog(
+                                                    title: const Text('角色改名'),
+                                                    content: TextField(
+                                                      controller: ctrl,
+                                                      autofocus: true,
+                                                      maxLength: 12,
+                                                      decoration:
+                                                          const InputDecoration(
+                                                              hintText:
+                                                                  '如 凌霜（留空显示角色N）'),
+                                                    ),
+                                                    actions: [
+                                                      TextButton(
+                                                          onPressed: () =>
+                                                              Navigator.pop(
+                                                                  ctx),
+                                                          child:
+                                                              const Text('取消')),
+                                                      FilledButton(
+                                                          style: FilledButton
+                                                              .styleFrom(
+                                                                  backgroundColor:
+                                                                      kBlue),
+                                                          onPressed: () =>
+                                                              Navigator.pop(
+                                                                  ctx,
+                                                                  ctrl.text
+                                                                      .trim()),
+                                                          child:
+                                                              const Text('保存')),
+                                                    ],
+                                                  ),
+                                                );
+                                                ctrl.dispose();
+                                                if (name != null) {
+                                                  setSheet(() => e.name = name);
+                                                  _saveIndex();
+                                                }
+                                              }),
+                                              act(
+                                                  Icons.content_copy_outlined,
+                                                  '复制角色',
+                                                  _chars.length >= 6
+                                                      ? null
+                                                      : () => setSheet(() {
+                                                            final data =
+                                                                e.toData();
+                                                            if (data.name
+                                                                .trim()
+                                                                .isNotEmpty) {
+                                                              data.name =
+                                                                  '${data.name.trim()}副本';
+                                                            }
+                                                            _chars.insert(
+                                                                ix + 1,
+                                                                _CharEditor(
+                                                                    data));
+                                                            charIx = ix + 1;
+                                                            completionArmed =
+                                                                false;
+                                                            _saveIndex();
+                                                            _toast(
+                                                                '已复制为${_chars[charIx].displayName(charIx)}');
+                                                          })),
+                                              act(
+                                                  Icons.chevron_left,
+                                                  '左移（顺序即站位）',
+                                                  ix <= 0
+                                                      ? null
+                                                      : () => setSheet(() {
+                                                            final t =
+                                                                _chars[ix - 1];
+                                                            _chars[ix - 1] = e;
+                                                            _chars[ix] = t;
+                                                            charIx = ix - 1;
+                                                            _saveIndex();
+                                                          })),
+                                              act(
+                                                  Icons.chevron_right,
+                                                  '右移（顺序即站位）',
+                                                  ix >= _chars.length - 1
+                                                      ? null
+                                                      : () => setSheet(() {
+                                                            final t =
+                                                                _chars[ix + 1];
+                                                            _chars[ix + 1] = e;
+                                                            _chars[ix] = t;
+                                                            charIx = ix + 1;
+                                                            _saveIndex();
+                                                          })),
+                                              act(
+                                                  Icons.delete_outline,
+                                                  '删除此角色',
+                                                  _chars.length <= 1
+                                                      ? null
+                                                      : () {
+                                                          _pushPromptSnapshot(
+                                                              '删除角色前');
+                                                          final removed = _chars
+                                                              .removeAt(ix);
+                                                          var restored = false;
+                                                          setSheet(() {
+                                                            charIx = ix.clamp(
+                                                                0,
+                                                                _chars.length -
+                                                                    1);
+                                                            completionArmed =
+                                                                false;
+                                                          });
+                                                          _saveIndex();
+                                                          _toastUndo(
+                                                              '已删除${removed.displayName(ix)}',
+                                                              () {
+                                                            restored = true;
+                                                            setSheet(() {
+                                                              _chars.insert(
+                                                                  ix.clamp(
+                                                                      0,
+                                                                      _chars
+                                                                          .length),
+                                                                  removed);
+                                                              charIx = ix;
+                                                            });
+                                                            _saveIndex();
+                                                          });
+                                                          Timer(
+                                                              const Duration(
+                                                                  seconds: 6),
+                                                              () {
+                                                            if (!restored) {
+                                                              removed.dispose();
+                                                            }
+                                                          });
+                                                        }),
+                                              const SizedBox(width: 4),
+                                              Text(
+                                                  '顺序即站位 · ${ix + 1}/${_chars.length}',
+                                                  style: TextStyle(
+                                                      fontSize: 11.5,
+                                                      color: kGray)),
+                                            ]);
+                                          }),
+                                        ]),
+                                        const SizedBox(height: 4),
+                                      ],
+                                      // 审计 P0+P1 工具行：字数/token、模式状态、查找/撤销/历史/更多
+                                      if (tab < 3 &&
+                                          !(tab == 2 && charSub == 2)) ...[
+                                        Builder(builder: (context) {
+                                          final stats =
+                                              promptStats(controller.text);
+                                          final issueCount = promptIssues(
+                                                      controller.text)
+                                                  .length +
+                                              findGluedArtists(controller.text)
+                                                  .length;
+                                          final stack = stackFor(controller);
+                                          final modeText = _fixedMode &&
+                                                  _artistTestMode
+                                              ? '固定标签+画师测试开 · 补全暂停，长按框选'
+                                              : _fixedMode
+                                                  ? '固定标签开 · 补全暂停，长按框选一段设为固定'
+                                                  : _artistTestMode
+                                                      ? '画师测试开 · 补全暂停，长按框选画师段设替换位'
+                                                      : _fixedSegs.isNotEmpty
+                                                          ? '固定 ${_fixedSegs.length} 段生效 · 补全输入时出现'
+                                                          : _slotText.isNotEmpty
+                                                              ? '画师替换位生效 · 补全输入时出现'
+                                                              : '补全：实际输入时出现';
+                                          Widget toolBtn(
+                                                  IconData icon,
+                                                  String tip,
+                                                  VoidCallback? onTap) =>
+                                              IconButton(
+                                                tooltip: tip,
+                                                visualDensity:
+                                                    VisualDensity.compact,
+                                                constraints:
+                                                    const BoxConstraints(
+                                                        minWidth: 34,
+                                                        minHeight: 34),
+                                                padding: EdgeInsets.zero,
+                                                onPressed: onTap,
+                                                icon: Icon(icon,
+                                                    size: 19,
+                                                    color: onTap == null
+                                                        ? AppColors.ink3
+                                                        : kBlue),
+                                              );
+                                          return Column(
+                                              crossAxisAlignment:
+                                                  CrossAxisAlignment.start,
+                                              children: [
+                                                Row(children: [
+                                                  Expanded(
+                                                    child: Text(stats.label,
+                                                        maxLines: 1,
+                                                        overflow: TextOverflow
+                                                            .ellipsis,
+                                                        style: TextStyle(
+                                                            fontSize: 11.5,
+                                                            color: kGray,
+                                                            fontFeatures: const [
+                                                              FontFeature
+                                                                  .tabularFigures()
+                                                            ])),
+                                                  ),
+                                                  if (issueCount > 0)
+                                                    GestureDetector(
+                                                      onTap: showIssues,
+                                                      child: Container(
+                                                        padding:
+                                                            const EdgeInsets
+                                                                .symmetric(
+                                                                horizontal: 7,
+                                                                vertical: 3),
+                                                        decoration:
+                                                            BoxDecoration(
+                                                          color:
+                                                              AppColors.warnBg,
+                                                          borderRadius:
+                                                              BorderRadius
+                                                                  .circular(
+                                                                      AppRadius
+                                                                          .pill),
+                                                          border: Border.all(
+                                                              color: AppColors
+                                                                  .rust
+                                                                  .withValues(
+                                                                      alpha:
+                                                                          0.25)),
+                                                        ),
+                                                        child: Text(
+                                                            '$issueCount处待查',
+                                                            style: TextStyle(
+                                                                fontSize: 11,
+                                                                fontWeight:
+                                                                    FontWeight
+                                                                        .w700,
+                                                                color: AppColors
+                                                                    .rust)),
+                                                      ),
+                                                    ),
+                                                  toolBtn(Icons.search, '查找替换',
+                                                      showFindReplace),
+                                                  toolBtn(
+                                                      Icons.undo,
+                                                      '撤销',
+                                                      stack.canUndo
+                                                          ? () {
+                                                              final v =
+                                                                  stack.undo(
+                                                                      controller
+                                                                          .text);
+                                                              if (v != null) {
+                                                                controller
+                                                                        .value =
+                                                                    TextEditingValue(
+                                                                  text: v,
+                                                                  selection: TextSelection
+                                                                      .collapsed(
+                                                                          offset:
+                                                                              v.length),
+                                                                );
+                                                                completionArmed =
+                                                                    false;
+                                                                _syncFixedHighlight();
+                                                                _saveIndex();
+                                                                setSheet(() {});
+                                                              }
+                                                            }
+                                                          : null),
+                                                  toolBtn(
+                                                      Icons.redo,
+                                                      '重做',
+                                                      stack.canRedo
+                                                          ? () {
+                                                              final v =
+                                                                  stack.redo(
+                                                                      controller
+                                                                          .text);
+                                                              if (v != null) {
+                                                                controller
+                                                                        .value =
+                                                                    TextEditingValue(
+                                                                  text: v,
+                                                                  selection: TextSelection
+                                                                      .collapsed(
+                                                                          offset:
+                                                                              v.length),
+                                                                );
+                                                                completionArmed =
+                                                                    false;
+                                                                _syncFixedHighlight();
+                                                                _saveIndex();
+                                                                setSheet(() {});
+                                                              }
+                                                            }
+                                                          : null),
+                                                  toolBtn(Icons.history,
+                                                      '提示词历史', showHistory),
+                                                  PopupMenuButton<String>(
+                                                    tooltip: '更多工具',
+                                                    padding: EdgeInsets.zero,
+                                                    icon: Icon(Icons.more_horiz,
+                                                        size: 20, color: kBlue),
+                                                    onSelected: (v) {
+                                                      if (v == 'format') {
+                                                        showFormatPreview();
+                                                      } else if (v == 'check') {
+                                                        showIssues();
+                                                      } else if (v == 'top') {
+                                                        jumpEditor(true);
+                                                      } else if (v ==
+                                                          'bottom') {
+                                                        jumpEditor(false);
+                                                      }
+                                                    },
+                                                    itemBuilder: (_) => const [
+                                                      PopupMenuItem(
+                                                          value: 'format',
+                                                          child: Text(
+                                                              '一键格式化（预览）')),
+                                                      PopupMenuItem(
+                                                          value: 'check',
+                                                          child: Text('标签检查')),
+                                                      PopupMenuItem(
+                                                          value: 'top',
+                                                          child: Text('回到顶部')),
+                                                      PopupMenuItem(
+                                                          value: 'bottom',
+                                                          child: Text('回到底部')),
+                                                    ],
+                                                  ),
+                                                ]),
+                                                Padding(
+                                                  padding:
+                                                      const EdgeInsets.only(
+                                                          bottom: 6),
+                                                  child: Text(modeText,
+                                                      maxLines: 1,
+                                                      overflow:
+                                                          TextOverflow.ellipsis,
+                                                      style: TextStyle(
+                                                          fontSize: 11.5,
+                                                          fontWeight: (_fixedMode ||
+                                                                  _artistTestMode)
+                                                              ? FontWeight.w700
+                                                              : FontWeight.w400,
+                                                          color: _fixedMode
+                                                              ? AppColors.pink
+                                                              : _artistTestMode
+                                                                  ? AppColors
+                                                                      .purple
+                                                                  : kGray)),
+                                                ),
+                                              ]);
+                                        }),
                                       ],
                                       Expanded(
                                         child: (tab == 2 && charSub == 2)
                                             ? _charPositionPanel(
                                                 _chars[charIx.clamp(
                                                     0, _chars.length - 1)],
+                                                charIx.clamp(
+                                                    0, _chars.length - 1),
                                                 setSheet)
                                             : Container(
                                                 padding:
@@ -7623,125 +8567,159 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                                                       BorderRadius.circular(
                                                           AppRadius.lg),
                                                 ),
-                                                child: TextField(
-                                                  controller: controller,
-                                                  maxLines: null,
-                                                  expands: true,
-                                                  textAlignVertical:
-                                                      TextAlignVertical.top,
-                                                  style: TextStyle(
-                                                      fontSize: 12.5,
-                                                      height: 1.78,
-                                                      letterSpacing: -0.125,
-                                                      color: kInk),
-                                                  decoration: InputDecoration(
-                                                    border: InputBorder.none,
-                                                    hintText: tab == 0
-                                                        ? '正面提示词（支持中文/拼音补全）'
-                                                        : tab == 1
-                                                            ? '负面提示词'
-                                                            : charSub == 1
-                                                                ? '角色${charIx + 1} 负面提示词'
-                                                                : '角色${charIx + 1} 正面（自动加 girl 前缀）',
-                                                    hintStyle: TextStyle(
-                                                        color: kGray,
-                                                        fontSize: 13),
+                                                // 选中态深蓝底，与权重浅底+下划线分离
+                                                child: Theme(
+                                                  data: Theme.of(context)
+                                                      .copyWith(
+                                                    textSelectionTheme:
+                                                        TextSelectionThemeData(
+                                                      selectionColor: AppColors
+                                                          .blue
+                                                          .withValues(
+                                                              alpha: 0.30),
+                                                      cursorColor: kBlue,
+                                                      selectionHandleColor:
+                                                          kBlue,
+                                                    ),
                                                   ),
-                                                  onChanged: (_) =>
+                                                  child: TextField(
+                                                    controller: controller,
+                                                    scrollController:
+                                                        editorScroll,
+                                                    maxLines: null,
+                                                    expands: true,
+                                                    cursorColor: kBlue,
+                                                    textAlignVertical:
+                                                        TextAlignVertical.top,
+                                                    style: TextStyle(
+                                                        fontSize: 12.5,
+                                                        height: 1.78,
+                                                        letterSpacing: -0.125,
+                                                        color: kInk),
+                                                    decoration: InputDecoration(
+                                                      border: InputBorder.none,
+                                                      hintText: tab == 0
+                                                          ? '正面提示词（支持中文/拼音补全）'
+                                                          : tab == 1
+                                                              ? '负面提示词'
+                                                              : charSub == 1
+                                                                  ? '${_chars[charIx.clamp(0, _chars.length - 1)].displayName(charIx)} 负面提示词'
+                                                                  : '${_chars[charIx.clamp(0, _chars.length - 1)].displayName(charIx)} 正面（自动加 girl 前缀）',
+                                                      hintStyle: TextStyle(
+                                                          color: kGray,
+                                                          fontSize: 13),
+                                                    ),
+                                                    onChanged: (v) {
+                                                      final prev =
+                                                          lastTexts[controller];
+                                                      if (prev != null &&
+                                                          prev != v) {
+                                                        stackFor(controller).record(
+                                                            prev,
+                                                            nowMs: DateTime
+                                                                    .now()
+                                                                .millisecondsSinceEpoch);
+                                                      }
                                                       setSheet(() {
-                                                    completionArmed = true;
-                                                    completionDismissed = false;
-                                                  }),
-                                                  contextMenuBuilder:
-                                                      (ctx, editableState) {
-                                                    final sel =
-                                                        controller.selection;
-                                                    final hasSel = tab == 0 &&
-                                                        sel.isValid &&
-                                                        !sel.isCollapsed;
-                                                    final items =
-                                                        <ContextMenuButtonItem>[
-                                                      if (hasSel && _fixedMode)
-                                                        ContextMenuButtonItem(
-                                                          label: '设为固定标签',
-                                                          onPressed: () {
-                                                            final a = sel.start
-                                                                .clamp(
-                                                                    0,
-                                                                    controller
-                                                                        .text
-                                                                        .length);
-                                                            final b = sel.end
-                                                                .clamp(
-                                                                    0,
-                                                                    controller
-                                                                        .text
-                                                                        .length);
-                                                            if (b > a) {
-                                                              _addFixed(a, b);
-                                                              _toast(
-                                                                  '已固定该段，填入/速测不会影响它');
-                                                            }
-                                                            editableState
-                                                                .hideToolbar();
-                                                            setSheet(() {});
-                                                          },
-                                                        ),
-                                                      if (hasSel &&
-                                                          _fixedMode &&
-                                                          _fixedSegs.any((e) =>
-                                                              sel.start <
-                                                                  e.end &&
-                                                              sel.end >
-                                                                  e.start))
-                                                        ContextMenuButtonItem(
-                                                          label: '取消固定',
-                                                          onPressed: () {
-                                                            _removeFixedOverlapping(
-                                                                sel.start,
-                                                                sel.end);
-                                                            editableState
-                                                                .hideToolbar();
-                                                            setSheet(() {});
-                                                          },
-                                                        ),
-                                                      if (hasSel &&
-                                                          _artistTestMode)
-                                                        ContextMenuButtonItem(
-                                                          label: '设为画师替换位',
-                                                          onPressed: () {
-                                                            final a = sel.start
-                                                                .clamp(
-                                                                    0,
-                                                                    controller
-                                                                        .text
-                                                                        .length);
-                                                            final b = sel.end
-                                                                .clamp(
-                                                                    0,
-                                                                    controller
-                                                                        .text
-                                                                        .length);
-                                                            if (b > a) {
-                                                              _setSlot(a, b);
-                                                              _toast(
-                                                                  '已设为画师替换位：$_slotText');
-                                                            }
-                                                            editableState
-                                                                .hideToolbar();
-                                                            setSheet(() {});
-                                                          },
-                                                        ),
-                                                      ...editableState
-                                                          .contextMenuButtonItems,
-                                                    ];
-                                                    return AdaptiveTextSelectionToolbar
-                                                        .buttonItems(
-                                                      anchors: editableState
-                                                          .contextMenuAnchors,
-                                                      buttonItems: items,
-                                                    );
-                                                  },
+                                                        completionArmed = true;
+                                                        completionDismissed =
+                                                            false;
+                                                      });
+                                                    },
+                                                    contextMenuBuilder:
+                                                        (ctx, editableState) {
+                                                      final sel =
+                                                          controller.selection;
+                                                      final hasSel = tab == 0 &&
+                                                          sel.isValid &&
+                                                          !sel.isCollapsed;
+                                                      final items =
+                                                          <ContextMenuButtonItem>[
+                                                        if (hasSel &&
+                                                            _fixedMode)
+                                                          ContextMenuButtonItem(
+                                                            label: '设为固定标签',
+                                                            onPressed: () {
+                                                              final a = sel
+                                                                  .start
+                                                                  .clamp(
+                                                                      0,
+                                                                      controller
+                                                                          .text
+                                                                          .length);
+                                                              final b = sel.end
+                                                                  .clamp(
+                                                                      0,
+                                                                      controller
+                                                                          .text
+                                                                          .length);
+                                                              if (b > a) {
+                                                                _addFixed(a, b);
+                                                                _toast(
+                                                                    '已固定该段，填入/速测不会影响它');
+                                                              }
+                                                              editableState
+                                                                  .hideToolbar();
+                                                              setSheet(() {});
+                                                            },
+                                                          ),
+                                                        if (hasSel &&
+                                                            _fixedMode &&
+                                                            _fixedSegs.any((e) =>
+                                                                sel.start <
+                                                                    e.end &&
+                                                                sel.end >
+                                                                    e.start))
+                                                          ContextMenuButtonItem(
+                                                            label: '取消固定',
+                                                            onPressed: () {
+                                                              _removeFixedOverlapping(
+                                                                  sel.start,
+                                                                  sel.end);
+                                                              editableState
+                                                                  .hideToolbar();
+                                                              setSheet(() {});
+                                                            },
+                                                          ),
+                                                        if (hasSel &&
+                                                            _artistTestMode)
+                                                          ContextMenuButtonItem(
+                                                            label: '设为画师替换位',
+                                                            onPressed: () {
+                                                              final a = sel
+                                                                  .start
+                                                                  .clamp(
+                                                                      0,
+                                                                      controller
+                                                                          .text
+                                                                          .length);
+                                                              final b = sel.end
+                                                                  .clamp(
+                                                                      0,
+                                                                      controller
+                                                                          .text
+                                                                          .length);
+                                                              if (b > a) {
+                                                                _setSlot(a, b);
+                                                                _toast(
+                                                                    '已设为画师替换位：$_slotText');
+                                                              }
+                                                              editableState
+                                                                  .hideToolbar();
+                                                              setSheet(() {});
+                                                            },
+                                                          ),
+                                                        ...editableState
+                                                            .contextMenuButtonItems,
+                                                      ];
+                                                      return AdaptiveTextSelectionToolbar
+                                                          .buttonItems(
+                                                        anchors: editableState
+                                                            .contextMenuAnchors,
+                                                        buttonItems: items,
+                                                      );
+                                                    },
+                                                  ),
                                                 ),
                                               ),
                                       ),
@@ -7784,6 +8762,10 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                                                   final fixed =
                                                       fixGluedArtists(c.text);
                                                   if (fixed != c.text) {
+                                                    stackFor(c).record(c.text,
+                                                        nowMs: DateTime.now()
+                                                            .millisecondsSinceEpoch,
+                                                        force: true);
                                                     c.value = TextEditingValue(
                                                       text: fixed,
                                                       selection: TextSelection
@@ -7795,7 +8777,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                                                 }
                                                 setSheet(() {});
                                                 _saveIndex();
-                                                _toast('已为画师名补空格');
+                                                _toast('已为画师名补空格，可撤销');
                                               },
                                               child: const Text('一键修复'),
                                             ),
@@ -7817,11 +8799,12 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                                           padding: const EdgeInsets.fromLTRB(
                                               6, 2, 6, 5),
                                           decoration: BoxDecoration(
-                                            color: AppColors.capsule,
+                                            // 审计 P0：补全浮层实底，候选不再与原文重叠透出
+                                            color: AppColors.cardSolid,
                                             borderRadius: BorderRadius.circular(
                                                 AppRadius.lg),
                                             border: Border.all(
-                                                color: AppColors.frostedBorder),
+                                                color: AppColors.separator),
                                             boxShadow: const [
                                               BoxShadow(
                                                   color: Color(0x0A000000),
@@ -7838,10 +8821,38 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                                               Padding(
                                                 padding: const EdgeInsets.only(
                                                     right: 26),
-                                                child: _categoryRow(
-                                                    category, counts, (c) {
-                                                  setSheet(() => category = c);
-                                                }),
+                                                // 分类横滑右缘渐隐，提示还有分类可滑（审计 P1 截断）
+                                                child: Stack(children: [
+                                                  _categoryRow(category, counts,
+                                                      (c) {
+                                                    setSheet(
+                                                        () => category = c);
+                                                  }),
+                                                  Positioned(
+                                                    right: 0,
+                                                    top: 0,
+                                                    bottom: 0,
+                                                    width: 26,
+                                                    child: IgnorePointer(
+                                                      child: DecoratedBox(
+                                                        decoration:
+                                                            BoxDecoration(
+                                                          gradient:
+                                                              LinearGradient(
+                                                            colors: [
+                                                              AppColors
+                                                                  .cardSolid
+                                                                  .withValues(
+                                                                      alpha: 0),
+                                                              AppColors
+                                                                  .cardSolid,
+                                                            ],
+                                                          ),
+                                                        ),
+                                                      ),
+                                                    ),
+                                                  ),
+                                                ]),
                                               ),
                                               const SizedBox(height: 4),
                                               SizedBox(
@@ -7927,79 +8938,89 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                                                                   insertTag(t);
                                                                 }
                                                               },
-                                                              onLongPress: () =>
+                                                              // 长按：未进多选时先看中文说明（审计 P1），
+                                                              // 说明里可加入多选；已在多选中长按切换选中
+                                                              onLongPress: () {
+                                                                if (multiSelect
+                                                                    .isEmpty) {
+                                                                  _showTagInfo(
+                                                                      context,
+                                                                      t,
+                                                                      onMulti: () =>
+                                                                          setSheet(() =>
+                                                                              multiSelect.add(t.en)));
+                                                                } else {
                                                                   setSheet(() {
-                                                                isPicked
-                                                                    ? multiSelect
-                                                                        .remove(t
+                                                                    isPicked
+                                                                        ? multiSelect.remove(t
                                                                             .en)
-                                                                    : multiSelect
-                                                                        .add(t
-                                                                            .en);
-                                                              }),
-                                                              child: SizedBox(
-                                                                height:
-                                                                    tagRowHeight(
-                                                                        t),
-                                                                child: Padding(
-                                                                  padding: const EdgeInsets
-                                                                      .symmetric(
-                                                                      horizontal:
-                                                                          8,
-                                                                      vertical:
-                                                                          4),
-                                                                  child: Column(
-                                                                    mainAxisAlignment:
-                                                                        MainAxisAlignment
-                                                                            .center,
-                                                                    crossAxisAlignment:
-                                                                        CrossAxisAlignment
-                                                                            .start,
-                                                                    children: [
-                                                                      Row(
-                                                                          children: [
-                                                                            Container(
-                                                                                width: 7,
-                                                                                height: 7,
-                                                                                decoration: BoxDecoration(color: _catColor(t.category), shape: BoxShape.circle)),
-                                                                            const SizedBox(width: 8),
-                                                                            Flexible(child: Text(t.en, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600, letterSpacing: -0.25, color: kInk))),
-                                                                            if (isCompactTag(t) &&
-                                                                                _settings.showCnName &&
-                                                                                t.cn.isNotEmpty) ...[
+                                                                        : multiSelect
+                                                                            .add(t.en);
+                                                                  });
+                                                                }
+                                                              },
+                                                              child: Opacity(
+                                                                // 已写标签弱化，不与新候选抢眼
+                                                                opacity:
+                                                                    isWritten &&
+                                                                            !isPicked
+                                                                        ? 0.52
+                                                                        : 1,
+                                                                child: SizedBox(
+                                                                  height:
+                                                                      tagRowHeight(
+                                                                          t),
+                                                                  child:
+                                                                      Padding(
+                                                                    padding: const EdgeInsets
+                                                                        .symmetric(
+                                                                        horizontal:
+                                                                            8,
+                                                                        vertical:
+                                                                            4),
+                                                                    child:
+                                                                        Column(
+                                                                      mainAxisAlignment:
+                                                                          MainAxisAlignment
+                                                                              .center,
+                                                                      crossAxisAlignment:
+                                                                          CrossAxisAlignment
+                                                                              .start,
+                                                                      children: [
+                                                                        Row(
+                                                                            children: [
+                                                                              Container(width: 7, height: 7, decoration: BoxDecoration(color: _catColor(t.category), shape: BoxShape.circle)),
                                                                               const SizedBox(width: 8),
-                                                                              Expanded(child: Text(t.cn, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 12, color: kGray))),
-                                                                            ] else
-                                                                              const Spacer(),
-                                                                            if (_settings.showHeat)
-                                                                              Text(t.count >= 1000 ? '${(t.count / 1000).round()}k' : '${t.count}', style: TextStyle(fontSize: 10.5, color: AppColors.ink3)),
-                                                                            const SizedBox(width: 6),
-                                                                            if (isWritten ||
-                                                                                isPicked)
-                                                                              Container(
-                                                                                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                                                                                decoration: BoxDecoration(color: AppColors.fill, borderRadius: BorderRadius.circular(AppRadius.pill)),
-                                                                                child: Text(isWritten ? '已写' : '已选', style: TextStyle(fontSize: 10.5, fontWeight: FontWeight.w700, color: kGray)),
-                                                                              ),
-                                                                          ]),
-                                                                      if (!isCompactTag(
-                                                                              t) &&
-                                                                          _settings
-                                                                              .showCnName &&
-                                                                          t.cn.isNotEmpty)
-                                                                        Padding(
-                                                                          padding: const EdgeInsets
-                                                                              .only(
-                                                                              left: 15,
-                                                                              top: 2),
-                                                                          child: Text(
-                                                                              t.cn,
-                                                                              maxLines: 2,
-                                                                              overflow: TextOverflow.visible,
-                                                                              softWrap: true,
-                                                                              style: TextStyle(fontSize: 12, height: 1.15, color: kGray)),
-                                                                        ),
-                                                                    ],
+                                                                              Flexible(child: Text(t.en, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600, letterSpacing: -0.25, color: kInk))),
+                                                                              if (isCompactTag(t) && _settings.showCnName && t.cn.isNotEmpty) ...[
+                                                                                const SizedBox(width: 8),
+                                                                                Expanded(child: Text(t.cn, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 12, color: kGray))),
+                                                                              ] else
+                                                                                const Spacer(),
+                                                                              if (_settings.showHeat && !isWritten)
+                                                                                Text(t.count >= 1000 ? '${(t.count / 1000).round()}k' : '${t.count}', style: TextStyle(fontSize: 10.5, color: AppColors.ink3)),
+                                                                              const SizedBox(width: 6),
+                                                                              if (isWritten || isPicked)
+                                                                                Container(
+                                                                                  padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                                                                                  decoration: BoxDecoration(color: AppColors.fill, borderRadius: BorderRadius.circular(AppRadius.pill)),
+                                                                                  child: Text(isWritten ? '已写' : '已选', style: TextStyle(fontSize: 10.5, fontWeight: FontWeight.w700, color: kGray)),
+                                                                                ),
+                                                                            ]),
+                                                                        if (!isCompactTag(t) &&
+                                                                            _settings.showCnName &&
+                                                                            t.cn.isNotEmpty)
+                                                                          Padding(
+                                                                            padding:
+                                                                                const EdgeInsets.only(left: 15, top: 2),
+                                                                            child: Text(t.cn,
+                                                                                maxLines: 2,
+                                                                                overflow: TextOverflow.visible,
+                                                                                softWrap: true,
+                                                                                style: TextStyle(fontSize: 12, height: 1.15, color: kGray)),
+                                                                          ),
+                                                                      ],
+                                                                    ),
                                                                   ),
                                                                 ),
                                                               ),
@@ -8051,9 +9072,12 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                           child: Row(children: [
                             Expanded(
                               child: Text(
-                                _costText,
+                                _costTextShort,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
                                 style: TextStyle(
-                                    fontSize: 12,
+                                    fontSize: 12.5,
+                                    fontWeight: FontWeight.w600,
                                     color: _inQuota ? kBlue : kGray),
                               ),
                             ),
@@ -8213,6 +9237,11 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     ).whenComplete(() {
       dictTimer?.cancel();
       dictGen++;
+      editorScroll.dispose();
+      // 自动快照：本次编辑改动过整组才存，相同内容去重在 _push 内
+      if (_currentSnapshot('').fingerprint != openFingerprint) {
+        _pushPromptSnapshot('自动快照');
+      }
       _saveIndex();
     });
   }
@@ -8232,9 +9261,10 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     return out.length >= 2 ? out : null;
   }
 
-  /// 补全行长按：标签详情；无中文译名时 ECDICT 替补释义（标注来源）。
-  // ignore: unused_element
-  Future<void> _showTagInfo(BuildContext context, TagItem t) async {
+  /// 补全行长按：标签详情（中文说明）；无中文译名时 ECDICT 替补释义。
+  /// [onMulti] 非空时提供「加入多选」，长按看说明不丢多选入口。
+  Future<void> _showTagInfo(BuildContext context, TagItem t,
+      {VoidCallback? onMulti}) async {
     TagItem? ec;
     if (t.cn.isEmpty && t.source != 'ECDICT') {
       ec = await EcdictManager.instance.lookup(t.en);
@@ -8261,8 +9291,17 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
           ),
         ),
         actions: [
-          TextButton(
-              onPressed: () => Navigator.pop(context), child: const Text('关闭')),
+          if (onMulti != null)
+            TextButton(
+                onPressed: () {
+                  Navigator.pop(context);
+                  onMulti();
+                },
+                child: const Text('加入多选')),
+          FilledButton(
+              style: FilledButton.styleFrom(backgroundColor: kBlue),
+              onPressed: () => Navigator.pop(context),
+              child: const Text('关闭')),
         ],
       ),
     );
@@ -8368,7 +9407,8 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     );
   }
 
-  Widget _paramsTab(StateSetter setSheet) {
+  Widget _paramsTab(StateSetter setSheet,
+      {required bool moreExpanded, required ValueChanged<bool> onMore}) {
     void update(VoidCallback fn) {
       setState(fn);
       setSheet(() {});
@@ -8435,9 +9475,60 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
       ]);
     }
 
+    final samplerLabel = _sampler == 'k_euler_ancestral'
+        ? 'Euler Ancestral'
+        : _sampler == 'k_dpmpp_2m'
+            ? 'DPM++ 2M'
+            : 'Euler';
     return ListView(
       padding: const EdgeInsets.fromLTRB(16, 2, 16, 4),
       children: [
+        // 审计 P1：费用随参数实时一行 + 种子上移置顶，不再沉底
+        Container(
+          padding: const EdgeInsets.fromLTRB(14, 9, 8, 9),
+          decoration: BoxDecoration(
+            color: AppColors.fillSolid,
+            borderRadius: BorderRadius.circular(AppRadius.lg),
+          ),
+          child: Column(children: [
+            Row(children: [
+              Icon(Icons.payments_outlined, size: 16, color: kBlue),
+              const SizedBox(width: 7),
+              Expanded(
+                child: Text('费用 $_costTextShort · $_width×$_height · $_steps 步',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                        fontSize: 12.5,
+                        fontWeight: FontWeight.w700,
+                        color: _inQuota ? kBlue : kInk)),
+              ),
+            ]),
+            const SizedBox(height: 7),
+            Row(children: [
+              Text('种子', style: labelStyle),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Text('$_seed',
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                        fontSize: 13,
+                        color: kInk,
+                        fontFeatures: [FontFeature.tabularFigures()])),
+              ),
+              Text(_seedLocked ? '已锁定' : '未锁定',
+                  style: TextStyle(
+                      fontSize: 12, color: _seedLocked ? kBlue : kGray)),
+              const SizedBox(width: 5),
+              IosSwitch(
+                compact: true,
+                value: _seedLocked,
+                onChanged: (v) => update(() => _seedLocked = v),
+              ),
+            ]),
+          ]),
+        ),
+        const SizedBox(height: 16),
         Text('尺寸', style: labelStyle),
         const SizedBox(height: 7),
         // 与主页分辨率快捷小窗共用 kSizeOptions，任一处切换另一处同步
@@ -8480,97 +9571,102 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
             onChanged: (v) => update(() => _cfg = v),
           ),
         ),
-        const SizedBox(height: 14),
-        Text('采样器', style: labelStyle),
-        const SizedBox(height: 7),
-        chipRow([
-          chip('Euler Ancestral', _sampler == 'k_euler_ancestral',
-              () => update(() => _sampler = 'k_euler_ancestral')),
-          chip('DPM++ 2M', _sampler == 'k_dpmpp_2m',
-              () => update(() => _sampler = 'k_dpmpp_2m')),
-          chip('Euler', _sampler == 'k_euler',
-              () => update(() => _sampler = 'k_euler')),
-        ]),
-        const SizedBox(height: 16),
-        // 官方质量预设：正面与负面分开独立选择，生成时自动拼接，
-        // 不改写提示词、负面文本与固定标签；内容随当前模型切换。
-        Text('官方质量预设 · 正面', style: labelStyle),
-        const SizedBox(height: 7),
-        chipRow([
-          for (final q in qualityOptionsFor(_model.id))
-            chip(qualityLabel(q), effectiveQuality(_model.id, _quality) == q,
-                () => update(() => _quality = q)),
-        ]),
-        if (!_model.isV5)
-          Padding(
-            padding: EdgeInsets.only(top: 5),
-            child: Text('V4.5 官方无 Light 档，只有 Standard',
-                style: TextStyle(fontSize: 12, color: kGray)),
+        const SizedBox(height: 10),
+        // 审计 P1：采样器/官方预设折叠分组（内容与拼接逻辑不变，预设不动）
+        GestureDetector(
+          onTap: () => onMore(!moreExpanded),
+          behavior: HitTestBehavior.opaque,
+          child: Container(
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+            decoration: BoxDecoration(
+              color: AppColors.fillSolid,
+              borderRadius: BorderRadius.circular(AppRadius.lg),
+            ),
+            child: Row(children: [
+              Expanded(
+                child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      const Text('采样器与官方预设',
+                          style: TextStyle(
+                              fontSize: 13, fontWeight: FontWeight.w700)),
+                      const SizedBox(height: 2),
+                      Text(
+                          '$samplerLabel · 正面${qualityLabel(effectiveQuality(_model.id, _quality))} · 负面${ucPresetLabel(effectiveUcPreset(_model.id, _ucPreset))}',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(fontSize: 11.5, color: kGray)),
+                    ]),
+              ),
+              Icon(moreExpanded ? Icons.expand_less : Icons.expand_more,
+                  color: kGray),
+            ]),
           ),
-        _presetPreview(effectiveQuality(_model.id, _quality) == 'off'
-            ? '不添加官方正面质量词'
-            : '生成时拼到正面末尾：${officialQualitySuffix(_model.id, _quality)}'),
-        const SizedBox(height: 14),
-        Text('官方质量预设 · 负面 UC', style: labelStyle),
-        const SizedBox(height: 7),
-        for (var r = 0; r < ucPresetOptionsFor(_model.id).length; r += 3) ...[
-          if (r > 0) const SizedBox(height: 7),
+        ),
+        if (moreExpanded) ...[
+          const SizedBox(height: 14),
+          Text('采样器', style: labelStyle),
+          const SizedBox(height: 7),
           chipRow([
-            for (final u in ucPresetOptionsFor(_model.id).skip(r).take(3))
-              chip(
-                  ucPresetLabel(u),
-                  effectiveUcPreset(_model.id, _ucPreset) == u,
-                  () => update(() => _ucPreset = u)),
-            // 末行不足三枚时补空位保持等宽
-            for (var i = ucPresetOptionsFor(_model.id).skip(r).take(3).length;
-                i < 3;
-                i++)
-              const SizedBox.shrink(),
+            chip('Euler Ancestral', _sampler == 'k_euler_ancestral',
+                () => update(() => _sampler = 'k_euler_ancestral')),
+            chip('DPM++ 2M', _sampler == 'k_dpmpp_2m',
+                () => update(() => _sampler = 'k_dpmpp_2m')),
+            chip('Euler', _sampler == 'k_euler',
+                () => update(() => _sampler = 'k_euler')),
           ]),
-        ],
-        if (_model.id == 'nai-diffusion-4-5-curated')
+          const SizedBox(height: 16),
+          // 官方质量预设：正面与负面分开独立选择，生成时自动拼接，
+          // 不改写提示词、负面文本与固定标签；内容随当前模型切换。
+          Text('官方质量预设 · 正面', style: labelStyle),
+          const SizedBox(height: 7),
+          chipRow([
+            for (final q in qualityOptionsFor(_model.id))
+              chip(qualityLabel(q), effectiveQuality(_model.id, _quality) == q,
+                  () => update(() => _quality = q)),
+          ]),
+          if (!_model.isV5)
+            Padding(
+              padding: EdgeInsets.only(top: 5),
+              child: Text('V4.5 官方无 Light 档，只有 Standard',
+                  style: TextStyle(fontSize: 12, color: kGray)),
+            ),
+          _presetPreview(effectiveQuality(_model.id, _quality) == 'off'
+              ? '不添加官方正面质量词'
+              : '生成时拼到正面末尾：${officialQualitySuffix(_model.id, _quality)}'),
+          const SizedBox(height: 14),
+          Text('官方质量预设 · 负面 UC', style: labelStyle),
+          const SizedBox(height: 7),
+          for (var r = 0; r < ucPresetOptionsFor(_model.id).length; r += 3) ...[
+            if (r > 0) const SizedBox(height: 7),
+            chipRow([
+              for (final u in ucPresetOptionsFor(_model.id).skip(r).take(3))
+                chip(
+                    ucPresetLabel(u),
+                    effectiveUcPreset(_model.id, _ucPreset) == u,
+                    () => update(() => _ucPreset = u)),
+              // 末行不足三枚时补空位保持等宽
+              for (var i = ucPresetOptionsFor(_model.id).skip(r).take(3).length;
+                  i < 3;
+                  i++)
+                const SizedBox.shrink(),
+            ]),
+          ],
+          if (_model.id == 'nai-diffusion-4-5-curated')
+            Padding(
+              padding: EdgeInsets.only(top: 5),
+              child: Text('V4.5 Curated 官方无兽人聚焦档',
+                  style: TextStyle(fontSize: 12, color: kGray)),
+            ),
+          _presetPreview(effectiveUcPreset(_model.id, _ucPreset) == 'none'
+              ? '不添加官方负面预设，只用你的负面文本'
+              : '生成时拼到负面最前：${officialUcPrefix(_model.id, _ucPreset)}'),
           Padding(
-            padding: EdgeInsets.only(top: 5),
-            child: Text('V4.5 Curated 官方无兽人聚焦档',
-                style: TextStyle(fontSize: 12, color: kGray)),
+            padding: EdgeInsets.only(top: 6),
+            child: Text('预设只在生成时拼接，不改写你的提示词、负面与固定标签；选择会被记忆。',
+                style: TextStyle(fontSize: 12, color: kGray, height: 1.45)),
           ),
-        _presetPreview(effectiveUcPreset(_model.id, _ucPreset) == 'none'
-            ? '不添加官方负面预设，只用你的负面文本'
-            : '生成时拼到负面最前：${officialUcPrefix(_model.id, _ucPreset)}'),
-        Padding(
-          padding: EdgeInsets.only(top: 6),
-          child: Text('预设只在生成时拼接，不改写你的提示词、负面与固定标签；选择会被记忆。',
-              style: TextStyle(fontSize: 12, color: kGray, height: 1.45)),
-        ),
-        const SizedBox(height: 16),
-        Container(
-          padding: const EdgeInsets.fromLTRB(14, 6, 8, 6),
-          decoration: BoxDecoration(
-            color: AppColors.fill,
-            borderRadius: BorderRadius.circular(AppRadius.lg),
-          ),
-          child: Row(children: [
-            Text('种子', style: labelStyle),
-            const SizedBox(width: 10),
-            Expanded(
-              child: Text('$_seed',
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                      fontSize: 13,
-                      color: kInk,
-                      fontFeatures: [FontFeature.tabularFigures()])),
-            ),
-            Text(_seedLocked ? '已锁定' : '未锁定',
-                style: TextStyle(
-                    fontSize: 12, color: _seedLocked ? kBlue : kGray)),
-            const SizedBox(width: 5),
-            IosSwitch(
-              compact: true,
-              value: _seedLocked,
-              onChanged: (v) => update(() => _seedLocked = v),
-            ),
-          ]),
-        ),
+        ],
         const SizedBox(height: 16),
       ],
     );
