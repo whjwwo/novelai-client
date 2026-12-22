@@ -33,6 +33,32 @@ class _SettingsPageState extends State<SettingsPage>
   bool _codexBusy = false;
   String? _codexStatus;
   BackgroundPermState? _bgPerm;
+  final _searchCtrl = TextEditingController();
+  String _query = '';
+
+  /// 分组搜索关键词：搜行标题/常用词也能定位到分组。
+  static const _sectionKeywords = <String, String>{
+    'NovelAI 账号': '账号 token 登录 添加 切换 anlas 额度',
+    'API 站点': 'api 站点 官方 第三方 自定义 地址 url 代理',
+    '生成与显示': '主题 深色 浅色 外观 取消 额度 圆点 氛围 悬浮 流式 看板娘 刷新率 尺寸 步数 显示',
+    '后台生成': '后台 通知 权限 电池 白名单 自启动 保活 锁屏',
+    '保存与导出': '保存 导出 格式 png jpg webp 质量 相册',
+    '智能补全': '补全 词库 字典 法典 拼音 译名 热度 danbooru amenorira ecdict 下载',
+    '灵感图库': '灵感 图库 来源 分级 danbooru gelbooru 账户',
+    '日志': '日志 导出 错误 记录 log',
+    '版本更新': '更新 版本 预览版 正式版 检查 github 下载 安装',
+    '关于': '关于 版本 仓库 致谢 水苍玉',
+  };
+
+  bool _sectionVisible(String title) {
+    final q = _query.trim().toLowerCase();
+    if (q.isEmpty) return true;
+    return title.toLowerCase().contains(q) ||
+        (_sectionKeywords[title] ?? '').contains(q);
+  }
+
+  bool get _anySectionVisible =>
+      _sectionKeywords.keys.any(_sectionVisible);
 
   AppSettings get _settings => SettingsStore.instance.settings;
 
@@ -90,15 +116,15 @@ class _SettingsPageState extends State<SettingsPage>
               decoration: BoxDecoration(
                 color: enabled == true
                     ? kBlue.withOpacity(0.10)
-                    : const Color(0xFFFF9500).withOpacity(0.12),
-                borderRadius: BorderRadius.circular(99),
+                    : AppColors.orange.withOpacity(0.12),
+                borderRadius: BorderRadius.circular(AppRadius.pill),
               ),
               child: Text(
                 enabled == null ? '检测中' : (enabled ? '已启用' : '未启用'),
                 style: TextStyle(
-                    fontSize: 11.5,
+                    fontSize: 12,
                     fontWeight: FontWeight.w600,
-                    color: enabled == true ? kBlue : Color(0xFFB25E00)),
+                    color: enabled == true ? kBlue : AppColors.warnText),
               ),
             ),
             const SizedBox(width: 4),
@@ -126,6 +152,7 @@ class _SettingsPageState extends State<SettingsPage>
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     _codexUrl.dispose();
+    _searchCtrl.dispose();
     super.dispose();
   }
 
@@ -180,6 +207,10 @@ class _SettingsPageState extends State<SettingsPage>
 
   void _snack(String msg) {
     showTopToast(context, msg);
+  }
+
+  void _snackError(String msg) {
+    showErrorToast(context, msg);
   }
 
   Future<void> _manualCheckUpdate() async {
@@ -261,12 +292,12 @@ class _SettingsPageState extends State<SettingsPage>
       if (r == 'need_permission') {
         showTopToast(context, '已打开安装权限设置，允许后回来再点「检查更新」即可安装');
       } else if (r == 'error') {
-        showTopToast(context, '调起安装失败，可到 GitHub Release 手动下载');
+        showErrorToast(context, '调起安装失败', next: '可到 GitHub Release 手动下载');
       }
     } catch (e) {
       if (!mounted) return;
       Navigator.pop(context);
-      showTopToast(context, '下载失败：$e');
+      showErrorToast(context, '下载失败：$e', next: '检查网络后重试');
     } finally {
       progress.dispose();
     }
@@ -489,7 +520,7 @@ class _SettingsPageState extends State<SettingsPage>
     );
     if (ok == true) {
       if (tokenC.text.trim().isEmpty) {
-        _snack('Token 不能为空');
+        _snackError('Token 不能为空，粘贴官网生成的 Persistent API Token 再添加');
         return;
       }
       await AccountManager.instance.add(
@@ -562,7 +593,7 @@ class _SettingsPageState extends State<SettingsPage>
           fillColor: kCard,
           isDense: true,
           border: OutlineInputBorder(
-            borderRadius: BorderRadius.circular(12),
+            borderRadius: BorderRadius.circular(AppRadius.md),
             borderSide: BorderSide.none,
           ),
         ),
@@ -573,6 +604,7 @@ class _SettingsPageState extends State<SettingsPage>
   Widget _section(String title,
       {required List<Widget> children,
       EdgeInsetsGeometry innerPadding = EdgeInsets.zero}) {
+    if (!_sectionVisible(title)) return const SizedBox.shrink();
     return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
       Padding(
         padding: const EdgeInsets.fromLTRB(4, 22, 16, 7),
@@ -586,8 +618,8 @@ class _SettingsPageState extends State<SettingsPage>
       Container(
         clipBehavior: Clip.antiAlias,
         decoration: BoxDecoration(
-          color: Colors.white.withOpacity(0.88),
-          borderRadius: BorderRadius.circular(16),
+          color: AppColors.capsule,
+          borderRadius: BorderRadius.circular(AppRadius.xl),
         ),
         child: Padding(
           padding: innerPadding,
@@ -633,12 +665,84 @@ class _SettingsPageState extends State<SettingsPage>
           ),
         ],
       ),
-      body: ListView(
-        physics: const BouncingScrollPhysics(
-            parent: AlwaysScrollableScrollPhysics()),
-        cacheExtent: 600,
-        padding: const EdgeInsets.fromLTRB(16, 0, 16, 44),
-        children: [
+      body: Column(children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 2, 16, 4),
+          child: Column(children: [
+            TextField(
+              controller: _searchCtrl,
+              onChanged: (v) => setState(() => _query = v),
+              textInputAction: TextInputAction.search,
+              decoration: InputDecoration(
+                hintText: '搜索设置，如：深色 / 权限 / 更新',
+                prefixIcon: Icon(Icons.search, size: 19, color: kGray),
+                suffixIcon: _query.isEmpty
+                    ? null
+                    : IconButton(
+                        tooltip: '清除搜索',
+                        icon: Icon(Icons.cancel, size: 18, color: kGray),
+                        onPressed: () => setState(() {
+                          _searchCtrl.clear();
+                          _query = '';
+                        }),
+                      ),
+                filled: true,
+                fillColor: AppColors.fill,
+                isDense: true,
+                contentPadding:
+                    const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                border: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(AppRadius.md),
+                  borderSide: BorderSide.none,
+                ),
+              ),
+            ),
+            const SizedBox(height: 8),
+            FadeScrollRow(spacing: 8, children: [
+              for (final kw in const ['更新', '权限', '日志', '深色', '补全', '导出'])
+                Pressable(
+                  semanticLabel: '搜索$kw',
+                  onTap: () => setState(() {
+                    _searchCtrl.text = kw;
+                    _query = kw;
+                  }),
+                  child: Container(
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                    decoration: BoxDecoration(
+                      color: _query == kw
+                          ? kBlue.withOpacity(0.12)
+                          : AppColors.fill,
+                      borderRadius: BorderRadius.circular(AppRadius.pill),
+                    ),
+                    child: Text(kw,
+                        style: TextStyle(
+                            fontSize: 12.5,
+                            fontWeight: FontWeight.w600,
+                            color: _query == kw ? kBlue : kGray)),
+                  ),
+                ),
+            ]),
+          ]),
+        ),
+        Expanded(
+          child: !_anySectionVisible
+              ? AppEmptyState(
+                  icon: Icons.search_off,
+                  title: '没有找到「$_query」相关设置',
+                  message: '换个关键词试试，如深色、权限、更新、补全。',
+                  actionLabel: '清除搜索',
+                  onAction: () => setState(() {
+                    _searchCtrl.clear();
+                    _query = '';
+                  }),
+                )
+              : ListView(
+                  physics: const BouncingScrollPhysics(
+                      parent: AlwaysScrollableScrollPhysics()),
+                  cacheExtent: 600,
+                  padding: const EdgeInsets.fromLTRB(16, 0, 16, 44),
+                  children: [
           _section('NovelAI 账号',
               innerPadding: const EdgeInsets.fromLTRB(16, 14, 16, 14),
               children: [
@@ -698,13 +802,13 @@ class _SettingsPageState extends State<SettingsPage>
                     label: Text(site.$2),
                     selected: _settings.apiSite == site.$1,
                     selectedColor: kBlue.withOpacity(0.10),
-                    backgroundColor: Colors.white,
+                    backgroundColor: AppColors.cardSolid,
                     side: BorderSide(
                         color: _settings.apiSite == site.$1
                             ? kBlue.withOpacity(0.30)
                             : AppColors.line),
                     shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(99)),
+                        borderRadius: BorderRadius.circular(AppRadius.pill)),
                     labelStyle: TextStyle(
                         fontSize: 12.5,
                         fontWeight: _settings.apiSite == site.$1
@@ -896,14 +1000,14 @@ class _SettingsPageState extends State<SettingsPage>
                           selected: _settings.defaultWidth == size.$1 &&
                               _settings.defaultHeight == size.$2,
                           selectedColor: kBlue.withOpacity(0.10),
-                          backgroundColor: Colors.white,
+                          backgroundColor: AppColors.cardSolid,
                           side: BorderSide(
                               color: _settings.defaultWidth == size.$1 &&
                                       _settings.defaultHeight == size.$2
                                   ? kBlue.withOpacity(0.30)
                                   : AppColors.line),
                           shape: RoundedRectangleBorder(
-                              borderRadius: BorderRadius.circular(99)),
+                              borderRadius: BorderRadius.circular(AppRadius.pill)),
                           labelStyle: TextStyle(
                               fontSize: 12.5,
                               fontWeight: _settings.defaultWidth == size.$1 &&
@@ -1174,7 +1278,7 @@ class _SettingsPageState extends State<SettingsPage>
                 const SizedBox(height: 8),
                 Text('下载中 ${(_dictProgress! * 100).toStringAsFixed(0)}%',
                     style: TextStyle(
-                        fontSize: 11,
+                        fontSize: 12,
                         color: kGray,
                         fontFeatures: [FontFeature.tabularFigures()])),
                 const SizedBox(height: 8),
@@ -1222,7 +1326,7 @@ class _SettingsPageState extends State<SettingsPage>
                         ? '下载中 ${(_ameProgress! * 100).toStringAsFixed(0)}%'
                         : '解析入库中…',
                     style: TextStyle(
-                        fontSize: 11,
+                        fontSize: 12,
                         color: kGray,
                         fontFeatures: [FontFeature.tabularFigures()])),
                 const SizedBox(height: 8),
@@ -1290,7 +1394,7 @@ class _SettingsPageState extends State<SettingsPage>
                         ? '下载中 ${(_pyProgress! * 100).toStringAsFixed(0)}%'
                         : '解析中…',
                     style: TextStyle(
-                        fontSize: 11,
+                        fontSize: 12,
                         color: kGray,
                         fontFeatures: [FontFeature.tabularFigures()])),
                 const SizedBox(height: 8),
@@ -1341,7 +1445,7 @@ class _SettingsPageState extends State<SettingsPage>
                             ? '解析词典中…'
                             : '入库中…',
                     style: TextStyle(
-                        fontSize: 11,
+                        fontSize: 12,
                         color: kGray,
                         fontFeatures: [FontFeature.tabularFigures()])),
                 const SizedBox(height: 8),
@@ -1533,8 +1637,10 @@ class _SettingsPageState extends State<SettingsPage>
                       '仓库：github.com/whjwwo/novelai-client\n数据源致谢：ffdkj Danbooru 中英对照表（MIT）、amenorira danbooru-tags-data-zh 中文标签库、mozillazg pinyin-data 拼音数据、skywind3000 ECDICT 英汉词典、AgIzT NovelAI-Tag 法典（用户自行下载）、Danbooru、Gelbooru'),
                 ),
               ]),
-        ],
-      ),
+                  ],
+                ),
+        ),
+      ]),
     );
   }
 }

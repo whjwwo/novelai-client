@@ -21,12 +21,12 @@ import 'tags.dart';
 
 import 'theme.dart';
 
-Color _kBlue = AppColors.blue;
-Color _kBlueDark = AppColors.blueDeep;
-Color _kInk = AppColors.ink;
-Color _kGray = AppColors.ink2;
-Color _kBg = AppColors.bg;
-Color _kCard = AppColors.fillSolid;
+Color get _kBlue => AppColors.blue; // getter：随深浅色板切换，不快照
+Color get _kBlueDark => AppColors.blueDeep; // getter：随深浅色板切换，不快照
+Color get _kInk => AppColors.ink; // getter：随深浅色板切换，不快照
+Color get _kGray => AppColors.ink2; // getter：随深浅色板切换，不快照
+Color get _kBg => AppColors.bg; // getter：随深浅色板切换，不快照
+Color get _kCard => AppColors.fillSolid; // getter：随深浅色板切换，不快照
 
 
 /// 灵感图库图片：优先读离线缓存文件（双站目录分离，见
@@ -211,7 +211,7 @@ Widget _offlineCacheBanner() => Container(
       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
       decoration: BoxDecoration(
         color: _kCard,
-        borderRadius: BorderRadius.circular(12),
+        borderRadius: BorderRadius.circular(AppRadius.md),
       ),
       child: Row(children: [
         Icon(Icons.cloud_off_outlined, size: 15, color: _kGray),
@@ -257,7 +257,7 @@ class _BooruCard extends StatelessWidget {
           onLongPress: onLongPress,
           child: Stack(children: [
             ClipRRect(
-              borderRadius: BorderRadius.circular(14),
+              borderRadius: BorderRadius.circular(AppRadius.lg),
               child: AspectRatio(
                 aspectRatio: p.aspect.clamp(0.4, 2.2),
                 child: BooruImage(post: p, cacheWidth: 340),
@@ -266,13 +266,15 @@ class _BooruCard extends StatelessWidget {
             Positioned(
               top: 6,
               right: 6,
-              child: GestureDetector(
+              child: Pressable(
+                semanticLabel: '收藏切换',
+                tooltip: '收藏',
                 onTap: onToggleFavorite,
                 child: Container(
                   width: 30,
                   height: 30,
                   decoration: BoxDecoration(
-                    color: Colors.white.withOpacity(0.9),
+                    color: AppColors.capsule,
                     shape: BoxShape.circle,
                     boxShadow: const [
                       BoxShadow(
@@ -301,12 +303,12 @@ class _BooruCard extends StatelessWidget {
                     const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
                 decoration: BoxDecoration(
                   color: Colors.black.withOpacity(0.42),
-                  borderRadius: BorderRadius.circular(99),
+                  borderRadius: BorderRadius.circular(AppRadius.pill),
                 ),
                 child: Text(
                     '$ratingLabel${p.score > 0 ? ' · ★${p.score}' : ''}${p.width > 0 && p.height > 0 ? ' · ${p.width}×${p.height}' : ''}',
                     style: const TextStyle(
-                        fontSize: 10,
+                        fontSize: 10.5,
                         fontWeight: FontWeight.w600,
                         color: Colors.white)),
               ),
@@ -853,7 +855,7 @@ class _ExplorePageState extends State<ExplorePage> {
           '灵感图库', '$source 手动同步完成 云端新增=$added 待同步=${_pendingCount(source)}');
       _toast(added > 0 ? '同步完成，云端收藏新增 $added 张' : '同步完成，已是最新');
     } catch (e) {
-      _toast('同步失败：$e');
+      showErrorToast(context, '同步失败：$e', next: '检查网络后点同步重试');
     } finally {
       if (mounted) setState(() => _syncing = false);
     }
@@ -868,7 +870,7 @@ class _ExplorePageState extends State<ExplorePage> {
         userId: source == 'gelbooru' ? id : null,
       );
     } catch (e) {
-      _toast('登录验证失败，请检查账号与 API Key');
+      showErrorToast(context, '登录验证失败', next: '检查账号与 API Key 后重试');
       return false;
     }
     if (source == 'danbooru') {
@@ -910,7 +912,7 @@ class _ExplorePageState extends State<ExplorePage> {
   }
 
   Color _siteColor(String source) =>
-      source == 'danbooru' ? _kBlue : const Color(0xFF7A5AF8);
+      source == 'danbooru' ? _kBlue : AppColors.purple;
 
   Widget _avatar(String source, double size) {
     final logged = _loggedInFor(source);
@@ -932,7 +934,7 @@ class _ExplorePageState extends State<ExplorePage> {
               )
             : null,
         color: logged ? null : AppColors.fillSolid,
-        border: Border.all(color: Colors.white, width: 1.5),
+        border: Border.all(color: AppColors.cardSolid, width: 1.5),
         boxShadow: const [
           BoxShadow(
               color: Color(0x14000000), blurRadius: 6, offset: Offset(0, 2))
@@ -957,8 +959,8 @@ class _ExplorePageState extends State<ExplorePage> {
         height: 38,
         padding: const EdgeInsets.fromLTRB(4, 0, 10, 0),
         decoration: BoxDecoration(
-          color: Colors.white.withOpacity(0.92),
-          borderRadius: BorderRadius.circular(99),
+          color: AppColors.capsule,
+          borderRadius: BorderRadius.circular(AppRadius.pill),
           border: Border.all(color: AppColors.line),
           boxShadow: const [
             BoxShadow(
@@ -983,7 +985,7 @@ class _ExplorePageState extends State<ExplorePage> {
                       ? '收藏 ${_favCount(_source)} · ${_syncText(_source).split(' · ').first}'
                       : '点此登录',
                   style: TextStyle(
-                      fontSize: 10, color: _kGray, height: 1.1)),
+                      fontSize: 10.5, color: _kGray, height: 1.1)),
             ],
           ),
         ]),
@@ -1030,9 +1032,9 @@ class _ExplorePageState extends State<ExplorePage> {
                   constraints: BoxConstraints(
                       maxHeight: MediaQuery.of(context).size.height * 0.78),
                   decoration: BoxDecoration(
-                    color: Colors.white.withOpacity(0.97),
-                    borderRadius: BorderRadius.circular(28),
-                    border: Border.all(color: Colors.white),
+                    color: AppColors.frosted,
+                    borderRadius: BorderRadius.circular(AppRadius.panel),
+                    border: Border.all(color: AppColors.frostedBorder),
                     boxShadow: AppShadow.lg,
                   ),
                   child: SingleChildScrollView(
@@ -1048,7 +1050,9 @@ class _ExplorePageState extends State<ExplorePage> {
                                     fontWeight: FontWeight.w700,
                                     color: _kInk)),
                             const Spacer(),
-                            GestureDetector(
+                            Pressable(
+                              semanticLabel: '关闭',
+                              tooltip: '关闭',
                               onTap: () => Navigator.pop(dialogContext),
                               child: Container(
                                 width: 30,
@@ -1107,11 +1111,11 @@ class _ExplorePageState extends State<ExplorePage> {
                                     horizontal: 8, vertical: 3),
                                 decoration: BoxDecoration(
                                   color: _kBlue.withOpacity(0.10),
-                                  borderRadius: BorderRadius.circular(99),
+                                  borderRadius: BorderRadius.circular(AppRadius.pill),
                                 ),
                                 child: Text('已登录',
                                     style: TextStyle(
-                                        fontSize: 11,
+                                        fontSize: 12,
                                         fontWeight: FontWeight.w600,
                                         color: _kBlue)),
                               ),
@@ -1123,7 +1127,7 @@ class _ExplorePageState extends State<ExplorePage> {
                                   horizontal: 12, vertical: 10),
                               decoration: BoxDecoration(
                                 color: AppColors.fillSolid.withOpacity(0.6),
-                                borderRadius: BorderRadius.circular(14),
+                                borderRadius: BorderRadius.circular(AppRadius.lg),
                               ),
                               child: Row(children: [
                                 Icon(
@@ -1158,7 +1162,7 @@ class _ExplorePageState extends State<ExplorePage> {
                                       minimumSize: const Size.fromHeight(44),
                                       shape: RoundedRectangleBorder(
                                           borderRadius:
-                                              BorderRadius.circular(14))),
+                                              BorderRadius.circular(AppRadius.lg))),
                                   onPressed: () {
                                     Navigator.pop(dialogContext);
                                     setState(() {
@@ -1175,7 +1179,7 @@ class _ExplorePageState extends State<ExplorePage> {
                                     minimumSize: const Size(88, 44),
                                     shape: RoundedRectangleBorder(
                                         borderRadius:
-                                            BorderRadius.circular(14))),
+                                            BorderRadius.circular(AppRadius.lg))),
                                 onPressed: () async {
                                   final ok = await showDialog<bool>(
                                     context: dialogContext,
@@ -1224,7 +1228,7 @@ class _ExplorePageState extends State<ExplorePage> {
                                     ? '获取 Key：登录 danbooru.donmai.us → 头像菜单 Profile → API Key → 新建并复制。'
                                     : '获取 Key：登录 gelbooru.com → My Account → Options → API Access Credentials，User ID 与 Key 一起复制。',
                                 style: TextStyle(
-                                    fontSize: 11.5,
+                                    fontSize: 12,
                                     height: 1.5,
                                     color: _kGray)),
                             const SizedBox(height: 12),
@@ -1233,7 +1237,7 @@ class _ExplorePageState extends State<ExplorePage> {
                                   backgroundColor: _kBlue,
                                   minimumSize: const Size.fromHeight(46),
                                   shape: RoundedRectangleBorder(
-                                      borderRadius: BorderRadius.circular(14))),
+                                      borderRadius: BorderRadius.circular(AppRadius.lg))),
                               onPressed: busy
                                   ? null
                                   : () async {
@@ -1255,7 +1259,7 @@ class _ExplorePageState extends State<ExplorePage> {
                           ],
                           const SizedBox(height: 10),
                           Text('API Key 只保存在本机安全存储，界面仅显示尾 4 位，日志不记录。',
-                              style: TextStyle(fontSize: 11, color: _kGray)),
+                              style: TextStyle(fontSize: 12, color: _kGray)),
                         ]),
                   ),
                 ),
@@ -1282,7 +1286,7 @@ class _ExplorePageState extends State<ExplorePage> {
         contentPadding:
             const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
         border: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(14),
+          borderRadius: BorderRadius.circular(AppRadius.lg),
           borderSide: BorderSide.none,
         ),
         isDense: true,
@@ -1527,11 +1531,11 @@ class _ExplorePageState extends State<ExplorePage> {
                       const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
                   decoration: BoxDecoration(
                     color: _kBlue,
-                    borderRadius: BorderRadius.circular(99),
+                    borderRadius: BorderRadius.circular(AppRadius.pill),
                   ),
                   child: Text('${_favCount(_source)}',
                       style: const TextStyle(
-                          fontSize: 9.5,
+                          fontSize: 10.5,
                           fontWeight: FontWeight.w700,
                           color: Colors.white)),
                 ),
@@ -1577,6 +1581,7 @@ class _ExplorePageState extends State<ExplorePage> {
               hintText: _source == 'danbooru' ? '搜索 tag（免费账户最多 2 个）' : '搜索 tag（可多个，空格分隔）',
               prefixIcon: Icon(Icons.search, color: _kGray),
               suffixIcon: IconButton(
+                tooltip: '搜索',
                 icon: Icon(Icons.arrow_forward, color: _kBlue),
                 onPressed: () {
                   if (_source == 'danbooru') {
@@ -1592,7 +1597,7 @@ class _ExplorePageState extends State<ExplorePage> {
               contentPadding: const EdgeInsets.symmetric(horizontal: 12),
               constraints: const BoxConstraints.tightFor(height: 40),
               border: OutlineInputBorder(
-                borderRadius: BorderRadius.circular(12),
+                borderRadius: BorderRadius.circular(AppRadius.md),
                 borderSide: BorderSide.none,
               ),
               isDense: true,
@@ -1643,7 +1648,7 @@ class _ExplorePageState extends State<ExplorePage> {
             PopupMenuButton<String>(
               tooltip: '排序',
               shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(16)),
+                  borderRadius: BorderRadius.circular(AppRadius.xl)),
               onSelected: (v) {
                 setState(() => _sort = v);
                 _refresh();
@@ -1660,8 +1665,8 @@ class _ExplorePageState extends State<ExplorePage> {
                 decoration: BoxDecoration(
                   color: _sort == 'random'
                       ? _kBlue.withOpacity(0.10)
-                      : Colors.white,
-                  borderRadius: BorderRadius.circular(99),
+                      : AppColors.cardSolid,
+                  borderRadius: BorderRadius.circular(AppRadius.pill),
                   border: Border.all(
                       color: _sort == 'random'
                           ? _kBlue.withOpacity(0.30)
@@ -1701,8 +1706,8 @@ class _ExplorePageState extends State<ExplorePage> {
             child: Container(
               padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
               decoration: BoxDecoration(
-                color: Colors.white.withOpacity(0.85),
-                borderRadius: BorderRadius.circular(14),
+                color: AppColors.badge,
+                borderRadius: BorderRadius.circular(AppRadius.lg),
                 border: Border.all(color: AppColors.line),
               ),
               child: Row(children: [
@@ -1750,9 +1755,9 @@ class _ExplorePageState extends State<ExplorePage> {
             right: 16,
             child: Container(
             decoration: BoxDecoration(
-              color: const Color(0xE0FFFFFF),
-              borderRadius: BorderRadius.circular(14),
-              border: Border.all(color: const Color(0xA6FFFFFF)),
+              color: AppColors.capsule,
+              borderRadius: BorderRadius.circular(AppRadius.lg),
+              border: Border.all(color: AppColors.frostedBorder),
               boxShadow: const [
                 BoxShadow(
                     color: Color(0x0F000000),
@@ -1802,7 +1807,7 @@ class _ExplorePageState extends State<ExplorePage> {
                       const SizedBox(width: 8),
                       Text(categoryName(t.category),
                           style: TextStyle(
-                              fontSize: 10,
+                              fontSize: 10.5,
                               fontWeight: FontWeight.w700,
                               color: _kGray)),
                     ]),
@@ -1849,15 +1854,15 @@ class _ExplorePageState extends State<ExplorePage> {
             padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
             decoration: BoxDecoration(
               color: over
-                  ? const Color(0xFFFF9500).withOpacity(0.14)
+                  ? AppColors.orange.withOpacity(0.14)
                   : _kBlue.withOpacity(0.10),
-              borderRadius: BorderRadius.circular(99),
+              borderRadius: BorderRadius.circular(AppRadius.pill),
             ),
             child: Text(isDan ? '标签 $n/2' : '标签 $n 个',
                 style: TextStyle(
-                    fontSize: 11,
+                    fontSize: 12,
                     fontWeight: FontWeight.w700,
-                    color: over ? const Color(0xFFB25E00) : _kBlue)),
+                    color: over ? AppColors.warnText : _kBlue)),
           ),
           const SizedBox(width: 8),
           Expanded(
@@ -1865,7 +1870,7 @@ class _ExplorePageState extends State<ExplorePage> {
               isDan
                   ? '免费账户限 2 个标签，rating:/order: 不占名额，-tag 排除占名额'
                   : '可多标签组合，-tag 排除，rating:/sort: 元标签可用',
-              style: TextStyle(fontSize: 11, color: _kGray),
+              style: TextStyle(fontSize: 12, color: _kGray),
             ),
           ),
         ]),
@@ -1888,13 +1893,13 @@ class _ExplorePageState extends State<ExplorePage> {
                     color: _isMeta(t)
                         ? AppColors.fill
                         : _kBlue.withOpacity(0.10),
-                    borderRadius: BorderRadius.circular(99),
+                    borderRadius: BorderRadius.circular(AppRadius.pill),
                     border: Border.all(color: AppColors.line),
                   ),
                   child: Row(mainAxisSize: MainAxisSize.min, children: [
                     Text(t,
                         style: TextStyle(
-                            fontSize: 11.5,
+                            fontSize: 12,
                             fontWeight: FontWeight.w600,
                             color: _kInk)),
                     const SizedBox(width: 3),
@@ -1911,41 +1916,14 @@ class _ExplorePageState extends State<ExplorePage> {
 
   Widget _emptyState(IconData icon, String title, String sub,
       {String? action, VoidCallback? onAction}) {
-    return Center(
-      child: Padding(
-        padding: const EdgeInsets.all(32),
-        child: Column(mainAxisSize: MainAxisSize.min, children: [
-          Container(
-            width: 64,
-            height: 64,
-            decoration: const BoxDecoration(
-                color: Colors.white, shape: BoxShape.circle),
-            child: Icon(icon, size: 28, color: _kBlue),
-          ),
-          const SizedBox(height: 14),
-          Text(title,
-              style: TextStyle(
-                  fontSize: 16, fontWeight: FontWeight.w600, color: _kInk)),
-          const SizedBox(height: 6),
-          Text(sub,
-              textAlign: TextAlign.center,
-              style:
-                  TextStyle(fontSize: 12.5, color: _kGray, height: 1.6)),
-          if (action != null) ...[
-            const SizedBox(height: 16),
-            FilledButton(
-              style: FilledButton.styleFrom(
-                  backgroundColor: _kBlue,
-                  padding:
-                      const EdgeInsets.symmetric(horizontal: 22, vertical: 12),
-                  shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(99))),
-              onPressed: onAction,
-              child: Text(action),
-            ),
-          ],
-        ]),
-      ),
+    return AppEmptyState(
+      icon: icon,
+      title: title,
+      message: sub,
+      mascotAsset: 'assets/mascot/chibi_idle.webp',
+      mascotHeight: 120,
+      actionLabel: action,
+      onAction: onAction,
     );
   }
 
@@ -2014,12 +1992,12 @@ class _ExplorePageState extends State<ExplorePage> {
           ]),
           if (_loadingMore)
             Padding(
-              padding: const EdgeInsets.all(16),
+              padding: const EdgeInsets.all(AppSpace.edge),
               child: CircularProgressIndicator(color: _kBlue),
             )
           else if (_offlineCache && _offlineEnd && !_favOnly)
             Padding(
-              padding: const EdgeInsets.all(14),
+              padding: const EdgeInsets.all(AppSpace.cardPad),
               child: Text('已翻完离线缓存',
                   style: TextStyle(fontSize: 12, color: _kGray)),
             ),
@@ -2233,9 +2211,9 @@ class _ExplorePageState extends State<ExplorePage> {
     final idx = shown.indexWhere((e) => e.source == post.source && e.id == post.id);
     showModalBottomSheet<void>(
       context: context,
-      backgroundColor: Colors.white,
+      backgroundColor: AppColors.cardSolid,
       shape: const RoundedRectangleBorder(
-          borderRadius: BorderRadius.vertical(top: Radius.circular(22))),
+          borderRadius: BorderRadius.vertical(top: Radius.circular(AppRadius.sheet))),
       builder: (ctx) => SafeArea(
         child: Column(mainAxisSize: MainAxisSize.min, children: [
           const SizedBox(height: 10),
@@ -2244,7 +2222,7 @@ class _ExplorePageState extends State<ExplorePage> {
               height: 4,
               decoration: BoxDecoration(
                   color: AppColors.separator,
-                  borderRadius: BorderRadius.circular(99))),
+                  borderRadius: BorderRadius.circular(AppRadius.pill))),
           const SizedBox(height: 8),
           if (artists.isEmpty)
             ListTile(
@@ -2412,7 +2390,7 @@ class _BooruDetailPageState extends State<_BooruDetailPage> {
       await SaveExport.saveToGallery(tmp.path);
       _toast('已保存到相册');
     } catch (e) {
-      _toast('保存失败：$e');
+      showErrorToast(context, '保存失败：$e', next: '检查存储空间后重试');
     }
   }
 
@@ -2436,15 +2414,15 @@ class _BooruDetailPageState extends State<_BooruDetailPage> {
                 padding:
                     const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
                 decoration: BoxDecoration(
-                  color: (dan ? _kBlue : const Color(0xFF7D4FA6))
+                  color: (dan ? _kBlue : AppColors.purple)
                       .withOpacity(0.12),
-                  borderRadius: BorderRadius.circular(99),
+                  borderRadius: BorderRadius.circular(AppRadius.pill),
                 ),
                 child: Text(dan ? 'Danbooru' : 'Gelbooru',
                     style: TextStyle(
-                        fontSize: 11.5,
+                        fontSize: 12,
                         fontWeight: FontWeight.w600,
-                        color: dan ? _kBlueDark : const Color(0xFF7D4FA6))),
+                        color: dan ? _kBlueDark : AppColors.purple)),
               ),
               const SizedBox(width: 8),
               Text('#${p.id}',
@@ -2481,7 +2459,7 @@ class _BooruDetailPageState extends State<_BooruDetailPage> {
           PopupMenuButton<String>(
             icon: Icon(Icons.more_horiz, color: _kInk),
             shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(16)),
+                borderRadius: BorderRadius.circular(AppRadius.xl)),
             onSelected: (v) {
               final p = _post;
               if (v == 'open') _openOriginal(p);
@@ -2801,9 +2779,9 @@ class _DetailBodyState extends State<_DetailBody> {
     final p = widget.post;
     showModalBottomSheet<void>(
       context: context,
-      backgroundColor: Colors.white,
+      backgroundColor: AppColors.cardSolid,
       shape: const RoundedRectangleBorder(
-          borderRadius: BorderRadius.vertical(top: Radius.circular(22))),
+          borderRadius: BorderRadius.vertical(top: Radius.circular(AppRadius.sheet))),
       builder: (ctx) => SafeArea(
         child: Column(mainAxisSize: MainAxisSize.min, children: [
           const SizedBox(height: 10),
@@ -2812,7 +2790,7 @@ class _DetailBodyState extends State<_DetailBody> {
               height: 4,
               decoration: BoxDecoration(
                   color: AppColors.separator,
-                  borderRadius: BorderRadius.circular(99))),
+                  borderRadius: BorderRadius.circular(AppRadius.pill))),
           const SizedBox(height: 8),
           ListTile(
             leading: Icon(Icons.open_in_new, color: _kBlue),
@@ -2907,7 +2885,7 @@ class _DetailBodyState extends State<_DetailBody> {
             _zoomViewport = Size(w, h);
             return Center(
               child: ClipRRect(
-                borderRadius: BorderRadius.circular(20),
+                borderRadius: BorderRadius.circular(AppRadius.float),
                 child: Container(
                   width: w,
                   height: h,
@@ -2954,8 +2932,8 @@ class _DetailBodyState extends State<_DetailBody> {
                                 const EdgeInsets.symmetric(horizontal: 13),
                             alignment: Alignment.center,
                             decoration: BoxDecoration(
-                              color: const Color(0xD9FFFFFF),
-                              borderRadius: BorderRadius.circular(99),
+                              color: AppColors.badge,
+                              borderRadius: BorderRadius.circular(AppRadius.pill),
                               boxShadow: AppShadow.md,
                             ),
                             child: Text('还原',
@@ -2974,7 +2952,7 @@ class _DetailBodyState extends State<_DetailBody> {
         const SizedBox(height: 6),
         Center(
           child: Text('双击 / 捏合缩放 · 长按菜单 · 左右滑切换作品',
-              style: TextStyle(fontSize: 11, color: AppColors.ink3)),
+              style: TextStyle(fontSize: 12, color: AppColors.ink3)),
         ),
         const SizedBox(height: 12),
         // 信息区
@@ -3010,7 +2988,7 @@ class _DetailBodyState extends State<_DetailBody> {
           const SizedBox(width: 9),
           IconButton.filledTonal(
             style: IconButton.styleFrom(
-              backgroundColor: Colors.white,
+              backgroundColor: AppColors.cardSolid,
               foregroundColor: _kInk,
               minimumSize: const Size(46, 46),
               shape: RoundedRectangleBorder(
@@ -3052,7 +3030,7 @@ class _DetailBodyState extends State<_DetailBody> {
                 const SizedBox(width: 9),
                 IconButton.filledTonal(
                   style: IconButton.styleFrom(
-                    backgroundColor: Colors.white,
+                    backgroundColor: AppColors.cardSolid,
                     foregroundColor: _kInk,
                     minimumSize: const Size(46, 46),
                     shape: RoundedRectangleBorder(
@@ -3085,8 +3063,8 @@ class _DetailBodyState extends State<_DetailBody> {
         Container(
           padding: const EdgeInsets.fromLTRB(14, 13, 14, 4),
           decoration: BoxDecoration(
-            color: Colors.white,
-            borderRadius: BorderRadius.circular(18),
+            color: AppColors.cardSolid,
+            borderRadius: BorderRadius.circular(AppRadius.cardXl),
             border: Border.all(color: AppColors.line),
           ),
           child: Column(
@@ -3100,7 +3078,7 @@ class _DetailBodyState extends State<_DetailBody> {
                           color: _kInk)),
                   SizedBox(width: 8),
                   Text('点画师看全部作品 · 其他标签点按搜索',
-                      style: TextStyle(fontSize: 11, color: _kGray)),
+                      style: TextStyle(fontSize: 12, color: _kGray)),
                 ]),
                 const SizedBox(height: 10),
                 _group('角色', p.characterTags, AppColors.catCharacter),
@@ -3126,7 +3104,7 @@ class _DetailBodyState extends State<_DetailBody> {
               backgroundColor: _kBlue,
               minimumSize: const Size.fromHeight(50),
               shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(16))),
+                  borderRadius: BorderRadius.circular(AppRadius.xl))),
           // 自动跳主页由图库页 _usePrompt 处理（先 popUntil 回主页再填词），
           // 这里不能再 pop，否则关掉的是主页刚打开的提示词页。
           onPressed: () => widget.onUsePrompt(_assemble()),
@@ -3183,7 +3161,7 @@ class _DetailBodyState extends State<_DetailBody> {
         minimumSize: const Size.fromHeight(44),
         padding: const EdgeInsets.symmetric(horizontal: 6),
         shape:
-            RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+            RoundedRectangleBorder(borderRadius: BorderRadius.circular(AppRadius.lg)),
       ),
       onPressed: onTap,
       icon: Icon(icon, size: 17),
@@ -3195,26 +3173,27 @@ class _DetailBodyState extends State<_DetailBody> {
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 5),
       decoration: BoxDecoration(
-        color: Colors.white,
-        borderRadius: BorderRadius.circular(99),
+        color: AppColors.cardSolid,
+        borderRadius: BorderRadius.circular(AppRadius.pill),
         border: Border.all(color: AppColors.line),
       ),
       child: Row(mainAxisSize: MainAxisSize.min, children: [
         Icon(icon, size: 13, color: _kGray),
         const SizedBox(width: 4),
-        Text(text, style: TextStyle(fontSize: 11.5, color: _kInk)),
+        Text(text, style: TextStyle(fontSize: 12, color: _kInk)),
       ]),
     );
   }
 
   Widget _switchChip(String label, bool value, ValueChanged<bool> onChanged) {
-    return GestureDetector(
+    return Pressable(
+      semanticLabel: label,
       onTap: () => onChanged(!value),
       child: Container(
         padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
         decoration: BoxDecoration(
           color: value ? _kBlue.withOpacity(0.14) : _kCard,
-          borderRadius: BorderRadius.circular(16),
+          borderRadius: BorderRadius.circular(AppRadius.xl),
         ),
         child: Row(mainAxisSize: MainAxisSize.min, children: [
           Icon(value ? Icons.check_circle : Icons.circle_outlined,
@@ -3287,7 +3266,7 @@ class _DetailBodyState extends State<_DetailBody> {
                   fontSize: 13.5, fontWeight: FontWeight.w600, color: _kInk)),
           const SizedBox(width: 6),
           Text('${tags.length}',
-              style: TextStyle(fontSize: 11.5, color: _kGray)),
+              style: TextStyle(fontSize: 12, color: _kGray)),
         ]),
         const SizedBox(height: 8),
         Wrap(
@@ -3310,7 +3289,7 @@ class _DetailBodyState extends State<_DetailBody> {
                       const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
                   decoration: BoxDecoration(
                     color: color.withOpacity(0.07),
-                    borderRadius: BorderRadius.circular(12),
+                    borderRadius: BorderRadius.circular(AppRadius.md),
                     border: Border.all(color: color.withOpacity(0.16)),
                   ),
                   child: Text(
@@ -3644,13 +3623,13 @@ class _ArtistWorksPageState extends State<_ArtistWorksPage> {
   }
 
   Widget _header() {
-    final siteColor = _dan ? _kBlue : const Color(0xFF7D4FA6);
+    final siteColor = _dan ? _kBlue : AppColors.purple;
     return Container(
       margin: const EdgeInsets.fromLTRB(16, 4, 16, 10),
       padding: const EdgeInsets.fromLTRB(14, 13, 14, 13),
       decoration: BoxDecoration(
-        color: Colors.white,
-        borderRadius: BorderRadius.circular(18),
+        color: AppColors.cardSolid,
+        borderRadius: BorderRadius.circular(AppRadius.cardXl),
         border: Border.all(color: AppColors.line),
       ),
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
@@ -3707,7 +3686,7 @@ class _ArtistWorksPageState extends State<_ArtistWorksPage> {
                   backgroundColor: _tested > 0 ? _kGray : _kBlue,
                   minimumSize: const Size.fromHeight(44),
                   shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(14))),
+                      borderRadius: BorderRadius.circular(AppRadius.lg))),
               onPressed: widget.onTestArtist == null
                   ? null
                   : () => _testArtist(widget.artist, -1),
@@ -3720,11 +3699,11 @@ class _ArtistWorksPageState extends State<_ArtistWorksPage> {
           const SizedBox(width: 9),
           IconButton.filledTonal(
             style: IconButton.styleFrom(
-              backgroundColor: Colors.white,
+              backgroundColor: AppColors.cardSolid,
               foregroundColor: _kInk,
               minimumSize: const Size(44, 44),
               shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(14),
+                  borderRadius: BorderRadius.circular(AppRadius.lg),
                   side: BorderSide(color: AppColors.line)),
             ),
             tooltip: '加入画师托盘',
@@ -3743,11 +3722,11 @@ class _ArtistWorksPageState extends State<_ArtistWorksPage> {
       padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
       decoration: BoxDecoration(
         color: color.withOpacity(0.10),
-        borderRadius: BorderRadius.circular(99),
+        borderRadius: BorderRadius.circular(AppRadius.pill),
       ),
       child: Text(text,
           style: TextStyle(
-              fontSize: 11, fontWeight: FontWeight.w600, color: color)),
+              fontSize: 12, fontWeight: FontWeight.w600, color: color)),
     );
   }
 
@@ -3780,7 +3759,7 @@ class _ArtistWorksPageState extends State<_ArtistWorksPage> {
         PopupMenuButton<String>(
           tooltip: '排序',
           shape:
-              RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+              RoundedRectangleBorder(borderRadius: BorderRadius.circular(AppRadius.xl)),
           onSelected: (v) {
             setState(() => _sort = v);
             _refresh();
@@ -3794,8 +3773,8 @@ class _ArtistWorksPageState extends State<_ArtistWorksPage> {
             height: 34,
             padding: const EdgeInsets.symmetric(horizontal: 10),
             decoration: BoxDecoration(
-              color: Colors.white,
-              borderRadius: BorderRadius.circular(99),
+              color: AppColors.cardSolid,
+              borderRadius: BorderRadius.circular(AppRadius.pill),
               border: Border.all(color: AppColors.line),
             ),
             child: Row(mainAxisSize: MainAxisSize.min, children: [
@@ -3842,7 +3821,7 @@ class _ArtistWorksPageState extends State<_ArtistWorksPage> {
               style: FilledButton.styleFrom(
                   backgroundColor: _kBlue,
                   shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(99))),
+                      borderRadius: BorderRadius.circular(AppRadius.pill))),
               onPressed: _refresh,
               child: const Text('重试'),
             ),
@@ -3888,12 +3867,12 @@ class _ArtistWorksPageState extends State<_ArtistWorksPage> {
           ]),
           if (_loadingMore)
             Padding(
-              padding: EdgeInsets.all(16),
+              padding: EdgeInsets.all(AppSpace.edge),
               child: CircularProgressIndicator(color: _kBlue),
             )
           else if (_endReached && _posts.isNotEmpty)
             Padding(
-              padding: EdgeInsets.all(14),
+              padding: EdgeInsets.all(AppSpace.cardPad),
               child: Text('已加载全部作品',
                   style: TextStyle(fontSize: 12, color: _kGray)),
             ),
@@ -3941,7 +3920,7 @@ class _ArtistWorksPageState extends State<_ArtistWorksPage> {
                   fontSize: 17, fontWeight: FontWeight.w700)),
           Text(
               '${_dan ? 'Danbooru' : 'Gelbooru'} 画师作品${_tested > 0 ? ' · 已测 ×$_tested' : ''}',
-              style: TextStyle(fontSize: 11.5, color: _kGray)),
+              style: TextStyle(fontSize: 12, color: _kGray)),
         ]),
       ),
       body: Column(children: [

@@ -11,12 +11,12 @@ import 'theme.dart';
 
 // 与 main.dart 顶部常量同值，但用私有命名，避免 main.dart 同时
 // import 本文件时 kBlue 等名字冲突（与 drag_select.dart 的做法一致）。
-Color _kBlue = AppColors.blue;
-Color _kBlueDark = AppColors.blueDeep;
-Color _kBlueTint = AppColors.blueTint;
-Color _kInk = AppColors.ink;
-Color _kGray = AppColors.ink2;
-Color _kSeparator = AppColors.separator;
+Color get _kBlue => AppColors.blue; // getter：随深浅色板切换，不快照
+Color get _kBlueDark => AppColors.blueDeep; // getter：随深浅色板切换，不快照
+Color get _kBlueTint => AppColors.blueTint; // getter：随深浅色板切换，不快照
+Color get _kInk => AppColors.ink; // getter：随深浅色板切换，不快照
+Color get _kGray => AppColors.ink2; // getter：随深浅色板切换，不快照
+Color get _kSeparator => AppColors.separator; // getter：随深浅色板切换，不快照
 class NovelAiAccount {
   final String id;
   final String name;
@@ -323,9 +323,9 @@ class AccountSwitcher extends StatelessWidget {
       context: context,
       builder: (dialogContext) {
         return AlertDialog(
-          backgroundColor: Colors.white,
+          backgroundColor: AppColors.cardSolid,
           shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(20),
+            borderRadius: BorderRadius.circular(AppRadius.float),
           ),
           title: Text(
             '删除账号？',
@@ -350,7 +350,7 @@ class AccountSwitcher extends StatelessWidget {
                 backgroundColor: _kBlue,
                 foregroundColor: Colors.white,
                 shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(12),
+                  borderRadius: BorderRadius.circular(AppRadius.md),
                 ),
               ),
               child: const Text('删除'),
@@ -365,10 +365,10 @@ class AccountSwitcher extends StatelessWidget {
   Widget _addButton() {
     return Material(
       color: _kBlueTint,
-      borderRadius: BorderRadius.circular(14),
+      borderRadius: BorderRadius.circular(AppRadius.lg),
       child: InkWell(
         onTap: onAdd,
-        borderRadius: BorderRadius.circular(14),
+        borderRadius: BorderRadius.circular(AppRadius.lg),
         child: Padding(
           padding: EdgeInsets.symmetric(horizontal: 12, vertical: 6),
           child: Row(
@@ -468,12 +468,12 @@ class AccountSwitcher extends StatelessWidget {
                       const EdgeInsets.symmetric(horizontal: 9, vertical: 3),
                   decoration: BoxDecoration(
                     color: _kBlueTint,
-                    borderRadius: BorderRadius.circular(99),
+                    borderRadius: BorderRadius.circular(AppRadius.pill),
                   ),
                   child: Text(
                     '当前',
                     style: TextStyle(
-                      fontSize: 11,
+                      fontSize: 12,
                       fontWeight: FontWeight.w600,
                       color: _kBlueDark,
                     ),
@@ -528,9 +528,9 @@ class AccountSwitcher extends StatelessWidget {
           Container(
             padding: const EdgeInsets.all(5),
             decoration: BoxDecoration(
-              color: Colors.white.withOpacity(0.55),
-              borderRadius: BorderRadius.circular(18),
-              border: Border.all(color: Colors.white.withOpacity(0.70)),
+              color: AppColors.card,
+              borderRadius: BorderRadius.circular(AppRadius.cardXl),
+              border: Border.all(color: AppColors.frostedBorder),
             ),
             child: Column(
               mainAxisSize: MainAxisSize.min,

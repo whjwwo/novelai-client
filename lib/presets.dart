@@ -12,10 +12,10 @@ import 'codex.dart';
 import 'theme.dart';
 
 // 浅色苹果风配色，与 main.dart 一致；文件内自备，避免循环 import main.dart。
-Color _kBlue = AppColors.blue;
-Color _kInk = AppColors.ink;
-Color _kGray = AppColors.ink2;
-Color _kCard = AppColors.fillSolid;
+Color get _kBlue => AppColors.blue; // getter：随深浅色板切换，不快照
+Color get _kInk => AppColors.ink; // getter：随深浅色板切换，不快照
+Color get _kGray => AppColors.ink2; // getter：随深浅色板切换，不快照
+Color get _kCard => AppColors.fillSolid; // getter：随深浅色板切换，不快照
 /// 应用时不覆盖当前对应设置）。
 class PromptPreset {
   final String id;
@@ -344,6 +344,11 @@ class _PresetsPageState extends State<PresetsPage> {
     showTopToast(context, msg);
   }
 
+  void _snackError(String msg) {
+    if (!mounted) return;
+    showErrorToast(context, msg);
+  }
+
   /// 对话框关闭动画期间控制器仍被引用，延迟释放避免 used-after-dispose。
   void _disposeLater(List<TextEditingController> ctrls) {
     Future<void>.delayed(const Duration(milliseconds: 400), () {
@@ -357,7 +362,7 @@ class _PresetsPageState extends State<PresetsPage> {
     final ok = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(AppRadius.float)),
         title: Text(title,
             style: TextStyle(
                 color: _kInk, fontSize: 18, fontWeight: FontWeight.w700)),
@@ -378,7 +383,7 @@ class _PresetsPageState extends State<PresetsPage> {
           style: FilledButton.styleFrom(
             backgroundColor: _kBlue,
             shape:
-                RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                RoundedRectangleBorder(borderRadius: BorderRadius.circular(AppRadius.md)),
           ),
           onPressed: () => Navigator.of(ctx).pop(true),
           child: Text(confirmLabel),
@@ -400,10 +405,10 @@ class _PresetsPageState extends State<PresetsPage> {
         filled: true,
         fillColor: _kCard,
         border: OutlineInputBorder(
-            borderRadius: BorderRadius.circular(12),
+            borderRadius: BorderRadius.circular(AppRadius.md),
             borderSide: BorderSide.none),
         focusedBorder: OutlineInputBorder(
-            borderRadius: BorderRadius.circular(12),
+            borderRadius: BorderRadius.circular(AppRadius.md),
             borderSide: BorderSide(color: _kBlue, width: 1.5)),
       ),
     );
@@ -443,7 +448,7 @@ class _PresetsPageState extends State<PresetsPage> {
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setLocal) => AlertDialog(
           shape:
-              RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+              RoundedRectangleBorder(borderRadius: BorderRadius.circular(AppRadius.float)),
           title: Text('保存当前为预设',
               style: TextStyle(
                   color: _kInk, fontSize: 18, fontWeight: FontWeight.w700)),
@@ -506,7 +511,7 @@ class _PresetsPageState extends State<PresetsPage> {
     final ok = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(AppRadius.float)),
         title: Text('编辑预设',
             style: TextStyle(
                 color: _kInk, fontSize: 18, fontWeight: FontWeight.w700)),
@@ -595,16 +600,16 @@ class _PresetsPageState extends State<PresetsPage> {
       );
       _snack('已导出 ${_presets.length} 条预设，JSON 已复制到剪贴板');
     } catch (e) {
-      _snack('导出失败：$e');
+      _snackError('导出失败：$e，检查存储空间后重试');
     }
   }
 
   Future<void> _import() async {
     final choice = await showModalBottomSheet<String>(
       context: context,
-      backgroundColor: Colors.white,
+      backgroundColor: AppColors.cardSolid,
       shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(22)),
+        borderRadius: BorderRadius.vertical(top: Radius.circular(AppRadius.sheet)),
       ),
       builder: (ctx) => SafeArea(
         child: Column(
@@ -653,7 +658,7 @@ class _PresetsPageState extends State<PresetsPage> {
       if (path == null) return;
       await _mergeImport(await File(path).readAsString());
     } catch (e) {
-      _snack('导入失败：$e');
+      _snackError('导入失败：$e，确认文件是预设 JSON 后重试');
     }
   }
 
@@ -662,7 +667,7 @@ class _PresetsPageState extends State<PresetsPage> {
     final ok = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(AppRadius.float)),
         title: Text('粘贴 JSON 导入',
             style: TextStyle(
                 color: _kInk, fontSize: 18, fontWeight: FontWeight.w700)),
@@ -682,7 +687,7 @@ class _PresetsPageState extends State<PresetsPage> {
     try {
       incoming = PresetStore.parseList(jsonDecode(text));
     } catch (_) {
-      _snack('导入失败：JSON 格式不正确');
+      _snackError('导入失败：JSON 格式不正确，换一份预设文件再试');
       return;
     }
     if (incoming.isEmpty) {
@@ -721,8 +726,8 @@ class _PresetsPageState extends State<PresetsPage> {
           alignment: Alignment.center,
           padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
           decoration: BoxDecoration(
-            color: selected ? _kBlue : Colors.white,
-            borderRadius: BorderRadius.circular(999),
+            color: selected ? _kBlue : AppColors.cardSolid,
+            borderRadius: BorderRadius.circular(AppRadius.pill),
           ),
           child: Text(label,
               style: TextStyle(
@@ -739,12 +744,12 @@ class _PresetsPageState extends State<PresetsPage> {
       padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
       decoration: BoxDecoration(
         color: filled ? _kBlue.withValues(alpha: 0.12) : _kCard,
-        borderRadius: BorderRadius.circular(999),
+        borderRadius: BorderRadius.circular(AppRadius.pill),
       ),
       child: Text(text,
           style: TextStyle(
               color: filled ? _kBlue : _kGray,
-              fontSize: 11,
+              fontSize: 12,
               fontWeight: FontWeight.w600)),
     );
   }
@@ -753,10 +758,10 @@ class _PresetsPageState extends State<PresetsPage> {
     return Padding(
       padding: const EdgeInsets.fromLTRB(16, 0, 16, 10),
       child: Material(
-        color: Colors.white,
-        borderRadius: BorderRadius.circular(16),
+        color: AppColors.cardSolid,
+        borderRadius: BorderRadius.circular(AppRadius.xl),
         child: InkWell(
-          borderRadius: BorderRadius.circular(16),
+          borderRadius: BorderRadius.circular(AppRadius.xl),
           onTap: () => _apply(p),
           child: Padding(
             padding: const EdgeInsets.fromLTRB(16, 14, 8, 14),
@@ -816,10 +821,10 @@ class _PresetsPageState extends State<PresetsPage> {
     return Padding(
       padding: const EdgeInsets.fromLTRB(16, 0, 16, 10),
       child: Material(
-        color: Colors.white,
-        borderRadius: BorderRadius.circular(16),
+        color: AppColors.cardSolid,
+        borderRadius: BorderRadius.circular(AppRadius.xl),
         child: InkWell(
-          borderRadius: BorderRadius.circular(16),
+          borderRadius: BorderRadius.circular(AppRadius.xl),
           onTap: () => _applyCodex(e),
           child: Padding(
             padding: const EdgeInsets.fromLTRB(16, 14, 12, 14),
@@ -870,27 +875,12 @@ class _PresetsPageState extends State<PresetsPage> {
     }
     if (filtered.isEmpty && codexHits.isEmpty) {
       final searching = _query.trim().isNotEmpty || _category != null;
-      return Center(
-        child: Padding(
-          padding: const EdgeInsets.all(32),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Icon(
-                  searching
-                      ? Icons.search_off_outlined
-                      : Icons.bookmark_border_outlined,
-                  size: 44,
-                  color: _kGray),
-              const SizedBox(height: 12),
-              Text(
-                searching ? '没有匹配的预设' : '暂无预设\n点右上角 + 保存当前提示词',
-                textAlign: TextAlign.center,
-                style: TextStyle(color: _kGray, fontSize: 15, height: 1.5),
-              ),
-            ],
-          ),
-        ),
+      return AppEmptyState(
+        icon: searching
+            ? Icons.search_off_outlined
+            : Icons.bookmark_border_outlined,
+        title: searching ? '没有匹配的预设' : '暂无预设',
+        message: searching ? '换个关键词再搜搜。' : '点右上角 + 保存当前提示词。',
       );
     }
     return ListView(
@@ -948,9 +938,9 @@ class _PresetsPageState extends State<PresetsPage> {
           PopupMenuButton<String>(
             tooltip: '导入 / 导出',
             icon: Icon(Icons.more_horiz, color: _kBlue),
-            color: Colors.white,
+            color: AppColors.cardSolid,
             shape:
-                RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+                RoundedRectangleBorder(borderRadius: BorderRadius.circular(AppRadius.xl)),
             onSelected: (v) {
               if (v == 'import') _import();
               if (v == 'export') _export();
@@ -983,6 +973,7 @@ class _PresetsPageState extends State<PresetsPage> {
                 suffixIcon: _query.isEmpty
                     ? null
                     : IconButton(
+                        tooltip: '清除搜索',
                         icon: Icon(Icons.cancel, color: _kGray, size: 18),
                         onPressed: () {
                           _searchCtrl.clear();
@@ -990,13 +981,13 @@ class _PresetsPageState extends State<PresetsPage> {
                         },
                       ),
                 filled: true,
-                fillColor: Colors.white,
+                fillColor: AppColors.cardSolid,
                 contentPadding: const EdgeInsets.symmetric(vertical: 0),
                 border: OutlineInputBorder(
-                    borderRadius: BorderRadius.circular(12),
+                    borderRadius: BorderRadius.circular(AppRadius.md),
                     borderSide: BorderSide.none),
                 focusedBorder: OutlineInputBorder(
-                    borderRadius: BorderRadius.circular(12),
+                    borderRadius: BorderRadius.circular(AppRadius.md),
                     borderSide: BorderSide(color: _kBlue, width: 1.5)),
               ),
             ),

@@ -166,8 +166,7 @@ class _LogPageState extends State<LogPage> {
       ));
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(context)
-            .showSnackBar(SnackBar(content: Text('导出失败：$e')));
+        showErrorToast(context, '导出失败：$e', next: '检查存储空间后重试');
       }
     }
   }
@@ -247,15 +246,17 @@ class _LogPageState extends State<LogPage> {
                     () => setState(() => _errorsOnly = true)),
                 const Spacer(),
                 Text('不含 Token 原文',
-                    style: TextStyle(fontSize: 11.5, color: AppColors.ink2)),
+                    style: TextStyle(fontSize: 12, color: AppColors.ink2)),
               ],
             ),
           ),
           Expanded(
             child: list.isEmpty
-                ? Center(
-                    child: Text('暂无日志',
-                        style: TextStyle(color: AppColors.ink2)))
+                ? const AppEmptyState(
+                    icon: Icons.receipt_long_outlined,
+                    title: '暂无日志',
+                    message: '生成或查询后，记录会出现在这里。',
+                  )
                 : ListView.separated(
                     physics: const BouncingScrollPhysics(),
                     padding: const EdgeInsets.fromLTRB(16, 0, 16, 24),
@@ -277,11 +278,11 @@ class _LogPageState extends State<LogPage> {
                                   decoration: BoxDecoration(
                                     color: _levelColor(e.level)
                                         .withOpacity(0.12),
-                                    borderRadius: BorderRadius.circular(6),
+                                    borderRadius: BorderRadius.circular(AppRadius.xs),
                                   ),
                                   child: Text(e.level,
                                       style: TextStyle(
-                                          fontSize: 10,
+                                          fontSize: 10.5,
                                           fontWeight: FontWeight.w700,
                                           color: _levelColor(e.level))),
                                 ),
@@ -293,7 +294,7 @@ class _LogPageState extends State<LogPage> {
                                   '${e.time.second.toString().padLeft(2, '0')}'
                                   ' · ${e.tag}',
                                   style: TextStyle(
-                                      fontSize: 11, color: AppColors.ink2),
+                                      fontSize: 12, color: AppColors.ink2),
                                 ),
                               ],
                             ),
@@ -320,8 +321,8 @@ class _LogPageState extends State<LogPage> {
       child: Container(
         padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
         decoration: BoxDecoration(
-          color: selected ? AppColors.blueTint : Colors.white,
-          borderRadius: BorderRadius.circular(99),
+          color: selected ? AppColors.blueTint : AppColors.cardSolid,
+          borderRadius: BorderRadius.circular(AppRadius.pill),
           border: Border.all(
               color: selected
                   ? AppColors.blue.withOpacity(0.35)

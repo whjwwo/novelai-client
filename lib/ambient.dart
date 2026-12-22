@@ -3,6 +3,8 @@ import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
 
+import 'theme.dart';
+
 /// 界面感知图片：从主图提取克制的主色调，驱动氛围呼吸。
 /// 降采样到 24px 宽再取饱和度加权平均，本地计算几乎无开销；
 /// 结果压低饱和度、抬高明度，只留色温，不抢图片本身。
@@ -57,15 +59,34 @@ class AmbientTone {
     }
   }
 
-  /// 氛围罩色：色调与白混合，作背景呼吸层。
-  static Color wash(Color tone) =>
-      Color.lerp(Colors.white, tone, 0.55)!.withOpacity(0.52);
+  /// 深色下把浅色调压暗再混，避免氛围层变白块刺眼。
+  static Color _toneForMode(Color tone) {
+    if (!AppColors.isDark) return tone;
+    final hsl = HSLColor.fromColor(tone);
+    return hsl
+        .withSaturation(hsl.saturation.clamp(0.0, 0.38))
+        .withLightness(0.24)
+        .toColor();
+  }
 
-  /// 胶囊底色：白里透一点图片色温。
-  static Color capsule(Color tone) =>
-      Color.lerp(const Color(0xE0FFFFFF), tone.withOpacity(0.88), 0.16)!;
+  /// 氛围罩色：色调与底色混合，作背景呼吸层（深色走深灰蓝基底）。
+  static Color wash(Color tone) => Color.lerp(
+        AppColors.isDark ? AppColors.bg : Colors.white,
+        _toneForMode(tone),
+        0.55,
+      )!.withOpacity(0.52);
 
-  /// 操作台底色：比胶囊略深一档，仍保持浅色。
-  static Color dock(Color tone) =>
-      Color.lerp(const Color(0xE0FFFFFF), tone.withOpacity(0.90), 0.22)!;
+  /// 胶囊底色：底色里透一点图片色温（深色为深灰蓝胶囊）。
+  static Color capsule(Color tone) => Color.lerp(
+        AppColors.capsule,
+        _toneForMode(tone).withValues(alpha: 0.88),
+        0.16,
+      )!;
+
+  /// 操作台底色：比胶囊多透一档色温。
+  static Color dock(Color tone) => Color.lerp(
+        AppColors.capsule,
+        _toneForMode(tone).withValues(alpha: 0.90),
+        0.22,
+      )!;
 }

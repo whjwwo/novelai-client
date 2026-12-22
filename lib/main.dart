@@ -169,6 +169,17 @@ class _NovelAiAppState extends State<NovelAiApp> with WidgetsBindingObserver {
       title: '水苍玉',
       debugShowCheckedModeBanner: false,
       theme: buildAppTheme(brightness: brightness),
+      // 系统字体放大钳制：跟随放大但封顶 1.35，防胶囊/操作台溢出；
+      // 缩小封底 0.9 保可读（字号下限已抬升，见界面审计 P0-2）。
+      builder: (context, child) {
+        final mq = MediaQuery.of(context);
+        return MediaQuery(
+          data: mq.copyWith(
+              textScaler: mq.textScaler.clamp(
+                  minScaleFactor: 0.9, maxScaleFactor: 1.35)),
+          child: child!,
+        );
+      },
       home: const _SplashGate(),
     );
   }
@@ -394,9 +405,9 @@ class _ModelPickerPanelState extends State<_ModelPickerPanel> {
   Widget build(BuildContext context) {
     return Frosted(
       blur: 6,
-      color: const Color(0xF5FFFFFF),
+      color: AppColors.frosted,
       borderRadius: BorderRadius.circular(AppRadius.panel),
-      border: Border.all(color: const Color(0x8CFFFFFF), width: 0.5),
+      border: Border.all(color: AppColors.frostedBorder, width: 0.5),
       shadows: AppShadow.lg,
       child: Material(
         type: MaterialType.transparency,
@@ -476,7 +487,7 @@ class _ModelPickerPanelState extends State<_ModelPickerPanel> {
                 Text(m.note,
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
-                    style: TextStyle(fontSize: 11.5, color: AppColors.ink2)),
+                    style: TextStyle(fontSize: 12, color: AppColors.ink2)),
               ],
             ),
           ),
@@ -575,9 +586,9 @@ class _SizePickerPanelState extends State<_SizePickerPanel> {
   Widget build(BuildContext context) {
     return Frosted(
       blur: 6,
-      color: const Color(0xF5FFFFFF),
+      color: AppColors.frosted,
       borderRadius: BorderRadius.circular(AppRadius.panel),
-      border: Border.all(color: const Color(0x8CFFFFFF), width: 0.5),
+      border: Border.all(color: AppColors.frostedBorder, width: 0.5),
       shadows: AppShadow.lg,
       child: Material(
         type: MaterialType.transparency,
@@ -701,16 +712,16 @@ class _SizePickerPanelState extends State<_SizePickerPanel> {
               padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
               decoration: BoxDecoration(
                 color: AppColors.fill,
-                borderRadius: BorderRadius.circular(99),
+                borderRadius: BorderRadius.circular(AppRadius.pill),
               ),
               child: Text('当前图',
-                  style: TextStyle(fontSize: 9.5, color: AppColors.ink2)),
+                  style: TextStyle(fontSize: 10.5, color: AppColors.ink2)),
             ),
             const SizedBox(width: 5),
           ],
           Text(s.note,
               style: TextStyle(
-                  fontSize: 11,
+                  fontSize: 12,
                   color: s.inQuota ? AppColors.ink3 : AppColors.orange)),
           const SizedBox(width: 8),
           AnimatedScale(
@@ -793,16 +804,16 @@ class HighlightController extends TextEditingController {
         text: seg,
         style: TextStyle(
           color: isNegative
-              ? const Color(0xFFB5472A)
+              ? AppColors.rust
               : isWeight
                   ? kBlueDark
-                  : const Color(0xFF6B4FA1),
+                  : AppColors.purple,
           fontWeight: FontWeight.w600,
           backgroundColor: isNegative
-              ? const Color(0x2EE8836B)
+              ? AppColors.rust.withValues(alpha: 0.18)
               : isWeight
-                  ? const Color(0x2E0071E3)
-                  : const Color(0x2E8B6FC7),
+                  ? AppColors.blue.withValues(alpha: 0.18)
+                  : AppColors.purpleSoft.withValues(alpha: 0.18),
         ),
       ));
       last = m.end;
@@ -842,13 +853,13 @@ class HighlightController extends TextEditingController {
             text: t.substring(a - segStart, b - segStart),
             style: (sp.style ?? const TextStyle()).copyWith(
               backgroundColor: slot
-                  ? const Color(0x408B6FC7)
+                  ? AppColors.purpleSoft.withValues(alpha: 0.25)
                   : fixed
-                      ? const Color(0x38E86BA7)
+                      ? AppColors.pinkSoft.withValues(alpha: 0.22)
                       : null,
               decoration: (slot || fixed) ? TextDecoration.underline : null,
               decorationColor:
-                  slot ? const Color(0xFF8B6FC7) : const Color(0xFFE86BA7),
+                  slot ? AppColors.purpleSoft : AppColors.pinkSoft,
               decorationThickness: 2,
             ),
           ));
@@ -1349,7 +1360,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
       case UpdateCheckStatus.noApkYet:
         _toast('发现新版本 ${result.remoteTag}，安装包还在上传，稍后再试');
       case UpdateCheckStatus.failed:
-        _toast('检查更新失败，请确认网络后重试');
+        _toastError('检查更新失败，请确认网络后重试');
     }
   }
 
@@ -1421,7 +1432,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
       if (r == 'need_permission') {
         _toast('已打开安装权限设置，允许后回来在设置里点「检查更新」即可安装');
       } else if (r == 'error') {
-        _toast('调起安装失败，可到 GitHub Release 手动下载');
+        _toastError('调起安装失败，可到 GitHub Release 手动下载');
       }
     } catch (e) {
       if (!mounted) return;
@@ -1514,7 +1525,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
       if (!mounted || seq != _subSeq) return;
       if (AccountManager.instance.activeId != account.id) return;
       setState(() => _subError = msg);
-      _toast('账户状态查询失败：$msg');
+      _toastError('账户状态查询失败：$msg，检查网络或 Token 后重试');
     } finally {
       if (mounted && seq == _subSeq) {
         setState(() => _loadingSub = false);
@@ -1564,6 +1575,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     if (!mounted) return;
     AppLog.instance.warn('错误提示', msg);
     showTopToast(context, msg,
+        isError: true,
         actionLabel: onRetry == null ? null : '重试', onAction: onRetry);
   }
 
@@ -2030,7 +2042,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
         _toast('已取消自动超分，原图保留');
       } else {
         AppLog.instance.error('自动超分', '失败 $e（原图保留）');
-        _toast('自动超分失败，原图保留');
+        _toastError('自动超分失败，原图已保留，可在详情里手动超分');
       }
       return false;
     } finally {
@@ -2045,9 +2057,9 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     var count = 2;
     final picked = await showModalBottomSheet<int>(
       context: context,
-      backgroundColor: Colors.white,
+      backgroundColor: AppColors.cardSolid,
       shape: const RoundedRectangleBorder(
-          borderRadius: BorderRadius.vertical(top: Radius.circular(22))),
+          borderRadius: BorderRadius.vertical(top: Radius.circular(AppRadius.sheet))),
       builder: (context) => StatefulBuilder(
         builder: (context, setSheet) => SafeArea(
           child: Padding(
@@ -2065,13 +2077,13 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                     label: Text('$n 张'),
                     selected: count == n,
                     selectedColor: kBlue.withOpacity(0.10),
-                    backgroundColor: Colors.white,
+                    backgroundColor: AppColors.cardSolid,
                     side: BorderSide(
                         color: count == n
                             ? kBlue.withOpacity(0.30)
                             : AppColors.line),
                     shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(99)),
+                        borderRadius: BorderRadius.circular(AppRadius.pill)),
                     labelStyle: TextStyle(
                         fontSize: 12.5,
                         fontWeight:
@@ -2356,9 +2368,9 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                     child: Frosted(
                       blur: 8,
                       color: AmbientTone.capsule(tone),
-                      borderRadius: BorderRadius.circular(99),
+                      borderRadius: BorderRadius.circular(AppRadius.pill),
                       border: Border.all(
-                          color: const Color(0x8CFFFFFF), width: 0.5),
+                          color: AppColors.frostedBorder, width: 0.5),
                       shadows: _capsuleShadow,
                       child: Container(
                         height: 24,
@@ -2373,7 +2385,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                           const SizedBox(width: 5),
                           Text('$_width×$_height',
                               style: TextStyle(
-                                  fontSize: 11.5,
+                                  fontSize: 12,
                                   fontWeight: FontWeight.w600,
                                   color: AppColors.ink,
                                   fontFeatures: [
@@ -2396,9 +2408,9 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                   builder: (c, tone, _) => Frosted(
                     blur: 8,
                     color: AmbientTone.capsule(tone),
-                    borderRadius: BorderRadius.circular(99),
+                    borderRadius: BorderRadius.circular(AppRadius.pill),
                     border:
-                        Border.all(color: const Color(0x8CFFFFFF), width: 0.5),
+                        Border.all(color: AppColors.frostedBorder, width: 0.5),
                     shadows: _capsuleShadow,
                     child: Container(
                       height: 24,
@@ -2422,7 +2434,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                             const SizedBox(width: 4),
                             Text('$_seed',
                                 style: TextStyle(
-                                    fontSize: 11,
+                                    fontSize: 12,
                                     fontWeight: FontWeight.w600,
                                     color: _seedLocked ? kBlue : kGray,
                                     fontFeatures: const [
@@ -2435,7 +2447,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                           Text(
                               '${_currentImage!.width}×${_currentImage!.height}',
                               style: TextStyle(
-                                  fontSize: 11,
+                                  fontSize: 12,
                                   color: kGray,
                                   fontFeatures: [
                                     FontFeature.tabularFigures()
@@ -2496,8 +2508,8 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                     builder: (c, zoomed, _) => zoomed
                         ? Padding(
                             padding: const EdgeInsets.only(right: 10),
-                            child: GestureDetector(
-                              behavior: HitTestBehavior.opaque,
+                            child: Pressable(
+                              semanticLabel: '还原缩放',
                               onTap: () {
                                 AppLog.instance.info('沉浸', '点按还原钮复位缩放');
                                 _resetZoom();
@@ -2508,8 +2520,8 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                                     const EdgeInsets.symmetric(horizontal: 14),
                                 alignment: Alignment.center,
                                 decoration: BoxDecoration(
-                                  color: const Color(0xD9FFFFFF),
-                                  borderRadius: BorderRadius.circular(99),
+                                  color: AppColors.badge,
+                                  borderRadius: BorderRadius.circular(AppRadius.pill),
                                   boxShadow: AppShadow.md,
                                 ),
                                 child: Text('还原',
@@ -2522,15 +2534,16 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                           )
                         : const SizedBox.shrink(),
                   ),
-                  GestureDetector(
-                    behavior: HitTestBehavior.opaque,
+                  Pressable(
+                    semanticLabel: '退出沉浸模式',
+                    tooltip: '退出沉浸模式',
                     onTap: () => _exitImmersive('关闭钮'),
                     child: Container(
                       width: 38,
                       height: 38,
                       alignment: Alignment.center,
                       decoration: BoxDecoration(
-                        color: const Color(0xD9FFFFFF),
+                        color: AppColors.badge,
                         shape: BoxShape.circle,
                         boxShadow: AppShadow.md,
                       ),
@@ -2550,15 +2563,20 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
   ];
 
   Widget _capsule(
-      {required Widget child, VoidCallback? onTap, Key? key, Color? tint}) {
+      {required Widget child,
+      VoidCallback? onTap,
+      Key? key,
+      Color? tint,
+      String? label}) {
     return Pressable(
       key: key,
       onTap: onTap,
+      semanticLabel: label,
       child: Frosted(
         blur: 8,
-        color: tint ?? const Color(0xE0FFFFFF),
-        borderRadius: BorderRadius.circular(20),
-        border: Border.all(color: const Color(0x8CFFFFFF), width: 0.5),
+        color: tint ?? AppColors.capsule,
+        borderRadius: BorderRadius.circular(AppRadius.float),
+        border: Border.all(color: AppColors.frostedBorder, width: 0.5),
         shadows: _capsuleShadow,
         child: Container(
           height: 40,
@@ -2571,16 +2589,16 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
 
   Widget _badge(String text) {
     return Container(
-      height: 16,
+      height: 18,
       padding: const EdgeInsets.symmetric(horizontal: 6),
       decoration: BoxDecoration(
         color: kBlue.withOpacity(0.09),
-        borderRadius: BorderRadius.circular(99),
+        borderRadius: BorderRadius.circular(AppRadius.pill),
       ),
       child: Center(
         child: Text(text,
             style: TextStyle(
-                fontSize: 11,
+                fontSize: 12,
                 fontWeight: FontWeight.w600,
                 letterSpacing: 0.1,
                 color: AppColors.blueQuota,
@@ -2600,6 +2618,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
             child: _capsule(
               tint: capsuleTint,
               key: _modelCapsuleKey,
+              label: '选择模型，当前 ${_model.label}',
               onTap: _pickModel,
               child: Row(mainAxisSize: MainAxisSize.min, children: [
                 Text(_model.label,
@@ -2619,6 +2638,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
             Expanded(
               child: _capsule(
                 tint: capsuleTint,
+                label: 'V5 额度，点按查看账号',
                 onTap: _openAccount,
                 child: sub == null
                     ? Text('V5 —',
@@ -2659,9 +2679,9 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                             LinearProgressIndicator(
                               value: (sub.usagePercent / 100).clamp(0.02, 1),
                               minHeight: 2.5,
-                              backgroundColor: const Color(0x24787880),
+                              backgroundColor: AppColors.fill2,
                               color: AppColors.blueQuota,
-                              borderRadius: BorderRadius.circular(99),
+                              borderRadius: BorderRadius.circular(AppRadius.pill),
                             ),
                           ],
                         ),
@@ -2673,6 +2693,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
           Expanded(
             child: _capsule(
               tint: capsuleTint,
+              label: 'Anlas 余额，点按查看账号',
               onTap: _openAccount,
               child: Row(mainAxisSize: MainAxisSize.min, children: [
                 Icon(Icons.auto_awesome, size: 13, color: kBlue),
@@ -2704,11 +2725,13 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
           const SizedBox(width: 8),
           Pressable(
             onTap: _openSettings,
+            semanticLabel: '设置',
+            tooltip: '设置',
             child: Frosted(
               blur: 8,
               color: capsuleTint,
-              borderRadius: const BorderRadius.all(Radius.circular(20)),
-              border: Border.all(color: const Color(0x8CFFFFFF), width: 0.5),
+              borderRadius: const BorderRadius.all(Radius.circular(AppRadius.float)),
+              border: Border.all(color: AppColors.frostedBorder, width: 0.5),
               shadows: _capsuleShadow,
               child: SizedBox(
                 width: 40,
@@ -2748,7 +2771,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
           width: w,
           height: h,
           decoration: BoxDecoration(
-            borderRadius: BorderRadius.circular(20),
+            borderRadius: BorderRadius.circular(AppRadius.float),
             boxShadow: const [
               BoxShadow(
                   color: Color(0x24000000),
@@ -2758,7 +2781,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
           ),
           child: RepaintBoundary(
             child: ClipRRect(
-              borderRadius: BorderRadius.circular(20),
+              borderRadius: BorderRadius.circular(AppRadius.float),
               child: child,
             ),
           ),
@@ -2802,8 +2825,8 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
               child: Center(
                 child: Frosted(
                   blur: 8,
-                  color: const Color(0xF0FFFFFF),
-                  borderRadius: BorderRadius.circular(99),
+                  color: AppColors.frosted,
+                  borderRadius: BorderRadius.circular(AppRadius.pill),
                   shadows: AppShadow.md,
                   child: Padding(
                     padding: const EdgeInsets.fromLTRB(14, 8, 8, 8),
@@ -2838,7 +2861,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                           minHeight: 3,
                           backgroundColor: AppColors.fill,
                           color: kBlue,
-                          borderRadius: BorderRadius.circular(99),
+                          borderRadius: BorderRadius.circular(AppRadius.pill),
                         ),
                       ),
                       const SizedBox(width: 5),
@@ -2951,7 +2974,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
             builder: (c, aspect, child) =>
                 AspectRatio(aspectRatio: aspect, child: child),
             child: ClipRRect(
-              borderRadius: BorderRadius.circular(20),
+              borderRadius: BorderRadius.circular(AppRadius.float),
               child: Stack(fit: StackFit.expand, children: [
                 AnimatedContainer(
                   duration: const Duration(milliseconds: 600),
@@ -3003,8 +3026,8 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                 decoration: BoxDecoration(
                   color: img.favorite
                       ? kBlue.withOpacity(0.10)
-                      : Colors.white.withOpacity(0.65),
-                  borderRadius: BorderRadius.circular(99),
+                      : AppColors.card,
+                  borderRadius: BorderRadius.circular(AppRadius.pill),
                   border: Border.all(
                       color: img.favorite
                           ? kBlue.withOpacity(0.30)
@@ -3129,9 +3152,9 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                                 ? (_scrubbing ? kBlue : kInk)
                                 : ((i == start && start > 0) ||
                                         (i == end - 1 && end < _images.length))
-                                    ? const Color(0x471D1D1F)
-                                    : const Color(0x8C1D1D1F),
-                            borderRadius: BorderRadius.circular(99),
+                                    ? AppColors.ink.withValues(alpha: 0.28)
+                                    : AppColors.ink.withValues(alpha: 0.55),
+                            borderRadius: BorderRadius.circular(AppRadius.pill),
                             boxShadow: i == _current && _scrubbing
                                 ? [
                                     BoxShadow(
@@ -3167,14 +3190,14 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
               bottom: 38,
               child: Frosted(
                 blur: 8,
-                color: const Color(0xEBFFFFFF),
-                borderRadius: BorderRadius.circular(16),
+                color: AppColors.frosted,
+                borderRadius: BorderRadius.circular(AppRadius.xl),
                 shadows: AppShadow.md,
                 child: Padding(
                   padding: const EdgeInsets.fromLTRB(7, 7, 13, 7),
                   child: Row(mainAxisSize: MainAxisSize.min, children: [
                     ClipRRect(
-                      borderRadius: BorderRadius.circular(10),
+                      borderRadius: BorderRadius.circular(AppRadius.chip),
                       child: Image.file(File(_images[preview].path),
                           width: 42,
                           height: 52,
@@ -3190,7 +3213,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                             fontFeatures: [FontFeature.tabularFigures()])),
                     Text(' / ${_images.length}',
                         style: TextStyle(
-                            fontSize: 11,
+                            fontSize: 12,
                             color: kGray,
                             fontFeatures: [FontFeature.tabularFigures()])),
                   ]),
@@ -3227,7 +3250,10 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                     ? '图生图'
                     : '生成';
     final cancelMode = _settings.cancelMode;
-    return GestureDetector(
+    return Pressable(
+      semanticLabel: _generating
+          ? '生成中，点按取消'
+          : '$label，长按批量生成',
       onTap: () {
         if (_generating) {
           // 取消方式由设置决定：点按整钮 / 显示取消文字时点按取消；
@@ -3289,7 +3315,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                           horizontal: 9, vertical: 3),
                       decoration: BoxDecoration(
                         color: Colors.white.withOpacity(0.22),
-                        borderRadius: BorderRadius.circular(10),
+                        borderRadius: BorderRadius.circular(AppRadius.chip),
                       ),
                       child: const Text('取消',
                           style: TextStyle(color: Colors.white, fontSize: 13)),
@@ -3313,8 +3339,8 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                           : _genStep / _steps,
                   minHeight: 3,
                   backgroundColor: Colors.white.withOpacity(0.25),
-                  color: Colors.white,
-                  borderRadius: BorderRadius.circular(99),
+                  color: AppColors.cardSolid,
+                  borderRadius: BorderRadius.circular(AppRadius.pill),
                 ),
               ),
           ],
@@ -3332,7 +3358,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
       child: Frosted(
         blur: 8,
         color: AmbientTone.dock(tone),
-        borderRadius: BorderRadius.circular(20),
+        borderRadius: BorderRadius.circular(AppRadius.float),
         shadows: AppShadow.md,
         child: Container(
           padding: const EdgeInsets.fromLTRB(6, 6, 6, 6),
@@ -3391,8 +3417,9 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
 
   Widget _toolButton(IconData icon, String label, VoidCallback onTap,
       {bool active = false}) {
-    return GestureDetector(
+    return Pressable(
       onTap: onTap,
+      semanticLabel: label,
       child: Container(
         height: 40,
         decoration: BoxDecoration(
@@ -3408,7 +3435,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
                 style: TextStyle(
-                    fontSize: 11,
+                    fontSize: 12,
                     fontWeight: FontWeight.w600,
                     letterSpacing: 0.2,
                     color: active ? kBlue : kInk)),
@@ -3419,13 +3446,14 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
   }
 
   Widget _dockButton(IconData icon, String label, VoidCallback onTap) {
-    return GestureDetector(
+    return Pressable(
       onTap: onTap,
+      semanticLabel: label,
       child: Container(
         height: 46,
         decoration: BoxDecoration(
           color: AppColors.fill,
-          borderRadius: BorderRadius.circular(14),
+          borderRadius: BorderRadius.circular(AppRadius.lg),
         ),
         child: Column(
           mainAxisAlignment: MainAxisAlignment.center,
@@ -3445,21 +3473,36 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
   }
 
   Widget _funcOverlay() {
-    final items = <(IconData, String, VoidCallback)>[
+    // 按使用频次排序：越常用越靠下（近「更多」钮与拇指），
+    // 同频次保持原顺序；上次用过的标小蓝点。计数持久化在设置里。
+    final counts = _settings.funcMenuCounts;
+    final raw = <(String, IconData, String, VoidCallback)>[
       (
+        'precise',
         Icons.person_search_outlined,
         _activeRefCount > 0 ? '精确参考 ×$_activeRefCount' : '精确参考',
         _openPrecisePanel
       ),
-      (Icons.brush_outlined, '局部重绘', () => _openInpaint(_currentImage)),
-      (Icons.bookmark_outline, '提示词预设', _openPresets),
-      (Icons.auto_awesome_outlined, 'AI 助手', _openAiAssistant),
+      (
+        'inpaint',
+        Icons.brush_outlined,
+        '局部重绘',
+        () => _openInpaint(_currentImage)
+      ),
+      ('presets', Icons.bookmark_outline, '提示词预设', _openPresets),
+      ('assistant', Icons.auto_awesome_outlined, 'AI 助手', _openAiAssistant),
     ];
+    final order = List.generate(raw.length, (i) => i)
+      ..sort((a, b) {
+        final d = (counts[raw[a].$1] ?? 0).compareTo(counts[raw[b].$1] ?? 0);
+        return d != 0 ? d : a.compareTo(b);
+      });
+    final items = [for (final i in order) raw[i]];
     return Positioned.fill(
       child: GestureDetector(
         onTap: () => setState(() => _funcOpen = false),
         child: Container(
-          color: const Color(0x211D1D1F),
+          color: AppColors.scrim,
           child: SafeArea(
             child: Align(
               alignment: Alignment.bottomRight,
@@ -3485,15 +3528,20 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                         ),
                         child: Padding(
                           padding: const EdgeInsets.only(bottom: 8),
-                          child: GestureDetector(
+                          child: Pressable(
+                            semanticLabel: items[i].$3,
                             onTap: () {
                               setState(() => _funcOpen = false);
-                              items[i].$3();
+                              _settings.funcMenuCounts[items[i].$1] =
+                                  (counts[items[i].$1] ?? 0) + 1;
+                              _settings.funcMenuLast = items[i].$1;
+                              SettingsStore.instance.save();
+                              items[i].$4();
                             },
                             child: Frosted(
                               blur: 8,
-                              color: const Color(0xE6FFFFFF),
-                              borderRadius: BorderRadius.circular(99),
+                              color: AppColors.capsule,
+                              borderRadius: BorderRadius.circular(AppRadius.pill),
                               shadows: AppShadow.md,
                               child: Container(
                                 constraints:
@@ -3509,16 +3557,28 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                                           color: kBlue.withOpacity(0.11),
                                           shape: BoxShape.circle,
                                         ),
-                                        child: Icon(items[i].$1,
+                                        child: Icon(items[i].$2,
                                             size: 18, color: kBlue),
                                       ),
                                       const SizedBox(width: 9),
-                                      Text(items[i].$2,
+                                      Text(items[i].$3,
                                           style: TextStyle(
                                               fontSize: 13.5,
                                               fontWeight: FontWeight.w600,
                                               letterSpacing: -0.15,
                                               color: kInk)),
+                                      if (_settings.funcMenuLast ==
+                                          items[i].$1) ...[
+                                        const SizedBox(width: 7),
+                                        Container(
+                                          width: 7,
+                                          height: 7,
+                                          decoration: BoxDecoration(
+                                            color: kBlue,
+                                            shape: BoxShape.circle,
+                                          ),
+                                        ),
+                                      ],
                                     ]),
                               ),
                             ),
@@ -3538,9 +3598,9 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
   void _imageMenu(GenImage img) {
     showModalBottomSheet(
       context: context,
-      backgroundColor: Colors.white,
+      backgroundColor: AppColors.cardSolid,
       shape: const RoundedRectangleBorder(
-          borderRadius: BorderRadius.vertical(top: Radius.circular(22))),
+          borderRadius: BorderRadius.vertical(top: Radius.circular(AppRadius.sheet))),
       builder: (context) => SafeArea(
         child: Column(mainAxisSize: MainAxisSize.min, children: [
           ListTile(
@@ -3759,9 +3819,9 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
   Future<String?> _pickImagePath() async {
     final choice = await showModalBottomSheet<String>(
       context: context,
-      backgroundColor: Colors.white,
+      backgroundColor: AppColors.cardSolid,
       shape: const RoundedRectangleBorder(
-          borderRadius: BorderRadius.vertical(top: Radius.circular(22))),
+          borderRadius: BorderRadius.vertical(top: Radius.circular(AppRadius.sheet))),
       builder: (context) => SafeArea(
         child: Column(mainAxisSize: MainAxisSize.min, children: [
           ListTile(
@@ -3792,12 +3852,12 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
       return showModalBottomSheet<String>(
         context: context,
         isScrollControlled: true,
-        backgroundColor: Colors.white,
+        backgroundColor: AppColors.cardSolid,
         shape: const RoundedRectangleBorder(
-            borderRadius: BorderRadius.vertical(top: Radius.circular(22))),
+            borderRadius: BorderRadius.vertical(top: Radius.circular(AppRadius.sheet))),
         builder: (context) => SafeArea(
           child: Padding(
-            padding: const EdgeInsets.all(16),
+            padding: const EdgeInsets.all(AppSpace.edge),
             child: Column(mainAxisSize: MainAxisSize.min, children: [
               const Text('从画廊选择',
                   style: TextStyle(fontSize: 16, fontWeight: FontWeight.w600)),
@@ -3817,7 +3877,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                   return GestureDetector(
                     onTap: () => Navigator.pop(context, img.path),
                     child: ClipRRect(
-                      borderRadius: BorderRadius.circular(10),
+                      borderRadius: BorderRadius.circular(AppRadius.chip),
                       child: Image.file(File(img.path),
                           fit: BoxFit.cover, cacheWidth: 480),
                     ),
@@ -3872,7 +3932,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                     width: double.infinity,
                     decoration: BoxDecoration(
                       color: kCard,
-                      borderRadius: BorderRadius.circular(16),
+                      borderRadius: BorderRadius.circular(AppRadius.xl),
                     ),
                     child: cfg == null
                         ? Column(
@@ -3886,7 +3946,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                             ],
                           )
                         : ClipRRect(
-                            borderRadius: BorderRadius.circular(16),
+                            borderRadius: BorderRadius.circular(AppRadius.xl),
                             child: Image.file(File(cfg.path),
                                 fit: BoxFit.cover, cacheWidth: 720),
                           ),
@@ -3914,7 +3974,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                               color: (cfg.strength - v).abs() < 0.01
                                   ? kBlue.withOpacity(0.14)
                                   : kCard,
-                              borderRadius: BorderRadius.circular(14),
+                              borderRadius: BorderRadius.circular(AppRadius.lg),
                             ),
                             child: Text(label,
                                 style: const TextStyle(fontSize: 12.5)),
@@ -4002,10 +4062,10 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                             horizontal: 7, vertical: 2),
                         decoration: BoxDecoration(
                           color: kCard,
-                          borderRadius: BorderRadius.circular(99),
+                          borderRadius: BorderRadius.circular(AppRadius.pill),
                         ),
                         child: Text(isV5 ? 'V5 · 上限 8 张' : 'V4.5 · 上限 4 张',
-                            style: TextStyle(color: kGray, fontSize: 11)),
+                            style: TextStyle(color: kGray, fontSize: 12)),
                       ),
                       const Spacer(),
                       Container(
@@ -4013,7 +4073,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                             horizontal: 8, vertical: 3),
                         decoration: BoxDecoration(
                           color: kBlue.withOpacity(0.10),
-                          borderRadius: BorderRadius.circular(99),
+                          borderRadius: BorderRadius.circular(AppRadius.pill),
                         ),
                         child: Text('−${_activeRefCount * 5} Anlas/张',
                             style: TextStyle(
@@ -4051,7 +4111,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                                 height: 46,
                                 decoration: BoxDecoration(
                                   color: kBlue.withOpacity(0.05),
-                                  borderRadius: BorderRadius.circular(14),
+                                  borderRadius: BorderRadius.circular(AppRadius.lg),
                                   border: Border.all(
                                       color: kBlue.withOpacity(0.30), width: 1),
                                 ),
@@ -4078,7 +4138,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                           backgroundColor: kBlue,
                           minimumSize: const Size.fromHeight(48),
                           shape: RoundedRectangleBorder(
-                              borderRadius: BorderRadius.circular(14))),
+                              borderRadius: BorderRadius.circular(AppRadius.lg))),
                       onPressed: () {
                         setState(() {});
                         Navigator.pop(context);
@@ -4109,7 +4169,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
           padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
           decoration: BoxDecoration(
             color: kBlue.withOpacity(0.10),
-            borderRadius: BorderRadius.circular(99),
+            borderRadius: BorderRadius.circular(AppRadius.pill),
           ),
           child: Text(text,
               style: TextStyle(
@@ -4157,13 +4217,13 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
       padding: const EdgeInsets.fromLTRB(14, 14, 14, 10),
       decoration: BoxDecoration(
         color: kCard,
-        borderRadius: BorderRadius.circular(16),
+        borderRadius: BorderRadius.circular(AppRadius.xl),
       ),
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
         // 头行：缩略图 + 编号/状态 + 小开关 + 删除
         Row(children: [
           ClipRRect(
-            borderRadius: BorderRadius.circular(10),
+            borderRadius: BorderRadius.circular(AppRadius.chip),
             child: Image.file(File(r.path),
                 width: 44, height: 56, fit: BoxFit.cover, cacheWidth: 132),
           ),
@@ -4195,8 +4255,8 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
             child: Container(
               width: 32,
               height: 32,
-              decoration: const BoxDecoration(
-                color: Colors.white,
+              decoration: BoxDecoration(
+                color: AppColors.cardSolid,
                 shape: BoxShape.circle,
               ),
               child: Icon(Icons.delete_outline, color: kGray, size: 17),
@@ -4219,8 +4279,8 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                   decoration: BoxDecoration(
                     color: r.type == types[t].$1
                         ? kBlue.withOpacity(0.12)
-                        : Colors.white,
-                    borderRadius: BorderRadius.circular(99),
+                        : AppColors.cardSolid,
+                    borderRadius: BorderRadius.circular(AppRadius.pill),
                     border: Border.all(
                       color: r.type == types[t].$1
                           ? kBlue.withOpacity(0.45)
@@ -4273,8 +4333,8 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
           Container(
             margin: const EdgeInsets.only(bottom: 4),
             decoration: BoxDecoration(
-              color: Colors.white,
-              borderRadius: BorderRadius.circular(12),
+              color: AppColors.cardSolid,
+              borderRadius: BorderRadius.circular(AppRadius.md),
             ),
             child: SettingSwitchRow(
               compact: true,
@@ -4439,9 +4499,9 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
             constraints: const BoxConstraints(maxWidth: 320),
             child: Frosted(
               blur: 6,
-              color: const Color(0xF7FFFFFF),
+              color: AppColors.frosted,
               borderRadius: BorderRadius.circular(AppRadius.panel),
-              border: Border.all(color: const Color(0x8CFFFFFF), width: 0.5),
+              border: Border.all(color: AppColors.frostedBorder, width: 0.5),
               shadows: AppShadow.lg,
               child: Material(
                 type: MaterialType.transparency,
@@ -4456,7 +4516,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                         padding: const EdgeInsets.symmetric(horizontal: 12),
                         decoration: BoxDecoration(
                           color: AppColors.fill,
-                          borderRadius: BorderRadius.circular(99),
+                          borderRadius: BorderRadius.circular(AppRadius.pill),
                         ),
                         child: Row(mainAxisSize: MainAxisSize.min, children: [
                           Icon(icon, size: 15, color: AppColors.ink2),
@@ -4489,7 +4549,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                             color: _seedLocked
                                 ? AppColors.blue.withOpacity(0.10)
                                 : AppColors.fill,
-                            borderRadius: BorderRadius.circular(99),
+                            borderRadius: BorderRadius.circular(AppRadius.pill),
                           ),
                           child: Row(mainAxisSize: MainAxisSize.min, children: [
                             Icon(
@@ -4503,7 +4563,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                             const SizedBox(width: 3),
                             Text(_seedLocked ? '已锁定' : '未锁定',
                                 style: TextStyle(
-                                    fontSize: 11,
+                                    fontSize: 12,
                                     fontWeight: FontWeight.w600,
                                     color: _seedLocked
                                         ? AppColors.blue
@@ -4547,11 +4607,11 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                           contentPadding: const EdgeInsets.symmetric(
                               horizontal: 14, vertical: 13),
                           border: OutlineInputBorder(
-                            borderRadius: BorderRadius.circular(14),
+                            borderRadius: BorderRadius.circular(AppRadius.lg),
                             borderSide: BorderSide.none,
                           ),
                           focusedBorder: OutlineInputBorder(
-                            borderRadius: BorderRadius.circular(14),
+                            borderRadius: BorderRadius.circular(AppRadius.lg),
                             borderSide: BorderSide(
                                 color: AppColors.blue.withOpacity(0.55),
                                 width: 1.2),
@@ -4588,7 +4648,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                               color: valid
                                   ? AppColors.blue
                                   : AppColors.ink3.withOpacity(0.45),
-                              borderRadius: BorderRadius.circular(99),
+                              borderRadius: BorderRadius.circular(AppRadius.pill),
                             ),
                             alignment: Alignment.center,
                             child: const Text('确定',
@@ -4647,7 +4707,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     );
     if (ok == true) {
       if (tokenC.text.trim().isEmpty) {
-        _toast('Token 不能为空');
+        _toastError('Token 不能为空，粘贴官网生成的 Persistent API Token 再添加');
         return;
       }
       await AccountManager.instance.add(
@@ -4704,9 +4764,9 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                     ),
                     child: Frosted(
                       blur: 6,
-                      color: const Color(0xF2FFFFFF),
-                      borderRadius: BorderRadius.circular(28),
-                      border: Border.all(color: const Color(0xA6FFFFFF)),
+                      color: AppColors.frosted,
+                      borderRadius: BorderRadius.circular(AppRadius.panel),
+                      border: Border.all(color: AppColors.frostedBorder),
                       shadows: const [
                         BoxShadow(
                             color: Color(0x2E000000),
@@ -4741,9 +4801,9 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                                           : 'Token ${active.masked} · ${sub != null && sub.active ? '订阅有效' : '订阅状态未知'}',
                                       maxLines: 1,
                                       overflow: TextOverflow.ellipsis,
-                                      style: const TextStyle(
-                                          color: Color(0xFF5F5F66),
-                                          fontSize: 11.5,
+                                      style: TextStyle(
+                                          color: AppColors.ink2,
+                                          fontSize: 12,
                                           height: 1.45)),
                                 ])),
                             const SizedBox(width: 8),
@@ -4753,6 +4813,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                                     fixedSize: const Size(34, 34),
                                     minimumSize: const Size(34, 34),
                                     padding: EdgeInsets.zero),
+                                tooltip: '刷新订阅状态',
                                 onPressed: () => _refreshAllSubs(),
                                 icon: Icon(Icons.refresh,
                                     size: 17, color: kGray)),
@@ -4820,13 +4881,13 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                                       decoration: BoxDecoration(
                                         color: _subError != null
                                             ? AppColors.red.withOpacity(0.07)
-                                            : const Color(0xA8FFFFFF),
-                                        borderRadius: BorderRadius.circular(20),
+                                            : AppColors.card,
+                                        borderRadius: BorderRadius.circular(AppRadius.float),
                                         border: Border.all(
                                             color: _subError != null
                                                 ? AppColors.red
                                                     .withOpacity(0.25)
-                                                : const Color(0xBFFFFFFF)),
+                                                : AppColors.frostedBorder),
                                       ),
                                       child: _loadingSub
                                           ? Row(children: [
@@ -4868,10 +4929,10 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                                       padding: const EdgeInsets.symmetric(
                                           horizontal: 16, vertical: 14),
                                       decoration: BoxDecoration(
-                                        color: const Color(0xA8FFFFFF),
-                                        borderRadius: BorderRadius.circular(20),
+                                        color: AppColors.card,
+                                        borderRadius: BorderRadius.circular(AppRadius.float),
                                         border: Border.all(
-                                            color: const Color(0xBFFFFFFF)),
+                                            color: AppColors.frostedBorder),
                                         boxShadow: const [
                                           BoxShadow(
                                               color: Color(0x0D000000),
@@ -4900,7 +4961,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                                                       ])),
                                               Text('Anlas 余额',
                                                   style: TextStyle(
-                                                      fontSize: 11.5,
+                                                      fontSize: 12,
                                                       color: kGray)),
                                             ]),
                                       ]),
@@ -4929,14 +4990,14 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                                                   : '额度恢复信息暂不可用',
                                               style: TextStyle(
                                                   color: kGray,
-                                                  fontSize: 11.5,
+                                                  fontSize: 12,
                                                   height: 1.55),
                                             ),
                                             Text(
                                               '${_quotaFullText(sub)} · 额外额度不自动恢复',
                                               style: TextStyle(
                                                   color: kGray,
-                                                  fontSize: 11.5,
+                                                  fontSize: 12,
                                                   height: 1.55),
                                             ),
                                             const SizedBox(height: 6),
@@ -4951,7 +5012,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                                               '额度内 $quotaImgs 张 + Anlas 约 $anlasImgs 张（${_model.label} · $_width×$_height · $_steps 步$refNote）',
                                               style: TextStyle(
                                                   color: kGray,
-                                                  fontSize: 11.5,
+                                                  fontSize: 12,
                                                   height: 1.55),
                                             ),
                                             Text(
@@ -4972,7 +5033,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                                         child: Text(
                                           '上次查询 ${_subUpdatedAt!.hour.toString().padLeft(2, '0')}:${_subUpdatedAt!.minute.toString().padLeft(2, '0')}:${_subUpdatedAt!.second.toString().padLeft(2, '0')}${_loadingSub ? ' · 刷新中…' : ''}',
                                           style: TextStyle(
-                                              color: kGray, fontSize: 11),
+                                              color: kGray, fontSize: 12),
                                         ),
                                       ),
                                     ],
@@ -5045,9 +5106,9 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
       LinearProgressIndicator(
         value: (percent / 100).clamp(0, 1),
         minHeight: 8,
-        backgroundColor: const Color(0x29787880),
+        backgroundColor: AppColors.fill2,
         color: kBlue,
-        borderRadius: BorderRadius.circular(99),
+        borderRadius: BorderRadius.circular(AppRadius.pill),
       ),
     ]);
   }
@@ -5075,12 +5136,12 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
         child: Padding(
           padding: const EdgeInsets.fromLTRB(12, 60, 12, 12),
           child: ClipRRect(
-            borderRadius: BorderRadius.circular(28),
+            borderRadius: BorderRadius.circular(AppRadius.panel),
             child: Container(
               decoration: BoxDecoration(
-                color: Colors.white.withOpacity(0.97),
-                borderRadius: BorderRadius.circular(28),
-                border: Border.all(color: Colors.white.withOpacity(0.62)),
+                color: AppColors.frosted,
+                borderRadius: BorderRadius.circular(AppRadius.panel),
+                border: Border.all(color: AppColors.frostedBorder),
                 boxShadow: [
                   BoxShadow(
                     color: Colors.black.withOpacity(0.06),
@@ -5463,7 +5524,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
         padding: const EdgeInsets.fromLTRB(8, 0, 9, 0),
         decoration: BoxDecoration(
           color: on ? color.withOpacity(0.14) : AppColors.fill,
-          borderRadius: BorderRadius.circular(99),
+          borderRadius: BorderRadius.circular(AppRadius.pill),
           border: Border.all(
               color: on ? color.withOpacity(0.45) : Colors.transparent,
               width: 0.5),
@@ -5473,7 +5534,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
           const SizedBox(width: 4),
           Text(label,
               style: TextStyle(
-                  fontSize: 11.5,
+                  fontSize: 12,
                   fontWeight: FontWeight.w600,
                   color: on ? color : AppColors.ink2)),
           const SizedBox(width: 4),
@@ -5546,14 +5607,14 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     final result = await showDialog<String>(
       context: context,
       builder: (ctx) => Dialog(
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(28)),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(AppRadius.panel)),
         insetPadding: const EdgeInsets.symmetric(horizontal: 36),
         child: Padding(
           padding: const EdgeInsets.fromLTRB(18, 16, 18, 14),
           child: Column(mainAxisSize: MainAxisSize.min, children: [
             Row(children: [
-              const Icon(Icons.push_pin_rounded,
-                  size: 16, color: Color(0xFFD64F8C)),
+              Icon(Icons.push_pin_rounded,
+                  size: 16, color: AppColors.pink),
               const SizedBox(width: 5),
               const Text('固定标签',
                   style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700)),
@@ -5584,12 +5645,12 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                 contentPadding:
                     const EdgeInsets.symmetric(horizontal: 13, vertical: 11),
                 border: OutlineInputBorder(
-                    borderRadius: BorderRadius.circular(14),
+                    borderRadius: BorderRadius.circular(AppRadius.lg),
                     borderSide: BorderSide.none),
                 focusedBorder: OutlineInputBorder(
-                    borderRadius: BorderRadius.circular(14),
+                    borderRadius: BorderRadius.circular(AppRadius.lg),
                     borderSide:
-                        const BorderSide(color: Color(0xFFD64F8C), width: 1)),
+                        BorderSide(color: AppColors.pink, width: 1)),
               ),
               onSubmitted: (v) => Navigator.pop(ctx, v.trim()),
             ),
@@ -5597,14 +5658,14 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
             Align(
               alignment: Alignment.centerLeft,
               child: Text('图库填入/预设不会覆盖固定段；关闭框选模式仍生效',
-                  style: TextStyle(fontSize: 11, color: kGray)),
+                  style: TextStyle(fontSize: 12, color: kGray)),
             ),
             const SizedBox(height: 14),
             Row(children: [
               TextButton(
                 onPressed: () => Navigator.pop(ctx, '__unfix__'),
                 style: TextButton.styleFrom(
-                    foregroundColor: const Color(0xFFD64F8C),
+                    foregroundColor: AppColors.pink,
                     padding: const EdgeInsets.symmetric(horizontal: 8)),
                 child: const Text('取消固定'),
               ),
@@ -5620,7 +5681,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                 style: FilledButton.styleFrom(
                   backgroundColor: kBlue,
                   shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(99)),
+                      borderRadius: BorderRadius.circular(AppRadius.pill)),
                   padding:
                       const EdgeInsets.symmetric(horizontal: 22, vertical: 10),
                 ),
@@ -5662,7 +5723,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
         context: context,
         builder: (ctx) => AlertDialog(
           shape:
-              RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+              RoundedRectangleBorder(borderRadius: BorderRadius.circular(AppRadius.float)),
           title: const Text('这个画师测过啦'),
           content: Text('$artist 已生成过 $tested 次，重复测试会消耗额度。\n还要填入替换位再测吗？'),
           actions: [
@@ -5724,9 +5785,9 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     showModalBottomSheet<void>(
       context: ctx,
       isScrollControlled: true,
-      backgroundColor: Colors.white,
+      backgroundColor: AppColors.cardSolid,
       shape: const RoundedRectangleBorder(
-          borderRadius: BorderRadius.vertical(top: Radius.circular(22))),
+          borderRadius: BorderRadius.vertical(top: Radius.circular(AppRadius.sheet))),
       builder: (sheetCtx) => SafeArea(
         child: ConstrainedBox(
           constraints: BoxConstraints(
@@ -5745,6 +5806,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                     style: TextStyle(fontSize: 12, color: kGray)),
                 const Spacer(),
                 IconButton(
+                    tooltip: '关闭',
                     onPressed: () => Navigator.pop(sheetCtx),
                     icon: Icon(Icons.close, color: kGray)),
               ]),
@@ -5771,8 +5833,8 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                               overflow: TextOverflow.ellipsis,
                               style: TextStyle(fontSize: 13.5, color: kInk))),
                       Text('已测 ×${rows[i].value}',
-                          style: const TextStyle(
-                              fontSize: 12, color: Color(0xFFB25E00))),
+                          style: TextStyle(
+                              fontSize: 12, color: AppColors.warnText)),
                     ]),
                   ),
                 ),
@@ -5796,8 +5858,8 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                 BoxConstraints(maxHeight: MediaQuery.sizeOf(ctx).height * 0.72),
             margin: const EdgeInsets.fromLTRB(10, 0, 10, 10),
             decoration: BoxDecoration(
-              color: const Color(0xF7FFFFFF),
-              borderRadius: BorderRadius.circular(28),
+              color: AppColors.frosted,
+              borderRadius: BorderRadius.circular(AppRadius.panel),
               boxShadow: AppShadow.sheet,
             ),
             child: Column(mainAxisSize: MainAxisSize.min, children: [
@@ -5827,6 +5889,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                       child: const Text('清空'),
                     ),
                   IconButton(
+                    tooltip: '关闭',
                     onPressed: () => Navigator.pop(ctx),
                     icon: Icon(Icons.close, color: kGray),
                   ),
@@ -5882,12 +5945,12 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                             _applyArtist(it.name);
                           },
                           child: Container(
-                            padding: const EdgeInsets.all(8),
+                            padding: const EdgeInsets.all(AppSpace.gap),
                             decoration: BoxDecoration(
                               color: active
                                   ? kBlue.withOpacity(0.08)
                                   : AppColors.fill,
-                              borderRadius: BorderRadius.circular(16),
+                              borderRadius: BorderRadius.circular(AppRadius.xl),
                               border: Border.all(
                                   color: active
                                       ? kBlue.withOpacity(0.35)
@@ -5895,7 +5958,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                             ),
                             child: Row(children: [
                               ClipRRect(
-                                borderRadius: BorderRadius.circular(10),
+                                borderRadius: BorderRadius.circular(AppRadius.chip),
                                 child: it.previewUrl.isEmpty
                                     ? Container(
                                         width: 46,
@@ -5932,9 +5995,9 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                                       Text(
                                           '${it.source == 'danbooru' ? 'Danbooru' : 'Gelbooru'}${it.postId > 0 ? ' · #${it.postId}' : ''}${active ? ' · 当前测试中' : ''}${_testedCountOf(it.name) > 0 ? ' · 已测 ×${_testedCountOf(it.name)}' : ''}',
                                           style: TextStyle(
-                                              fontSize: 11.5,
+                                              fontSize: 12,
                                               color: _testedCountOf(it.name) > 0
-                                                  ? const Color(0xFFB25E00)
+                                                  ? AppColors.warnText
                                                   : kGray)),
                                     ]),
                               ),
@@ -6049,7 +6112,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
       _toast(meta.isEmpty ? '已导入图片（无元数据）' : '已导入并解析 NovelAI 元数据');
       return true;
     } catch (e) {
-      _toast('导入失败：$e');
+      _toastError('导入失败：$e，换一张带元数据的图再试');
       return false;
     }
   }
@@ -6198,10 +6261,10 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
       _CharEditor e, void Function(void Function()) setSheet) {
     const pts = [0.25, 0.5, 0.75];
     return Container(
-      padding: const EdgeInsets.all(14),
+      padding: const EdgeInsets.all(AppSpace.cardPad),
       decoration: BoxDecoration(
-        color: const Color(0xD9F5F5F7),
-        borderRadius: BorderRadius.circular(14),
+        color: AppColors.fillSolid,
+        borderRadius: BorderRadius.circular(AppRadius.lg),
       ),
       child: Column(children: [
         const Text('点选角色在画面中的位置（多角色时生效）', style: TextStyle(fontSize: 12.5)),
@@ -6227,9 +6290,9 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                         decoration: BoxDecoration(
                           color: (e.x == x && e.y == y)
                               ? kBlue.withOpacity(0.85)
-                              : Colors.white,
-                          borderRadius: BorderRadius.circular(12),
-                          border: Border.all(color: const Color(0x22000000)),
+                              : AppColors.cardSolid,
+                          borderRadius: BorderRadius.circular(AppRadius.md),
+                          border: Border.all(color: AppColors.separator),
                         ),
                         child: Icon(Icons.person,
                             color:
@@ -6578,9 +6641,9 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
               padding: EdgeInsets.only(bottom: keyboard),
               child: Container(
                 height: sheetHeight,
-                decoration: const BoxDecoration(
-                  color: Color(0xF2FFFFFF),
-                  borderRadius: BorderRadius.vertical(top: Radius.circular(22)),
+                decoration: BoxDecoration(
+                  color: AppColors.frosted,
+                  borderRadius: BorderRadius.vertical(top: Radius.circular(AppRadius.sheet)),
                   boxShadow: AppShadow.sheet,
                 ),
                 child: Stack(
@@ -6593,7 +6656,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                           height: 4,
                           decoration: BoxDecoration(
                             color: Colors.black.withOpacity(0.18),
-                            borderRadius: BorderRadius.circular(99),
+                            borderRadius: BorderRadius.circular(AppRadius.pill),
                           ),
                         ),
                         Padding(
@@ -6616,11 +6679,13 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                                 floatHidden &&
                                 img != null)
                               IconButton(
+                                tooltip: '显示悬浮预览',
                                 onPressed: () =>
                                     setSheet(() => floatHidden = false),
                                 icon: Icon(Icons.image_outlined, color: kBlue),
                               ),
                             IconButton(
+                              tooltip: '关闭',
                               onPressed: () => Navigator.pop(context),
                               icon: Icon(Icons.close, color: kGray),
                             ),
@@ -6641,7 +6706,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                                             icon: Icons.push_pin_outlined,
                                             label: '固定标签',
                                             on: _fixedMode,
-                                            color: const Color(0xFFD64F8C),
+                                            color: AppColors.pink,
                                             onTap: () => setSheet(() {
                                               _fixedMode = !_fixedMode;
                                               completionArmed = false;
@@ -6661,7 +6726,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                                             icon: Icons.palette_outlined,
                                             label: '画师测试',
                                             on: _artistTestMode,
-                                            color: const Color(0xFF6B4FA1),
+                                            color: AppColors.purple,
                                             onTap: () => setSheet(() {
                                               _artistTestMode =
                                                   !_artistTestMode;
@@ -6689,7 +6754,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                                                           overflow: TextOverflow
                                                               .ellipsis,
                                                           style: const TextStyle(
-                                                              fontSize: 11,
+                                                              fontSize: 12,
                                                               color: Color(
                                                                   0xFF6B4FA1))),
                                                     ),
@@ -6722,9 +6787,9 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                                                         alignment:
                                                             Alignment.center,
                                                         decoration:
-                                                            const BoxDecoration(
+                                                            BoxDecoration(
                                                           color:
-                                                              Color(0x1F6B4FA1),
+                                                              AppColors.purple.withValues(alpha: 0.12),
                                                           shape:
                                                               BoxShape.circle,
                                                         ),
@@ -6757,7 +6822,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                                                   alignment: Alignment.center,
                                                   decoration: BoxDecoration(
                                                     color:
-                                                        const Color(0x1FE86BA7),
+                                                        AppColors.pinkSoft.withValues(alpha: 0.12),
                                                     borderRadius:
                                                         BorderRadius.circular(
                                                             99),
@@ -6990,9 +7055,9 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                                                         vertical: 11),
                                                 decoration: BoxDecoration(
                                                   color:
-                                                      const Color(0xD9F5F5F7),
+                                                      AppColors.fillSolid,
                                                   borderRadius:
-                                                      BorderRadius.circular(14),
+                                                      BorderRadius.circular(AppRadius.lg),
                                                 ),
                                                 child: TextField(
                                                   controller: controller,
@@ -7123,25 +7188,25 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                                           padding: const EdgeInsets.fromLTRB(
                                               12, 7, 6, 7),
                                           decoration: BoxDecoration(
-                                            color: const Color(0xFFFFF3E8),
+                                            color: AppColors.warnBg,
                                             borderRadius:
-                                                BorderRadius.circular(12),
+                                                BorderRadius.circular(AppRadius.md),
                                             border: Border.all(
-                                                color: const Color(0x33E8836B)),
+                                                color: AppColors.rust.withValues(alpha: 0.2)),
                                           ),
                                           child: Row(children: [
-                                            const Icon(
+                                            Icon(
                                                 Icons.warning_amber_rounded,
                                                 size: 16,
-                                                color: Color(0xFFB5472A)),
+                                                color: AppColors.rust),
                                             const SizedBox(width: 7),
                                             Expanded(
                                               child: Text(
                                                 '画师名可能粘连：${findGluedArtists(controller.text).map((n) => 'artist:$n').join('、')} 名字后需空格，否则可能出鬼图',
-                                                style: const TextStyle(
-                                                    fontSize: 11.5,
+                                                style: TextStyle(
+                                                    fontSize: 12,
                                                     height: 1.35,
-                                                    color: Color(0xFF8A3B22)),
+                                                    color: AppColors.rust),
                                               ),
                                             ),
                                             TextButton(
@@ -7188,11 +7253,11 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                                           padding: const EdgeInsets.fromLTRB(
                                               6, 2, 6, 5),
                                           decoration: BoxDecoration(
-                                            color: const Color(0xE0FFFFFF),
+                                            color: AppColors.capsule,
                                             borderRadius:
-                                                BorderRadius.circular(14),
+                                                BorderRadius.circular(AppRadius.lg),
                                             border: Border.all(
-                                                color: const Color(0xA6FFFFFF)),
+                                                color: AppColors.frostedBorder),
                                             boxShadow: const [
                                               BoxShadow(
                                                   color: Color(0x0A000000),
@@ -7339,7 +7404,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                                                                                 _settings.showCnName &&
                                                                                 t.cn.isNotEmpty) ...[
                                                                               const SizedBox(width: 8),
-                                                                              Expanded(child: Text(t.cn, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 11.5, color: kGray))),
+                                                                              Expanded(child: Text(t.cn, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 12, color: kGray))),
                                                                             ] else
                                                                               const Spacer(),
                                                                             if (_settings.showHeat)
@@ -7349,8 +7414,8 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                                                                                 isPicked)
                                                                               Container(
                                                                                 padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                                                                                decoration: BoxDecoration(color: AppColors.fill, borderRadius: BorderRadius.circular(99)),
-                                                                                child: Text(isWritten ? '已写' : '已选', style: TextStyle(fontSize: 10, fontWeight: FontWeight.w700, color: kGray)),
+                                                                                decoration: BoxDecoration(color: AppColors.fill, borderRadius: BorderRadius.circular(AppRadius.pill)),
+                                                                                child: Text(isWritten ? '已写' : '已选', style: TextStyle(fontSize: 10.5, fontWeight: FontWeight.w700, color: kGray)),
                                                                               ),
                                                                           ]),
                                                                       if (!isCompactTag(
@@ -7368,7 +7433,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                                                                               maxLines: 2,
                                                                               overflow: TextOverflow.visible,
                                                                               softWrap: true,
-                                                                              style: TextStyle(fontSize: 11.5, height: 1.15, color: kGray)),
+                                                                              style: TextStyle(fontSize: 12, height: 1.15, color: kGray)),
                                                                         ),
                                                                     ],
                                                                   ),
@@ -7468,9 +7533,9 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                                 ? media.size.width * 0.62
                                 : (showCompletionLayer ? 62 : 76),
                             decoration: BoxDecoration(
-                              borderRadius: BorderRadius.circular(14),
+                              borderRadius: BorderRadius.circular(AppRadius.lg),
                               border: Border.all(
-                                  color: Colors.white.withOpacity(0.85),
+                                  color: AppColors.frostedBorder,
                                   width: 1.5),
                               boxShadow: const [
                                 BoxShadow(
@@ -7480,7 +7545,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                               ],
                             ),
                             child: ClipRRect(
-                              borderRadius: BorderRadius.circular(14),
+                              borderRadius: BorderRadius.circular(AppRadius.lg),
                               child: Stack(children: [
                                 Opacity(
                                   opacity: showCompletionLayer ? 0.8 : 1,
@@ -7532,7 +7597,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                                       right: 0,
                                       bottom: 0,
                                       child: Container(
-                                        color: const Color(0xD9FFFFFF),
+                                        color: AppColors.badge,
                                         padding: const EdgeInsets.fromLTRB(
                                             7, 4, 7, 5),
                                         child: Column(
@@ -7545,7 +7610,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                                                 maxLines: 1,
                                                 overflow: TextOverflow.ellipsis,
                                                 style: TextStyle(
-                                                    fontSize: 9.5,
+                                                    fontSize: 10.5,
                                                     fontWeight: FontWeight.w600,
                                                     color: kInk,
                                                     fontFeatures: [
@@ -7562,7 +7627,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                                                 backgroundColor: AppColors.fill,
                                                 color: kBlue,
                                                 borderRadius:
-                                                    BorderRadius.circular(99),
+                                                    BorderRadius.circular(AppRadius.pill),
                                               ),
                                             ]),
                                       ),
@@ -7671,7 +7736,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
             const SizedBox(height: 8),
             Text('最近使用',
                 style: TextStyle(
-                    color: kGray, fontSize: 11, fontWeight: FontWeight.w600)),
+                    color: kGray, fontSize: 12, fontWeight: FontWeight.w600)),
             const SizedBox(height: 6),
             Wrap(
               spacing: 6,
@@ -7680,13 +7745,13 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                 for (final t in recent)
                   InkWell(
                     onTap: () => onPickRecent(t),
-                    borderRadius: BorderRadius.circular(99),
+                    borderRadius: BorderRadius.circular(AppRadius.pill),
                     child: Container(
                       padding: const EdgeInsets.symmetric(
                           horizontal: 10, vertical: 5),
                       decoration: BoxDecoration(
                         color: AppColors.fill,
-                        borderRadius: BorderRadius.circular(99),
+                        borderRadius: BorderRadius.circular(AppRadius.pill),
                       ),
                       child: Text(t,
                           style: TextStyle(color: kInk, fontSize: 12.5)),
@@ -7735,7 +7800,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
         borderRadius: BorderRadius.circular(11),
       ),
       child:
-          Text(text, style: TextStyle(fontSize: 11, color: kGray, height: 1.5)),
+          Text(text, style: TextStyle(fontSize: 12, color: kGray, height: 1.5)),
     );
   }
 
@@ -7763,7 +7828,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
           padding: const EdgeInsets.symmetric(horizontal: 6),
           decoration: BoxDecoration(
             color: active ? kBlue.withOpacity(0.10) : AppColors.fill,
-            borderRadius: BorderRadius.circular(10),
+            borderRadius: BorderRadius.circular(AppRadius.chip),
             border: Border.all(
                 color: active ? kBlue.withOpacity(0.45) : Colors.transparent,
                 width: 1),
@@ -7797,7 +7862,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
             padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
             decoration: BoxDecoration(
               color: kBlue.withOpacity(0.10),
-              borderRadius: BorderRadius.circular(99),
+              borderRadius: BorderRadius.circular(AppRadius.pill),
             ),
             child: Text(value, style: valueStyle),
           ),
@@ -7876,7 +7941,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
           Padding(
             padding: EdgeInsets.only(top: 5),
             child: Text('V4.5 官方无 Light 档，只有 Standard',
-                style: TextStyle(fontSize: 11, color: kGray)),
+                style: TextStyle(fontSize: 12, color: kGray)),
           ),
         _presetPreview(effectiveQuality(_model.id, _quality) == 'off'
             ? '不添加官方正面质量词'
@@ -7903,7 +7968,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
           Padding(
             padding: EdgeInsets.only(top: 5),
             child: Text('V4.5 Curated 官方无兽人聚焦档',
-                style: TextStyle(fontSize: 11, color: kGray)),
+                style: TextStyle(fontSize: 12, color: kGray)),
           ),
         _presetPreview(effectiveUcPreset(_model.id, _ucPreset) == 'none'
             ? '不添加官方负面预设，只用你的负面文本'
@@ -7911,14 +7976,14 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
         Padding(
           padding: EdgeInsets.only(top: 6),
           child: Text('预设只在生成时拼接，不改写你的提示词、负面与固定标签；选择会被记忆。',
-              style: TextStyle(fontSize: 11, color: kGray, height: 1.45)),
+              style: TextStyle(fontSize: 12, color: kGray, height: 1.45)),
         ),
         const SizedBox(height: 16),
         Container(
           padding: const EdgeInsets.fromLTRB(14, 6, 8, 6),
           decoration: BoxDecoration(
             color: AppColors.fill,
-            borderRadius: BorderRadius.circular(14),
+            borderRadius: BorderRadius.circular(AppRadius.lg),
           ),
           child: Row(children: [
             Text('种子', style: labelStyle),

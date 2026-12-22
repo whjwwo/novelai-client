@@ -52,7 +52,7 @@ class _CompareViewState extends State<CompareView> {
             onHorizontalDragStart: (d) => _update(d.localPosition, w),
             onHorizontalDragUpdate: (d) => _update(d.localPosition, w),
             child: ClipRRect(
-              borderRadius: BorderRadius.circular(18),
+              borderRadius: BorderRadius.circular(AppRadius.cardXl),
               child: Stack(
                 fit: StackFit.expand,
                 children: [
@@ -118,7 +118,7 @@ class _CompareViewState extends State<CompareView> {
                           height: 38,
                           child: Container(
                             decoration: BoxDecoration(
-                              color: Colors.white,
+                              color: AppColors.cardSolid,
                               shape: BoxShape.circle,
                               boxShadow: AppShadow.md,
                             ),
@@ -161,13 +161,13 @@ class _CompareBadge extends StatelessWidget {
       padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
       decoration: BoxDecoration(
         color: const Color(0x8C1D1D1F),
-        borderRadius: BorderRadius.circular(99),
+        borderRadius: BorderRadius.circular(AppRadius.pill),
       ),
       child: Text(
         text,
         style: const TextStyle(
           color: Colors.white,
-          fontSize: 11.5,
+          fontSize: 12,
           fontWeight: FontWeight.w600,
         ),
       ),
@@ -208,7 +208,7 @@ class ComparePage extends StatelessWidget {
                   width: 44,
                   height: 44,
                   decoration: BoxDecoration(
-                    color: Colors.white.withOpacity(0.9),
+                    color: AppColors.capsule,
                     shape: BoxShape.circle,
                     boxShadow: AppShadow.sm,
                   ),

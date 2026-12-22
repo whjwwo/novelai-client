@@ -208,7 +208,7 @@ class _GalleryPageState extends State<GalleryPage> {
       }),
       child: Container(
         decoration: BoxDecoration(
-          borderRadius: BorderRadius.circular(16),
+          borderRadius: BorderRadius.circular(AppRadius.xl),
           border: (_selecting && selected)
               ? Border.all(color: kBlue, width: 2.5)
               : null,
@@ -220,7 +220,7 @@ class _GalleryPageState extends State<GalleryPage> {
           ],
         ),
         child: ClipRRect(
-          borderRadius: BorderRadius.circular(14),
+          borderRadius: BorderRadius.circular(AppRadius.lg),
           child: AspectRatio(
             aspectRatio: aspect,
             child: Stack(children: [
@@ -252,8 +252,11 @@ class _GalleryPageState extends State<GalleryPage> {
                           blue: true),
                       const SizedBox(height: 5),
                     ],
-                    _cardBadge(
-                        '${img.ratioLabel} · ${img.width}×${img.height}'),
+                    // 徽章同屏最多 2 枚（功能角标+尺寸）；多选时藏尺寸，
+                    // 只留勾选圈+功能角标，其余信息进详情看。
+                    if (!_selecting)
+                      _cardBadge(
+                          '${img.ratioLabel} · ${img.width}×${img.height}'),
                   ],
                 ),
               ),
@@ -265,7 +268,7 @@ class _GalleryPageState extends State<GalleryPage> {
                     width: 26,
                     height: 26,
                     decoration: BoxDecoration(
-                      color: selected ? kBlue : Colors.white.withOpacity(0.85),
+                      color: selected ? kBlue : AppColors.badge,
                       shape: BoxShape.circle,
                     ),
                     child: Icon(Icons.check,
@@ -275,7 +278,9 @@ class _GalleryPageState extends State<GalleryPage> {
               Positioned(
                 top: 8,
                 right: 8,
-                child: GestureDetector(
+                child: Pressable(
+                  semanticLabel: img.favorite ? '取消收藏' : '收藏',
+                  tooltip: img.favorite ? '取消收藏' : '收藏',
                   onTap: () {
                     setState(() => img.favorite = !img.favorite);
                     widget.onChanged();
@@ -284,7 +289,7 @@ class _GalleryPageState extends State<GalleryPage> {
                     width: 38,
                     height: 38,
                     decoration: BoxDecoration(
-                      color: Colors.white.withOpacity(0.85),
+                      color: AppColors.badge,
                       shape: BoxShape.circle,
                       boxShadow: AppShadow.sm,
                     ),
@@ -307,8 +312,8 @@ class _GalleryPageState extends State<GalleryPage> {
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
       decoration: BoxDecoration(
-        color: Colors.white.withOpacity(0.85),
-        borderRadius: BorderRadius.circular(99),
+        color: AppColors.badge,
+        borderRadius: BorderRadius.circular(AppRadius.pill),
       ),
       child: Text(
         text,
@@ -323,13 +328,14 @@ class _GalleryPageState extends State<GalleryPage> {
   /// 原型三枚下拉胶囊：白底、圆角 99、右侧 chevron；选中非默认时蓝 tint+蓝描边。
   Widget _filterPill(String label, bool active, VoidCallback onTap) {
     return Expanded(
-      child: GestureDetector(
+      child: Pressable(
+        semanticLabel: label,
         onTap: onTap,
         child: Container(
           height: 38,
           decoration: BoxDecoration(
-            color: active ? kBlue.withOpacity(0.10) : Colors.white,
-            borderRadius: BorderRadius.circular(99),
+            color: active ? kBlue.withOpacity(0.10) : AppColors.cardSolid,
+            borderRadius: BorderRadius.circular(AppRadius.pill),
             border: Border.all(
                 color: active ? kBlue.withOpacity(0.35) : AppColors.line),
             boxShadow: AppShadow.sm,
@@ -404,76 +410,47 @@ class _GalleryPageState extends State<GalleryPage> {
 
   Widget _emptyState() {
     final totallyEmpty = widget.images.isEmpty;
-    final (icon, text) = totallyEmpty
-        ? (Icons.photo_library_outlined, '还没有图片，去生成第一张吧')
+    final (icon, title, message) = totallyEmpty
+        ? (Icons.photo_library_outlined, '还没有图片', '去生成第一张吧，或导入已有图片。')
         : _tab == 3
-            ? (Icons.palette_outlined,
-                '还没有收藏的画师作品\n画师测试生成的图点爱心收藏后会单独放这里\n已测试画师 ${widget.testedArtistCount} 位')
+            ? (
+                Icons.palette_outlined,
+                '还没有收藏的画师作品',
+                '画师测试生成的图点爱心收藏后会单独放这里\n已测试画师 ${widget.testedArtistCount} 位'
+              )
             : _tab == 2
-            ? (Icons.zoom_in, '还没有超分图片\n在详情或功能列表里对图片超分')
-            : _tab == 1
-                ? (Icons.favorite_border, '还没有收藏\n长按主页图片或点卡片爱心收藏')
-                : (Icons.search_off, '没有符合筛选的图片');
-    return Center(
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 32),
-        child: Column(mainAxisSize: MainAxisSize.min, children: [
-          if (totallyEmpty)
-            Image.asset('assets/mascot/full.webp',
-                height: 280, fit: BoxFit.contain, cacheHeight: 840)
-          else
-            Image.asset('assets/mascot/chibi_idle.webp',
-                height: 150, fit: BoxFit.contain, cacheHeight: 450),
-          const SizedBox(height: 8),
-          Container(
-            width: 72,
-            height: 72,
-            decoration: BoxDecoration(
-                color: AppColors.fill, shape: BoxShape.circle),
-            child: Icon(icon, size: 32, color: kGray),
-          ),
-          const SizedBox(height: 16),
-          Text(text,
-              textAlign: TextAlign.center,
-              style: TextStyle(color: kGray, height: 1.6, fontSize: 14)),
-          const SizedBox(height: 20),
-          if (totallyEmpty) ...[
-            FilledButton(
-              style: FilledButton.styleFrom(
-                  backgroundColor: kBlue,
-                  minimumSize: const Size(168, 48),
-                  shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(99))),
-              onPressed: () => Navigator.pop(context),
-              child: const Text('去生成'),
-            ),
-            const SizedBox(height: 10),
-            OutlinedButton.icon(
-              style: OutlinedButton.styleFrom(
-                  minimumSize: const Size(168, 48),
-                  shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(99)),
-                  side: BorderSide(color: kBlue.withOpacity(0.4))),
-              onPressed: () async {
-                final ok = await widget.onImport();
-                if (ok && mounted) setState(() => _tab = 0);
-              },
-              icon: Icon(Icons.add_photo_alternate_outlined,
-                  size: 18, color: kBlue),
-              label: Text('导入图片', style: TextStyle(color: kBlue)),
-            ),
-          ] else if (_filterActive)
-            TextButton(
-              onPressed: () => setState(() {
-                _query = '';
-                _modelFilter = '全部模型';
-                _ratioFilter = '全部比例';
-                _newestFirst = true;
-              }),
-              child: Text('清除筛选', style: TextStyle(color: kBlue)),
-            ),
-        ]),
-      ),
+                ? (Icons.zoom_in, '还没有超分图片', '在详情或功能列表里对图片超分。')
+                : _tab == 1
+                    ? (Icons.favorite_border, '还没有收藏', '长按主页图片或点卡片爱心收藏。')
+                    : (Icons.search_off, '没有符合筛选的图片', '换个关键词或清除筛选再看看。');
+    return AppEmptyState(
+      icon: icon,
+      title: title,
+      message: message,
+      mascotAsset: totallyEmpty
+          ? 'assets/mascot/full.webp'
+          : 'assets/mascot/chibi_idle.webp',
+      mascotHeight: totallyEmpty ? 280 : 150,
+      actionLabel: totallyEmpty
+          ? '去生成'
+          : (_filterActive ? '清除筛选' : null),
+      onAction: totallyEmpty
+          ? () => Navigator.pop(context)
+          : (_filterActive
+              ? () => setState(() {
+                    _query = '';
+                    _modelFilter = '全部模型';
+                    _ratioFilter = '全部比例';
+                    _newestFirst = true;
+                  })
+              : null),
+      secondaryLabel: totallyEmpty ? '导入图片' : null,
+      onSecondary: totallyEmpty
+          ? () async {
+              final ok = await widget.onImport();
+              if (ok && mounted) setState(() => _tab = 0);
+            }
+          : null,
     );
   }
 
@@ -606,7 +583,7 @@ class _GalleryPageState extends State<GalleryPage> {
                           constraints:
                               const BoxConstraints.tightFor(height: 40),
                           border: OutlineInputBorder(
-                            borderRadius: BorderRadius.circular(12),
+                            borderRadius: BorderRadius.circular(AppRadius.md),
                             borderSide: BorderSide.none,
                           ),
                           isDense: true,
@@ -739,7 +716,7 @@ class _GalleryPageState extends State<GalleryPage> {
                               }
                             } catch (e) {
                               if (mounted) {
-                                showTopToast(context, '导出失败：$e');
+                                showErrorToast(context, '导出失败：$e', next: '检查存储空间后重试');
                               }
                             }
                           },

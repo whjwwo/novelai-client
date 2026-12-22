@@ -1045,7 +1045,11 @@ class _AiTavernPresetsPageState extends State<AiTavernPresetsPage> {
   }
 
   void _snack(String text) {
-    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(text)));
+    showTopToast(context, text);
+  }
+
+  void _snackError(String text) {
+    showErrorToast(context, text);
   }
 
   Future<void> _importText(String text, String name) async {
@@ -1059,7 +1063,7 @@ class _AiTavernPresetsPageState extends State<AiTavernPresetsPage> {
       _snack('已导入并启用「${result.preset.name}」'
           '${result.warnings.isEmpty ? '' : '\n${result.warnings.join('\n')}'}');
     } catch (e) {
-      _snack('导入失败：$e');
+      _snackError('导入失败：$e，确认是酒馆预设 JSON 后重试');
     }
   }
 
@@ -1247,7 +1251,7 @@ class _AiTavernPresetsPageState extends State<AiTavernPresetsPage> {
                             margin: const EdgeInsets.only(bottom: 10),
                             decoration: BoxDecoration(
                               color: AppColors.cardSolid,
-                              borderRadius: BorderRadius.circular(16),
+                              borderRadius: BorderRadius.circular(AppRadius.xl),
                               border: Border.all(
                                   color: isActive
                                       ? AppColors.blue
@@ -1279,11 +1283,11 @@ class _AiTavernPresetsPageState extends State<AiTavernPresetsPage> {
                                         horizontal: 6, vertical: 1),
                                     decoration: BoxDecoration(
                                       color: AppColors.blue.withOpacity(0.12),
-                                      borderRadius: BorderRadius.circular(999),
+                                      borderRadius: BorderRadius.circular(AppRadius.pill),
                                     ),
                                     child: Text('内置适配',
                                         style: TextStyle(
-                                            fontSize: 11,
+                                            fontSize: 12,
                                             color: AppColors.blue)),
                                   ),
                               ]),
@@ -1610,10 +1614,10 @@ class _AiTavernPresetDetailPageState extends State<AiTavernPresetDetailPage> {
         padding: const EdgeInsets.fromLTRB(16, 4, 16, 24),
         children: [
           Container(
-            padding: const EdgeInsets.all(14),
+            padding: const EdgeInsets.all(AppSpace.cardPad),
             decoration: BoxDecoration(
               color: AppColors.cardSolid,
-              borderRadius: BorderRadius.circular(16),
+              borderRadius: BorderRadius.circular(AppRadius.xl),
               border: Border.all(color: AppColors.line),
             ),
             child:
@@ -1839,7 +1843,7 @@ class _AiTavernPresetDetailPageState extends State<AiTavernPresetDetailPage> {
       margin: const EdgeInsets.only(bottom: 8),
       decoration: BoxDecoration(
         color: AppColors.cardSolid,
-        borderRadius: BorderRadius.circular(14),
+        borderRadius: BorderRadius.circular(AppRadius.lg),
         border: Border.all(color: AppColors.line),
       ),
       child: ListTile(

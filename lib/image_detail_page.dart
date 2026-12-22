@@ -94,7 +94,7 @@ class _ImageDetailPageState extends State<ImageDetailPage> {
                   quality: SettingsStore.instance.settings.exportQuality);
               if (mounted) showTopToast(context, '已保存到相册');
             } catch (e) {
-              if (mounted) showTopToast(context, '保存失败：$e');
+              if (mounted) showErrorToast(context, '保存失败：$e', next: '检查存储空间后重试');
             }
           },
           onExport: () async {
@@ -104,7 +104,7 @@ class _ImageDetailPageState extends State<ImageDetailPage> {
                   quality: SettingsStore.instance.settings.exportQuality);
               if (mounted && done) showTopToast(context, '已导出');
             } catch (e) {
-              if (mounted) showTopToast(context, '导出失败：$e');
+              if (mounted) showErrorToast(context, '导出失败：$e', next: '检查存储空间后重试');
             }
           },
         ),
@@ -176,7 +176,7 @@ class _ImageDetailPageState extends State<ImageDetailPage> {
                       quality: SettingsStore.instance.settings.exportQuality);
                   if (mounted && done) showTopToast(this.context, '已导出');
                 } catch (e) {
-                  if (mounted) showTopToast(this.context, '导出失败：$e');
+                  if (mounted) showErrorToast(this.context, '导出失败：$e', next: '检查存储空间后重试');
                 }
               },
             ),
@@ -247,14 +247,14 @@ class _ImageDetailPageState extends State<ImageDetailPage> {
             padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
             decoration: BoxDecoration(
               color: kBlue.withOpacity(0.08),
-              borderRadius: BorderRadius.circular(99),
+              borderRadius: BorderRadius.circular(AppRadius.pill),
             ),
             child: Row(mainAxisSize: MainAxisSize.min, children: [
               Icon(Icons.copy_outlined, size: 13, color: kBlue),
               SizedBox(width: 4),
               Text('复制整段',
                   style: TextStyle(
-                      fontSize: 11.5,
+                      fontSize: 12,
                       fontWeight: FontWeight.w600,
                       color: kBlue)),
             ]),
@@ -369,7 +369,7 @@ class _ImageDetailPageState extends State<ImageDetailPage> {
                   width: 44,
                   height: 44,
                   decoration: BoxDecoration(
-                    color: Colors.white.withOpacity(0.85),
+                    color: AppColors.badge,
                     shape: BoxShape.circle,
                     boxShadow: AppShadow.sm,
                   ),
@@ -415,11 +415,11 @@ class _ImageDetailPageState extends State<ImageDetailPage> {
                         width: w,
                         height: h,
                         decoration: BoxDecoration(
-                          borderRadius: BorderRadius.circular(20),
+                          borderRadius: BorderRadius.circular(AppRadius.float),
                           boxShadow: AppShadow.md,
                         ),
                         child: ClipRRect(
-                          borderRadius: BorderRadius.circular(20),
+                          borderRadius: BorderRadius.circular(AppRadius.float),
                           child: Image.file(File(e.path),
                               fit: BoxFit.cover,
                               cacheWidth: 960,
@@ -440,8 +440,8 @@ class _ImageDetailPageState extends State<ImageDetailPage> {
                       padding: const EdgeInsets.symmetric(
                           horizontal: 13, vertical: 8),
                       decoration: BoxDecoration(
-                        color: const Color(0xE6FFFFFF),
-                        borderRadius: BorderRadius.circular(99),
+                        color: AppColors.capsule,
+                        borderRadius: BorderRadius.circular(AppRadius.pill),
                         boxShadow: AppShadow.md,
                       ),
                       child:
@@ -464,8 +464,8 @@ class _ImageDetailPageState extends State<ImageDetailPage> {
             margin: const EdgeInsets.fromLTRB(12, 0, 12, 12),
             padding: const EdgeInsets.fromLTRB(18, 16, 18, 14),
             decoration: BoxDecoration(
-              color: Colors.white.withOpacity(0.92),
-              borderRadius: BorderRadius.circular(28),
+              color: AppColors.capsule,
+              borderRadius: BorderRadius.circular(AppRadius.panel),
               boxShadow: AppShadow.md,
             ),
             child: Column(
@@ -548,7 +548,7 @@ class _ImageDetailPageState extends State<ImageDetailPage> {
                                 SettingsStore.instance.settings.exportQuality);
                         if (mounted) showTopToast(context, '已保存到相册');
                       } catch (e) {
-                        if (mounted) showTopToast(context, '保存失败：$e');
+                        if (mounted) showErrorToast(context, '保存失败：$e', next: '检查存储空间后重试');
                       }
                     }),
                     _action(Icons.more_horiz, '更多', _moreMenu),

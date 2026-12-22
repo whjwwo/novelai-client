@@ -6,6 +6,8 @@ class _Palette {
   final Color ink, ink2, ink3, blue, blueDeep, blueQuota, red, orange;
   final Color bg, cardSolid, card, line, fill, fill2, fillSolid;
   final Color separator, blueTint, frosted, frostedBorder;
+  final Color capsule, badge, scrim, pink, purple, purpleSoft, pinkSoft;
+  final Color warnText, warnBg, rust;
   final Color catGeneral, catArtist, catCopyright, catCharacter, catMeta;
   const _Palette({
     required this.ink,
@@ -27,6 +29,16 @@ class _Palette {
     required this.blueTint,
     required this.frosted,
     required this.frostedBorder,
+    required this.capsule,
+    required this.badge,
+    required this.scrim,
+    required this.pink,
+    required this.purple,
+    required this.purpleSoft,
+    required this.pinkSoft,
+    required this.warnText,
+    required this.warnBg,
+    required this.rust,
     required this.catGeneral,
     required this.catArtist,
     required this.catCopyright,
@@ -58,6 +70,16 @@ const _Palette _lightPalette = _Palette(
   blueTint: Color(0xFFEAF3FE),
   frosted: Color(0xF2FFFFFF), // 毛玻璃面（toast/面板/抽屉）
   frostedBorder: Color(0x9EFFFFFF),
+  capsule: Color(0xE0FFFFFF), // 浮在图上的胶囊/小钮（88% 白）
+  badge: Color(0xD9FFFFFF), // 图上徽章底（85% 白）
+  scrim: Color(0x211D1D1F), // 浮层遮罩
+  pink: Color(0xFFD64F8C), // 固定标签粉
+  purple: Color(0xFF6B4FA1), // 画师测试紫
+  purpleSoft: Color(0xFF8B6FC7),
+  pinkSoft: Color(0xFFE86BA7),
+  warnText: Color(0xFFB25E00), // 警示文字（橙底上可读）
+  warnBg: Color(0xFFFFF3E8),
+  rust: Color(0xFFB5472A), // 负面/警示红棕
   // 补全分类色（原型 .ac-dot.c0–c4）
   catGeneral: Color(0xFF0071E3),
   catArtist: Color(0xFF8944AB),
@@ -88,6 +110,16 @@ const _Palette _darkPalette = _Palette(
   blueTint: Color(0xFF162A42),
   frosted: Color(0xF21B2129),
   frostedBorder: Color(0x2EFFFFFF), // rgba(255,255,255,.18)
+  capsule: Color(0xE01B2129), // 深色胶囊（88% 深灰蓝），不再白块
+  badge: Color(0xD91B2129),
+  scrim: Color(0x59000000),
+  pink: Color(0xFFFF7AB0),
+  purple: Color(0xFFB79CFF),
+  purpleSoft: Color(0xFFC4A8FF),
+  pinkSoft: Color(0xFFFF9AC4),
+  warnText: Color(0xFFFFB340),
+  warnBg: Color(0xFF3A2A12),
+  rust: Color(0xFFFF8A70),
   catGeneral: Color(0xFF2E9BFF),
   catArtist: Color(0xFFBF7FE0),
   catCopyright: Color(0xFFFF9F45),
@@ -130,6 +162,22 @@ class AppColors {
 
   /// 毛玻璃面发丝边。
   static Color frostedBorder = _lightPalette.frostedBorder;
+
+  /// 浮在图上的胶囊/小钮底色（深色下为深灰蓝，不再硬编码白）。
+  static Color capsule = _lightPalette.capsule;
+
+  /// 图上徽章底色。
+  static Color badge = _lightPalette.badge;
+
+  /// 浮层遮罩。
+  static Color scrim = _lightPalette.scrim;
+  static Color pink = _lightPalette.pink;
+  static Color purple = _lightPalette.purple;
+  static Color purpleSoft = _lightPalette.purpleSoft;
+  static Color pinkSoft = _lightPalette.pinkSoft;
+  static Color warnText = _lightPalette.warnText;
+  static Color warnBg = _lightPalette.warnBg;
+  static Color rust = _lightPalette.rust;
   static Color catGeneral = _lightPalette.catGeneral;
   static Color catArtist = _lightPalette.catArtist;
   static Color catCopyright = _lightPalette.catCopyright;
@@ -159,6 +207,16 @@ class AppColors {
     blueTint = p.blueTint;
     frosted = p.frosted;
     frostedBorder = p.frostedBorder;
+    capsule = p.capsule;
+    badge = p.badge;
+    scrim = p.scrim;
+    pink = p.pink;
+    purple = p.purple;
+    purpleSoft = p.purpleSoft;
+    pinkSoft = p.pinkSoft;
+    warnText = p.warnText;
+    warnBg = p.warnBg;
+    rust = p.rust;
     catGeneral = p.catGeneral;
     catArtist = p.catArtist;
     catCopyright = p.catCopyright;
@@ -170,11 +228,15 @@ class AppColors {
 /// 圆角刻度（原型实际取值：抽屉 22、面板 28、卡片 14/16、胶囊 99）。
 class AppRadius {
   AppRadius._();
+  static const double xs = 6;
   static const double sm = 8;
+  static const double chip = 10;
   static const double md = 12;
   static const double lg = 14;
   static const double xl = 16;
   static const double dock = 16; // --dock-r
+  static const double cardXl = 18;
+  static const double float = 20; // 浮动操作台/胶囊组
   static const double sheet = 22;
   static const double panel = 28;
   static const double pill = 99;
@@ -183,6 +245,12 @@ class AppRadius {
 /// 间距与关键尺寸（--edge 16、--gen-h 56、--fab 60、胶囊高 40）。
 class AppSpace {
   AppSpace._();
+  static const double xs = 4;
+  static const double sm = 6;
+  static const double md = 12;
+  static const double lg = 16;
+  static const double xl = 20;
+  static const double xxl = 24;
   static const double edge = 16;
   static const double edgeTight = 14;
   static const double gap = 8;
@@ -318,7 +386,7 @@ ThemeData buildAppTheme({Brightness brightness = Brightness.light}) {
           color: p.ink),
       bodyMedium: TextStyle(fontSize: 14, color: p.ink),
       bodySmall: TextStyle(fontSize: 12.5, color: p.ink2),
-      labelSmall: TextStyle(fontSize: 11, color: p.ink3),
+      labelSmall: TextStyle(fontSize: 12, color: p.ink3),
     ),
     appBarTheme: AppBarTheme(
       backgroundColor: p.bg,
@@ -420,7 +488,10 @@ ThemeData buildAppTheme({Brightness brightness = Brightness.light}) {
 OverlayEntry? _topToastEntry;
 
 void showTopToast(BuildContext context, String message,
-    {String? badge, String? actionLabel, VoidCallback? onAction}) {
+    {String? badge,
+    String? actionLabel,
+    VoidCallback? onAction,
+    bool isError = false}) {
   final overlay = Overlay.maybeOf(context, rootOverlay: true);
   if (overlay == null) return;
   _topToastEntry?.remove();
@@ -432,6 +503,7 @@ void showTopToast(BuildContext context, String message,
       badge: badge,
       actionLabel: actionLabel,
       onAction: onAction,
+      isError: isError,
       onDone: () {
         if (_topToastEntry == entry) _topToastEntry = null;
         entry.remove();
@@ -447,12 +519,14 @@ class _TopToast extends StatefulWidget {
   final String? badge;
   final String? actionLabel;
   final VoidCallback? onAction;
+  final bool isError;
   final VoidCallback onDone;
   const _TopToast(
       {required this.message,
       this.badge,
       this.actionLabel,
       this.onAction,
+      this.isError = false,
       required this.onDone});
   @override
   State<_TopToast> createState() => _TopToastState();
@@ -467,7 +541,7 @@ class _TopToastState extends State<_TopToast> {
       if (mounted) setState(() => _shown = true);
     });
     // 带撤销等操作时停留更久，给足点按时间
-    final hold = widget.actionLabel != null ? 3200 : 1500;
+    final hold = widget.actionLabel != null ? 3200 : (widget.isError ? 2800 : 1500);
     Future.delayed(Duration(milliseconds: hold), () {
       if (mounted) setState(() => _shown = false);
     });
@@ -500,8 +574,13 @@ class _TopToastState extends State<_TopToast> {
                   padding:
                       const EdgeInsets.symmetric(horizontal: 14, vertical: 9),
                   child: Row(mainAxisSize: MainAxisSize.min, children: [
-                    Icon(Icons.check_circle,
-                        size: 17, color: AppColors.blue),
+                    Icon(
+                        widget.isError
+                            ? Icons.error_outline
+                            : Icons.check_circle,
+                        size: 17,
+                        color:
+                            widget.isError ? AppColors.red : AppColors.blue),
                     const SizedBox(width: 7),
                     Flexible(
                       child: Text(widget.message,
@@ -550,8 +629,8 @@ class _TopToastState extends State<_TopToast> {
                         ),
                         child: Text(widget.badge!,
                             style: TextStyle(
-                                fontSize: 11,
-                                fontWeight: FontWeight.w600,
+                                fontSize: 12,
+                                fontWeight: FontWeight.w700,
                                 color: AppColors.ink2,
                                 decoration: TextDecoration.none)),
                       ),
@@ -854,11 +933,25 @@ Widget get settingDivider => Padding(
       child: Divider(height: 0.5, thickness: 0.5, color: AppColors.separator),
     );
 
-/// 按压缩放反馈：按下 0.97 轻缩，松开弹簧回弹（顶部胶囊等小控件）。
+/// 按压缩放反馈：按下 0.96 轻缩，松开弹簧回弹（顶部胶囊等小控件）。
+/// 主要自绘按钮统一走它：自带 Semantics 按钮语义，长按可挂 [onLongPress]，
+/// 纯图标按钮再传 [tooltip] 给长按提示（有文字标签的不用传，避免重复）。
 class Pressable extends StatefulWidget {
   final Widget child;
   final VoidCallback? onTap;
-  const Pressable({super.key, required this.child, this.onTap});
+  final VoidCallback? onLongPress;
+
+  /// 无障碍标签；null 时不加语义（子控件已有文字时读屏可直接读）。
+  final String? semanticLabel;
+  final String? tooltip;
+  const Pressable({
+    super.key,
+    required this.child,
+    this.onTap,
+    this.onLongPress,
+    this.semanticLabel,
+    this.tooltip,
+  });
   @override
   State<Pressable> createState() => _PressableState();
 }
@@ -867,17 +960,213 @@ class _PressableState extends State<Pressable> {
   bool _down = false;
   @override
   Widget build(BuildContext context) {
-    return GestureDetector(
+    final enabled = widget.onTap != null || widget.onLongPress != null;
+    Widget result = GestureDetector(
+      behavior: HitTestBehavior.opaque,
       onTap: widget.onTap,
-      onTapDown: (_) => setState(() => _down = true),
-      onTapUp: (_) => setState(() => _down = false),
-      onTapCancel: () => setState(() => _down = false),
+      onLongPress: widget.onLongPress,
+      onTapDown: enabled ? (_) => setState(() => _down = true) : null,
+      onTapUp: enabled ? (_) => setState(() => _down = false) : null,
+      onTapCancel: enabled ? () => setState(() => _down = false) : null,
       child: AnimatedScale(
         scale: _down ? 0.96 : 1,
         duration: const Duration(milliseconds: 160),
         curve: AppMotion.fluidSpring,
         child: widget.child,
       ),
+    );
+    if (widget.semanticLabel != null) {
+      result = Semantics(
+        button: true,
+        enabled: enabled,
+        label: widget.semanticLabel,
+        onTap: widget.onTap,
+        onLongPress: widget.onLongPress,
+        child: ExcludeSemantics(child: result),
+      );
+    }
+    if (widget.tooltip != null) {
+      result = Tooltip(message: widget.tooltip!, child: result);
+    }
+    return result;
+  }
+}
+
+/// 错误 Toast 统一口径：「发生了什么 + 怎么办」。
+/// [what] 说清失败的事（含原因），[next] 给下一步动作；
+/// 红色图标区分于成功提示，停留更久方便读完。
+void showErrorToast(BuildContext context, String what,
+    {String? next, String? actionLabel, VoidCallback? onAction}) {
+  final msg = (next == null || next.isEmpty) ? what : '$what，$next';
+  showTopToast(context, msg,
+      isError: true, actionLabel: actionLabel, onAction: onAction);
+}
+
+/// 统一空状态：看板娘（可选）+ 一句话标题 + 一句说明 + 一个主动作
+/// （可再带一个次动作）。各页空/无结果状态共用，不再各写一套样式。
+class AppEmptyState extends StatelessWidget {
+  final IconData icon;
+  final String title;
+  final String? message;
+  final String? actionLabel;
+  final VoidCallback? onAction;
+  final String? secondaryLabel;
+  final VoidCallback? onSecondary;
+
+  /// 看板娘图（assets 路径）；null 时只显示图标圆。
+  final String? mascotAsset;
+  final double mascotHeight;
+  const AppEmptyState({
+    super.key,
+    required this.icon,
+    required this.title,
+    this.message,
+    this.actionLabel,
+    this.onAction,
+    this.secondaryLabel,
+    this.onSecondary,
+    this.mascotAsset,
+    this.mascotHeight = 150,
+  });
+  @override
+  Widget build(BuildContext context) {
+    return Center(
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: AppSpace.xxl),
+        child: Column(mainAxisSize: MainAxisSize.min, children: [
+          if (mascotAsset != null) ...[
+            Image.asset(mascotAsset!,
+                height: mascotHeight,
+                fit: BoxFit.contain,
+                cacheHeight: (mascotHeight * 3).round()),
+            const SizedBox(height: AppSpace.gap),
+          ],
+          Container(
+            width: 64,
+            height: 64,
+            decoration:
+                BoxDecoration(color: AppColors.fill, shape: BoxShape.circle),
+            child: Icon(icon, size: 30, color: AppColors.ink2),
+          ),
+          const SizedBox(height: AppSpace.lg),
+          Text(title,
+              textAlign: TextAlign.center,
+              style: TextStyle(
+                  fontSize: 15,
+                  fontWeight: FontWeight.w600,
+                  color: AppColors.ink)),
+          if (message != null) ...[
+            const SizedBox(height: AppSpace.sm),
+            Text(message!,
+                textAlign: TextAlign.center,
+                style: TextStyle(
+                    fontSize: 13, height: 1.55, color: AppColors.ink2)),
+          ],
+          if (actionLabel != null && onAction != null) ...[
+            const SizedBox(height: AppSpace.xl),
+            FilledButton(
+              style: FilledButton.styleFrom(
+                  backgroundColor: AppColors.blue,
+                  minimumSize: const Size(168, 48),
+                  shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(AppRadius.pill))),
+              onPressed: onAction,
+              child: Text(actionLabel!),
+            ),
+          ],
+          if (secondaryLabel != null && onSecondary != null) ...[
+            const SizedBox(height: AppSpace.gapLg),
+            OutlinedButton(
+              style: OutlinedButton.styleFrom(
+                  minimumSize: const Size(168, 48),
+                  shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(AppRadius.pill)),
+                  side:
+                      BorderSide(color: AppColors.blue.withValues(alpha: 0.4))),
+              onPressed: onSecondary,
+              child: Text(secondaryLabel!,
+                  style: TextStyle(color: AppColors.blueDeep)),
+            ),
+          ],
+        ]),
+      ),
+    );
+  }
+}
+
+/// 横滑行 + 边缘渐隐：内容溢出时可横滑，哪侧还有内容哪侧渐隐提示。
+/// 用于助手顶栏胶囊等一行装不下的控件组，避免换行挤压或截断。
+class FadeScrollRow extends StatefulWidget {
+  final List<Widget> children;
+  final double spacing;
+  const FadeScrollRow({super.key, required this.children, this.spacing = 6});
+  @override
+  State<FadeScrollRow> createState() => _FadeScrollRowState();
+}
+
+class _FadeScrollRowState extends State<FadeScrollRow> {
+  final _controller = ScrollController();
+  bool _fadeLeft = false;
+  bool _fadeRight = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _controller.addListener(_update);
+    WidgetsBinding.instance.addPostFrameCallback((_) => _update());
+  }
+
+  @override
+  void didUpdateWidget(FadeScrollRow old) {
+    super.didUpdateWidget(old);
+    WidgetsBinding.instance.addPostFrameCallback((_) => _update());
+  }
+
+  void _update() {
+    if (!mounted || !_controller.hasClients) return;
+    final pos = _controller.position;
+    final left = pos.pixels > 2;
+    final right = pos.pixels < pos.maxScrollExtent - 2;
+    if (left != _fadeLeft || right != _fadeRight) {
+      setState(() {
+        _fadeLeft = left;
+        _fadeRight = right;
+      });
+    }
+  }
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final row = SingleChildScrollView(
+      controller: _controller,
+      scrollDirection: Axis.horizontal,
+      physics: const BouncingScrollPhysics(),
+      child: Row(mainAxisSize: MainAxisSize.min, children: [
+        for (var i = 0; i < widget.children.length; i++) ...[
+          if (i > 0) SizedBox(width: widget.spacing),
+          widget.children[i],
+        ],
+      ]),
+    );
+    if (!_fadeLeft && !_fadeRight) return row;
+    return ShaderMask(
+      shaderCallback: (rect) => LinearGradient(
+        colors: [
+          _fadeLeft ? Colors.transparent : Colors.black,
+          Colors.black,
+          Colors.black,
+          _fadeRight ? Colors.transparent : Colors.black,
+        ],
+        stops: const [0, 0.06, 0.94, 1],
+      ).createShader(rect),
+      blendMode: BlendMode.dstIn,
+      child: row,
     );
   }
 }

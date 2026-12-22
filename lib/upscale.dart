@@ -14,11 +14,11 @@ import 'save_export.dart';
 import 'theme.dart';
 import 'upscale_logic.dart';
 
-Color _blue = AppColors.blue;
-Color _blueDark = AppColors.blueDeep;
-Color _ink = AppColors.ink;
-Color _gray = AppColors.ink2;
-Color _card = AppColors.fillSolid;
+Color get _blue => AppColors.blue; // getter：随深浅色板切换，不快照
+Color get _blueDark => AppColors.blueDeep; // getter：随深浅色板切换，不快照
+Color get _ink => AppColors.ink; // getter：随深浅色板切换，不快照
+Color get _gray => AppColors.ink2; // getter：随深浅色板切换，不快照
+Color get _card => AppColors.fillSolid; // getter：随深浅色板切换，不快照
 
 class UpscaleModel {
   final String dirName; // assets/realsr 下的模型目录名
@@ -418,13 +418,13 @@ class _UpscaleSheetState extends State<UpscaleSheet> {
       if (!mounted) return;
       setState(() { _running = false; _cancelling = false; });
       AppLog.instance.error('超分', '失败 ${e.code} ${e.message}');
-      showTopToast(context, '超分失败：${e.message ?? e.code}');
+      showErrorToast(context, '超分失败：${e.message ?? e.code}', next: '换个模型或倍率再试');
     } catch (e) {
       await _sub?.cancel();
       if (!mounted) return;
       setState(() { _running = false; _cancelling = false; });
       AppLog.instance.error('超分', '失败 $e');
-      showTopToast(context, '超分失败：$e');
+      showErrorToast(context, '超分失败：$e', next: '换个模型或倍率再试');
     }
   }
 
@@ -451,10 +451,10 @@ class _UpscaleSheetState extends State<UpscaleSheet> {
                       const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
                   decoration: BoxDecoration(
                     color: _card,
-                    borderRadius: BorderRadius.circular(99),
+                    borderRadius: BorderRadius.circular(AppRadius.pill),
                   ),
                   child: Text('RealSR 本地引擎',
-                      style: TextStyle(color: _gray, fontSize: 11)),
+                      style: TextStyle(color: _gray, fontSize: 12)),
                 ),
               ]),
               if (_inW > 0) ...[
@@ -469,17 +469,17 @@ class _UpscaleSheetState extends State<UpscaleSheet> {
                   Padding(
                     padding: const EdgeInsets.only(top: 4),
                     child: Text(checkUpscaleSize(_inW, _inH, _scale).reason ?? '',
-                        style: const TextStyle(
-                            color: Color(0xFFB25E00), fontSize: 12)),
+                        style: TextStyle(
+                            color: AppColors.warnText, fontSize: 12)),
                   ),
               ],
               const SizedBox(height: 14),
               if (_supported == false)
                 Container(
-                  padding: const EdgeInsets.all(14),
+                  padding: const EdgeInsets.all(AppSpace.cardPad),
                   decoration: BoxDecoration(
                     color: _card,
-                    borderRadius: BorderRadius.circular(14),
+                    borderRadius: BorderRadius.circular(AppRadius.lg),
                   ),
                   child: Text(
                     '当前设备不支持本地超分（需要 arm64 设备）。',
@@ -503,12 +503,12 @@ class _UpscaleSheetState extends State<UpscaleSheet> {
                     decoration: BoxDecoration(
                       color: _check!.passed
                           ? _blue.withOpacity(0.06)
-                          : const Color(0xFFFF9500).withOpacity(0.10),
-                      borderRadius: BorderRadius.circular(12),
+                          : AppColors.orange.withOpacity(0.10),
+                      borderRadius: BorderRadius.circular(AppRadius.md),
                       border: Border.all(
                           color: _check!.passed
                               ? _blue.withOpacity(0.18)
-                              : const Color(0xFFFF9500).withOpacity(0.35),
+                              : AppColors.orange.withOpacity(0.35),
                           width: 0.5),
                     ),
                     child: Column(
@@ -522,7 +522,7 @@ class _UpscaleSheetState extends State<UpscaleSheet> {
                                 size: 17,
                                 color: _check!.passed
                                     ? _blueDark
-                                    : const Color(0xFFB25E00)),
+                                    : AppColors.warnText),
                             const SizedBox(width: 6),
                             Expanded(
                               child: Text(_check!.summary,
@@ -531,7 +531,7 @@ class _UpscaleSheetState extends State<UpscaleSheet> {
                                       fontWeight: FontWeight.w600,
                                       color: _check!.passed
                                           ? _blueDark
-                                          : const Color(0xFFB25E00))),
+                                          : AppColors.warnText)),
                             ),
                             if (!_check!.passed)
                               GestureDetector(
@@ -558,7 +558,7 @@ class _UpscaleSheetState extends State<UpscaleSheet> {
                           for (final item in _check!.items)
                             Text('· $item',
                                 style: TextStyle(
-                                    color: _gray, fontSize: 11.5, height: 1.4)),
+                                    color: _gray, fontSize: 12, height: 1.4)),
                         ]),
                   ),
                 ],
@@ -615,7 +615,7 @@ class _UpscaleSheetState extends State<UpscaleSheet> {
                           backgroundColor: _blue,
                           minimumSize: const Size.fromHeight(46),
                           shape: RoundedRectangleBorder(
-                              borderRadius: BorderRadius.circular(14))),
+                              borderRadius: BorderRadius.circular(AppRadius.lg))),
                       onPressed: () async {
                         try {
                           await SaveExport.saveToGallery(_result!.outputPath,
@@ -625,7 +625,7 @@ class _UpscaleSheetState extends State<UpscaleSheet> {
                                   .instance.settings.exportQuality);
                           if (mounted) showTopToast(context, '已保存到相册');
                         } catch (e) {
-                          if (mounted) showTopToast(context, '保存失败：$e');
+                          if (mounted) showErrorToast(context, '保存失败：$e', next: '检查存储空间后重试');
                         }
                       },
                       child: const Text('保存到相册'),
@@ -637,7 +637,7 @@ class _UpscaleSheetState extends State<UpscaleSheet> {
                       style: OutlinedButton.styleFrom(
                           minimumSize: const Size.fromHeight(46),
                           shape: RoundedRectangleBorder(
-                              borderRadius: BorderRadius.circular(14))),
+                              borderRadius: BorderRadius.circular(AppRadius.lg))),
                       onPressed: () async {
                         try {
                           final done = await SaveExport.exportFile(
@@ -648,7 +648,7 @@ class _UpscaleSheetState extends State<UpscaleSheet> {
                                   .instance.settings.exportQuality);
                           if (mounted && done) showTopToast(context, '已导出');
                         } catch (e) {
-                          if (mounted) showTopToast(context, '导出失败：$e');
+                          if (mounted) showErrorToast(context, '导出失败：$e', next: '检查存储空间后重试');
                         }
                       },
                       child: const Text('导出到…'),
@@ -660,7 +660,7 @@ class _UpscaleSheetState extends State<UpscaleSheet> {
                   style: OutlinedButton.styleFrom(
                       minimumSize: const Size.fromHeight(46),
                       shape: RoundedRectangleBorder(
-                          borderRadius: BorderRadius.circular(14))),
+                          borderRadius: BorderRadius.circular(AppRadius.lg))),
                   onPressed: () => Navigator.pop(context),
                   child: const Text('完成'),
                 ),
@@ -715,7 +715,7 @@ class _UpscaleSheetState extends State<UpscaleSheet> {
                 Container(
                   decoration: BoxDecoration(
                     color: _card,
-                    borderRadius: BorderRadius.circular(14),
+                    borderRadius: BorderRadius.circular(AppRadius.lg),
                   ),
                   child: Column(children: [
                     SettingSwitchRow(
@@ -753,7 +753,7 @@ class _UpscaleSheetState extends State<UpscaleSheet> {
                 Container(
                   decoration: BoxDecoration(
                     color: _blue.withOpacity(0.05),
-                    borderRadius: BorderRadius.circular(14),
+                    borderRadius: BorderRadius.circular(AppRadius.lg),
                     border:
                         Border.all(color: _blue.withOpacity(0.14), width: 0.5),
                   ),
@@ -784,7 +784,7 @@ class _UpscaleSheetState extends State<UpscaleSheet> {
                 Container(
                   decoration: BoxDecoration(
                     color: _card,
-                    borderRadius: BorderRadius.circular(14),
+                    borderRadius: BorderRadius.circular(AppRadius.lg),
                   ),
                   child: Column(children: [
                     SettingSwitchRow(
@@ -818,7 +818,7 @@ class _UpscaleSheetState extends State<UpscaleSheet> {
                             isDense: true,
                             border: OutlineInputBorder(
                                 borderRadius:
-                                    BorderRadius.all(Radius.circular(10))),
+                                    BorderRadius.all(Radius.circular(AppRadius.chip))),
                           ),
                           onChanged: (_) => _persistCustomMeta(),
                         ),
@@ -837,7 +837,7 @@ class _UpscaleSheetState extends State<UpscaleSheet> {
                             isDense: true,
                             border: OutlineInputBorder(
                                 borderRadius:
-                                    BorderRadius.all(Radius.circular(10))),
+                                    BorderRadius.all(Radius.circular(AppRadius.chip))),
                           ),
                           onChanged: (_) => _persistCustomMeta(),
                         ),
@@ -869,7 +869,7 @@ class _UpscaleSheetState extends State<UpscaleSheet> {
                     style: OutlinedButton.styleFrom(
                         minimumSize: const Size.fromHeight(46),
                         shape: RoundedRectangleBorder(
-                            borderRadius: BorderRadius.circular(14))),
+                            borderRadius: BorderRadius.circular(AppRadius.lg))),
                     onPressed: _cancelling
                         ? null
                         : () async {
@@ -889,7 +889,7 @@ class _UpscaleSheetState extends State<UpscaleSheet> {
                         backgroundColor: _blue,
                         minimumSize: const Size.fromHeight(46),
                         shape: RoundedRectangleBorder(
-                            borderRadius: BorderRadius.circular(14))),
+                            borderRadius: BorderRadius.circular(AppRadius.lg))),
                     onPressed: _supported == null ||
                             (_inW > 0 && !checkUpscaleSize(_inW, _inH, _scale).ok)
                         ? null
@@ -909,7 +909,7 @@ class _UpscaleSheetState extends State<UpscaleSheet> {
         padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 6),
         decoration: BoxDecoration(
           color: active ? _blue.withOpacity(0.12) : _card,
-          borderRadius: BorderRadius.circular(99),
+          borderRadius: BorderRadius.circular(AppRadius.pill),
           border: active
               ? Border.all(color: _blue.withOpacity(0.45), width: 1)
               : Border.all(color: Colors.transparent, width: 1),

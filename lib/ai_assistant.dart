@@ -2196,10 +2196,13 @@ class _AiRulesPageState extends State<AiRulesPage> {
         ),
         Expanded(
           child: list.isEmpty
-              ? Center(
-                  child: Text(
-                      _store.rules.isEmpty ? '还没有规则，点右上角新增，或恢复内置规则' : '没有匹配的规则',
-                      style: TextStyle(color: AppColors.ink2)))
+              ? AppEmptyState(
+                  icon: Icons.rule_outlined,
+                  title: _store.rules.isEmpty ? '还没有规则' : '没有匹配的规则',
+                  message: _store.rules.isEmpty
+                      ? '点右上角新增，或恢复内置规则。'
+                      : '换个关键词再搜搜。',
+                )
               : ListView.builder(
                   padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
                   itemCount: list.length,
@@ -2211,7 +2214,7 @@ class _AiRulesPageState extends State<AiRulesPage> {
                       margin: const EdgeInsets.only(bottom: 10),
                       decoration: BoxDecoration(
                         color: AppColors.cardSolid,
-                        borderRadius: BorderRadius.circular(16),
+                        borderRadius: BorderRadius.circular(AppRadius.xl),
                         border: Border.all(color: AppColors.line),
                       ),
                       child: ListTile(
@@ -2231,11 +2234,11 @@ class _AiRulesPageState extends State<AiRulesPage> {
                                   horizontal: 6, vertical: 1),
                               decoration: BoxDecoration(
                                 color: AppColors.blue.withOpacity(0.12),
-                                borderRadius: BorderRadius.circular(999),
+                                borderRadius: BorderRadius.circular(AppRadius.pill),
                               ),
                               child: Text('内置',
                                   style: TextStyle(
-                                      fontSize: 11, color: AppColors.blue)),
+                                      fontSize: 12, color: AppColors.blue)),
                             ),
                         ]),
                         subtitle: Text(
@@ -2384,7 +2387,7 @@ class _AiAssistantSettingsPageState extends State<AiAssistantSettingsPage> {
   Widget _card(List<Widget> children) => Container(
         decoration: BoxDecoration(
           color: AppColors.cardSolid,
-          borderRadius: BorderRadius.circular(18),
+          borderRadius: BorderRadius.circular(AppRadius.cardXl),
           border: Border.all(color: AppColors.line),
         ),
         child: Column(children: children),
@@ -2402,7 +2405,7 @@ class _AiAssistantSettingsPageState extends State<AiAssistantSettingsPage> {
           height: 36,
           decoration: BoxDecoration(
             color: AppColors.blue.withOpacity(0.10),
-            borderRadius: BorderRadius.circular(10),
+            borderRadius: BorderRadius.circular(AppRadius.chip),
           ),
           child: Icon(icon, size: 19, color: AppColors.blue),
         ),
@@ -2498,7 +2501,7 @@ class _AiAssistantSettingsPageState extends State<AiAssistantSettingsPage> {
                 height: 36,
                 decoration: BoxDecoration(
                   color: AppColors.blue.withOpacity(0.10),
-                  borderRadius: BorderRadius.circular(10),
+                  borderRadius: BorderRadius.circular(AppRadius.chip),
                 ),
                 child:
                     Icon(Icons.lock_outline, size: 19, color: AppColors.blue),
@@ -2527,7 +2530,7 @@ class _AiAssistantSettingsPageState extends State<AiAssistantSettingsPage> {
                 height: 36,
                 decoration: BoxDecoration(
                   color: AppColors.blue.withOpacity(0.10),
-                  borderRadius: BorderRadius.circular(10),
+                  borderRadius: BorderRadius.circular(AppRadius.chip),
                 ),
                 child: Icon(Icons.auto_awesome_outlined,
                     size: 19, color: AppColors.blue),
@@ -2555,7 +2558,7 @@ class _AiAssistantSettingsPageState extends State<AiAssistantSettingsPage> {
                 height: 36,
                 decoration: BoxDecoration(
                   color: AppColors.blue.withOpacity(0.10),
-                  borderRadius: BorderRadius.circular(10),
+                  borderRadius: BorderRadius.circular(AppRadius.chip),
                 ),
                 child: Icon(Icons.filter_none_outlined,
                     size: 19, color: AppColors.blue),
@@ -2617,7 +2620,7 @@ class _AiAssistantSettingsPageState extends State<AiAssistantSettingsPage> {
                 height: 36,
                 decoration: BoxDecoration(
                   color: AppColors.blue.withOpacity(0.10),
-                  borderRadius: BorderRadius.circular(10),
+                  borderRadius: BorderRadius.circular(AppRadius.chip),
                 ),
                 child: Icon(Icons.visibility_outlined,
                     size: 19, color: AppColors.blue),
@@ -2648,7 +2651,7 @@ class _AiAssistantSettingsPageState extends State<AiAssistantSettingsPage> {
                 height: 36,
                 decoration: BoxDecoration(
                   color: AppColors.blue.withOpacity(0.10),
-                  borderRadius: BorderRadius.circular(10),
+                  borderRadius: BorderRadius.circular(AppRadius.chip),
                 ),
                 child:
                     Icon(Icons.sell_outlined, size: 19, color: AppColors.blue),
@@ -3080,7 +3083,7 @@ class _AiAssistantPageState extends State<AiAssistantPage> {
       isScrollControlled: true,
       backgroundColor: AppColors.cardSolid,
       shape: const RoundedRectangleBorder(
-          borderRadius: BorderRadius.vertical(top: Radius.circular(22))),
+          borderRadius: BorderRadius.vertical(top: Radius.circular(AppRadius.sheet))),
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setSheet) {
           final chosen = [
@@ -3197,7 +3200,7 @@ class _AiAssistantPageState extends State<AiAssistantPage> {
                             padding: const EdgeInsets.fromLTRB(8, 8, 12, 8),
                             decoration: BoxDecoration(
                               color: AppColors.fill,
-                              borderRadius: BorderRadius.circular(14),
+                              borderRadius: BorderRadius.circular(AppRadius.lg),
                               border: Border.all(color: AppColors.line),
                             ),
                             child: Row(
@@ -3252,6 +3255,7 @@ class _AiAssistantPageState extends State<AiAssistantPage> {
                                 ),
                                 Row(mainAxisSize: MainAxisSize.min, children: [
                                   IconButton(
+                                    tooltip: '减少张数',
                                     icon: const Icon(Icons.remove, size: 18),
                                     visualDensity: VisualDensity.compact,
                                     onPressed: c.count <= 1
@@ -3264,6 +3268,7 @@ class _AiAssistantPageState extends State<AiAssistantPage> {
                                           fontWeight: FontWeight.w600,
                                           color: AppColors.ink)),
                                   IconButton(
+                                    tooltip: '增加张数',
                                     icon: const Icon(Icons.add, size: 18),
                                     visualDensity: VisualDensity.compact,
                                     onPressed: c.count >= 50
@@ -3482,7 +3487,7 @@ class _AiAssistantPageState extends State<AiAssistantPage> {
       context: context,
       backgroundColor: AppColors.cardSolid,
       shape: const RoundedRectangleBorder(
-          borderRadius: BorderRadius.vertical(top: Radius.circular(22))),
+          borderRadius: BorderRadius.vertical(top: Radius.circular(AppRadius.sheet))),
       builder: (ctx) => SafeArea(
         child: Padding(
           padding: const EdgeInsets.fromLTRB(20, 16, 20, 20),
@@ -3520,7 +3525,7 @@ class _AiAssistantPageState extends State<AiAssistantPage> {
       isScrollControlled: true,
       backgroundColor: AppColors.cardSolid,
       shape: const RoundedRectangleBorder(
-          borderRadius: BorderRadius.vertical(top: Radius.circular(22))),
+          borderRadius: BorderRadius.vertical(top: Radius.circular(AppRadius.sheet))),
       builder: (ctx) => SafeArea(
         child: ConstrainedBox(
           constraints:
@@ -3553,7 +3558,11 @@ class _AiAssistantPageState extends State<AiAssistantPage> {
             const Divider(height: 1),
             Flexible(
               child: cards.isEmpty
-                  ? const ListTile(title: Text('这个窗口还没有提示词卡片'))
+                  ? const AppEmptyState(
+                      icon: Icons.style_outlined,
+                      title: '这个窗口还没有提示词卡片',
+                      message: '让助手写一段提示词，卡片会出现在这里。',
+                    )
                   : ListView.builder(
                       shrinkWrap: true,
                       itemCount: cards.length,
@@ -3656,7 +3665,7 @@ class _AiAssistantPageState extends State<AiAssistantPage> {
       isScrollControlled: true,
       backgroundColor: AppColors.cardSolid,
       shape: const RoundedRectangleBorder(
-          borderRadius: BorderRadius.vertical(top: Radius.circular(22))),
+          borderRadius: BorderRadius.vertical(top: Radius.circular(AppRadius.sheet))),
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setSheet) {
           final shown = models
@@ -3702,6 +3711,7 @@ class _AiAssistantPageState extends State<AiAssistantPage> {
                           labelText: 'API Key',
                           border: const OutlineInputBorder(),
                           suffixIcon: IconButton(
+                            tooltip: showKey ? '隐藏密钥' : '显示密钥',
                             icon: Icon(showKey
                                 ? Icons.visibility_off_outlined
                                 : Icons.visibility_outlined),
@@ -3971,7 +3981,7 @@ class _AiAssistantPageState extends State<AiAssistantPage> {
       isScrollControlled: true,
       backgroundColor: AppColors.cardSolid,
       shape: const RoundedRectangleBorder(
-          borderRadius: BorderRadius.vertical(top: Radius.circular(22))),
+          borderRadius: BorderRadius.vertical(top: Radius.circular(AppRadius.sheet))),
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setSheet) {
           final q = searchC.text.trim();
@@ -4206,11 +4216,11 @@ class _AiAssistantPageState extends State<AiAssistantPage> {
             padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
             decoration: BoxDecoration(
               color: color.withOpacity(0.10),
-              borderRadius: BorderRadius.circular(999),
+              borderRadius: BorderRadius.circular(AppRadius.pill),
             ),
             child: Text(label,
                 style: TextStyle(
-                    fontSize: 11.5, fontWeight: FontWeight.w700, color: color)),
+                    fontSize: 12, fontWeight: FontWeight.w700, color: color)),
           ),
           const Spacer(),
           InkWell(
@@ -4260,8 +4270,7 @@ class _AiAssistantPageState extends State<AiAssistantPage> {
       return out;
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(context)
-            .showSnackBar(SnackBar(content: Text('选图失败：$e')));
+        showErrorToast(context, '选图失败：$e', next: '换一张图片再试');
       }
       return const [];
     }
@@ -4274,7 +4283,7 @@ class _AiAssistantPageState extends State<AiAssistantPage> {
       context: context,
       backgroundColor: AppColors.cardSolid,
       shape: const RoundedRectangleBorder(
-          borderRadius: BorderRadius.vertical(top: Radius.circular(22))),
+          borderRadius: BorderRadius.vertical(top: Radius.circular(AppRadius.sheet))),
       builder: (ctx) => SafeArea(
         child: Column(mainAxisSize: MainAxisSize.min, children: [
           ListTile(
@@ -4375,8 +4384,7 @@ class _AiAssistantPageState extends State<AiAssistantPage> {
           .showSnackBar(const SnackBar(content: Text('已设为参考图')));
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(context)
-            .showSnackBar(SnackBar(content: Text('设置参考图失败：$e')));
+        showErrorToast(context, '设置参考图失败：$e', next: '换一张图片再试');
       }
     }
   }
@@ -4390,7 +4398,7 @@ class _AiAssistantPageState extends State<AiAssistantPage> {
       isScrollControlled: true,
       backgroundColor: AppColors.cardSolid,
       shape: const RoundedRectangleBorder(
-          borderRadius: BorderRadius.vertical(top: Radius.circular(22))),
+          borderRadius: BorderRadius.vertical(top: Radius.circular(AppRadius.sheet))),
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setSheet) {
           void changed() {
@@ -4542,7 +4550,7 @@ class _AiAssistantPageState extends State<AiAssistantPage> {
       padding: const EdgeInsets.fromLTRB(12, 10, 12, 6),
       decoration: BoxDecoration(
         color: AppColors.fill,
-        borderRadius: BorderRadius.circular(16),
+        borderRadius: BorderRadius.circular(AppRadius.xl),
         border: Border.all(color: AppColors.line),
       ),
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
@@ -4550,7 +4558,7 @@ class _AiAssistantPageState extends State<AiAssistantPage> {
           GestureDetector(
             onTap: () => _viewImage(r.path),
             child: ClipRRect(
-              borderRadius: BorderRadius.circular(10),
+              borderRadius: BorderRadius.circular(AppRadius.chip),
               child: Image.file(File(r.path),
                   width: 44,
                   height: 56,
@@ -4695,7 +4703,7 @@ class _AiAssistantPageState extends State<AiAssistantPage> {
     showDialog<void>(
       context: context,
       builder: (ctx) => Dialog(
-        insetPadding: const EdgeInsets.all(16),
+        insetPadding: const EdgeInsets.all(AppSpace.edge),
         child: GestureDetector(
           onTap: () => Navigator.pop(ctx),
           child: Image.file(File(path), fit: BoxFit.contain),
@@ -4745,7 +4753,7 @@ class _AiAssistantPageState extends State<AiAssistantPage> {
       isScrollControlled: true,
       backgroundColor: AppColors.cardSolid,
       shape: const RoundedRectangleBorder(
-          borderRadius: BorderRadius.vertical(top: Radius.circular(22))),
+          borderRadius: BorderRadius.vertical(top: Radius.circular(AppRadius.sheet))),
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setSheet) => SafeArea(
         child: Padding(
@@ -4854,10 +4862,10 @@ class _AiAssistantPageState extends State<AiAssistantPage> {
     final useNl = _settings.aiUseNl;
     return Container(
       margin: const EdgeInsets.only(top: 10),
-      padding: const EdgeInsets.all(14),
+      padding: const EdgeInsets.all(AppSpace.cardPad),
       decoration: BoxDecoration(
         color: AppColors.fill,
-        borderRadius: BorderRadius.circular(16),
+        borderRadius: BorderRadius.circular(AppRadius.xl),
         border: Border.all(color: AppColors.line),
       ),
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
@@ -4966,7 +4974,7 @@ class _AiAssistantPageState extends State<AiAssistantPage> {
       context: context,
       backgroundColor: AppColors.cardSolid,
       shape: const RoundedRectangleBorder(
-          borderRadius: BorderRadius.vertical(top: Radius.circular(22))),
+          borderRadius: BorderRadius.vertical(top: Radius.circular(AppRadius.sheet))),
       builder: (ctx) => SafeArea(
         child: Column(mainAxisSize: MainAxisSize.min, children: [
           ListTile(
@@ -5032,18 +5040,18 @@ class _AiAssistantPageState extends State<AiAssistantPage> {
     );
   }
 
-  Widget _capsule(String label, VoidCallback onTap) => InkWell(
+  Widget _capsule(String label, VoidCallback onTap) => Pressable(
         onTap: onTap,
-        borderRadius: BorderRadius.circular(999),
+        semanticLabel: label,
         child: Container(
-          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+          padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 3),
           decoration: BoxDecoration(
             color: AppColors.fill,
-            borderRadius: BorderRadius.circular(999),
+            borderRadius: BorderRadius.circular(AppRadius.pill),
             border: Border.all(color: AppColors.line),
           ),
           child: Text(label,
-              style: TextStyle(fontSize: 11, color: AppColors.ink2)),
+              style: TextStyle(fontSize: 12, color: AppColors.ink2)),
         ),
       );
 
@@ -5066,7 +5074,9 @@ class _AiAssistantPageState extends State<AiAssistantPage> {
             if (_configured && conv != null)
               Padding(
                 padding: const EdgeInsets.only(top: 3),
-                child: Wrap(spacing: 6, children: [
+                // 胶囊一行横滑 + 边缘渐隐，不再换行挤压标题；
+                // token 低频放最后，滑到才看。
+                child: FadeScrollRow(children: [
                   _capsule(_settings.aiModel, _openSettings),
                   _capsule(
                       '思考${const {
@@ -5076,7 +5086,6 @@ class _AiAssistantPageState extends State<AiAssistantPage> {
                         'high': '高'
                       }[_settings.aiThinking]}',
                       _openSettings),
-                  _capsule(tokenLabel(_tokenBreakdown.total), _openTokenDetail),
                   _capsule(
                       '规则 ${_store.rules.where((r) => r.enabled).length}'
                       '/${_store.rules.length}',
@@ -5091,6 +5100,7 @@ class _AiAssistantPageState extends State<AiAssistantPage> {
                           ? '参考图 无'
                           : '参考图 ${conv.enabledReferences.length}/${conv.references.length}',
                       _openReferenceManager),
+                  _capsule(tokenLabel(_tokenBreakdown.total), _openTokenDetail),
                 ]),
               ),
           ],
@@ -5148,7 +5158,7 @@ class _AiAssistantPageState extends State<AiAssistantPage> {
                           child: Opacity(
                             opacity: r.enabled ? 1 : 0.35,
                             child: ClipRRect(
-                              borderRadius: BorderRadius.circular(6),
+                              borderRadius: BorderRadius.circular(AppRadius.xs),
                               child: Image.file(File(r.path),
                                   width: 24,
                                   height: 30,
@@ -5226,7 +5236,7 @@ class _AiAssistantPageState extends State<AiAssistantPage> {
                                 height: 52,
                                 decoration: BoxDecoration(
                                   color: AppColors.blue.withOpacity(0.10),
-                                  borderRadius: BorderRadius.circular(16),
+                                  borderRadius: BorderRadius.circular(AppRadius.xl),
                                 ),
                                 child: Icon(Icons.auto_awesome_outlined,
                                     size: 26, color: AppColors.blue),
@@ -5275,7 +5285,7 @@ class _AiAssistantPageState extends State<AiAssistantPage> {
                                     const EdgeInsets.fromLTRB(14, 10, 14, 10),
                                 decoration: BoxDecoration(
                                   color: AppColors.cardSolid,
-                                  borderRadius: BorderRadius.circular(18),
+                                  borderRadius: BorderRadius.circular(AppRadius.cardXl),
                                   border: Border.all(color: AppColors.line),
                                 ),
                                 child: Column(
@@ -5333,7 +5343,7 @@ class _AiAssistantPageState extends State<AiAssistantPage> {
                                   color: mine
                                       ? AppColors.blue.withOpacity(0.12)
                                       : AppColors.cardSolid,
-                                  borderRadius: BorderRadius.circular(18),
+                                  borderRadius: BorderRadius.circular(AppRadius.cardXl),
                                   border: Border.all(
                                       color: m.error
                                           ? AppColors.red.withOpacity(0.45)
@@ -5408,7 +5418,7 @@ class _AiAssistantPageState extends State<AiAssistantPage> {
                                                   child: Text(
                                                       '已查标签词库：${m.tagLookups.join('、')}',
                                                       style: TextStyle(
-                                                          fontSize: 11.5,
+                                                          fontSize: 12,
                                                           color:
                                                               AppColors.ink3)),
                                                 ),
@@ -5421,7 +5431,7 @@ class _AiAssistantPageState extends State<AiAssistantPage> {
                                           child: Text(
                                               '当前模型不支持看图，本轮已去掉图片用文字回答；换视觉模型可看图。',
                                               style: TextStyle(
-                                                  fontSize: 11.5,
+                                                  fontSize: 12,
                                                   color: AppColors.orange)),
                                         ),
                                       for (final card in m.cards) _card(card),
@@ -5457,7 +5467,7 @@ class _AiAssistantPageState extends State<AiAssistantPage> {
                                         horizontal: 10),
                                     child: Text('上下文已清空 · 以上不发给模型',
                                         style: TextStyle(
-                                            fontSize: 11,
+                                            fontSize: 12,
                                             color: AppColors.ink3)),
                                   ),
                                   const Expanded(child: Divider()),
@@ -5537,7 +5547,7 @@ class _AiAssistantPageState extends State<AiAssistantPage> {
                           padding: const EdgeInsets.only(right: 8),
                           child: Stack(children: [
                             ClipRRect(
-                              borderRadius: BorderRadius.circular(12),
+                              borderRadius: BorderRadius.circular(AppRadius.md),
                               child: Image.file(File(_pendingImages[i]),
                                   width: 54,
                                   height: 68,
@@ -5601,7 +5611,7 @@ class _AiAssistantPageState extends State<AiAssistantPage> {
                               filled: true,
                               fillColor: AppColors.fill,
                               border: OutlineInputBorder(
-                                borderRadius: BorderRadius.circular(20),
+                                borderRadius: BorderRadius.circular(AppRadius.float),
                                 borderSide: BorderSide.none,
                               ),
                               contentPadding: const EdgeInsets.symmetric(
@@ -5616,7 +5626,7 @@ class _AiAssistantPageState extends State<AiAssistantPage> {
                                 _busy ? AppColors.red : AppColors.blue,
                             disabledBackgroundColor: AppColors.fill2,
                             shape: const CircleBorder(),
-                            padding: const EdgeInsets.all(14),
+                            padding: const EdgeInsets.all(AppSpace.cardPad),
                           ),
                           onPressed: _busy
                               ? _stop

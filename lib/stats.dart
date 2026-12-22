@@ -5,12 +5,12 @@ import 'drag_select.dart';
 
 import 'theme.dart';
 
-Color _kBlue = AppColors.blue;
-Color _kBlueDark = AppColors.blueDeep;
-Color _kInk = AppColors.ink;
-Color _kGray = AppColors.ink2;
-Color _kBg = AppColors.bg;
-Color _kCard = AppColors.fillSolid;
+Color get _kBlue => AppColors.blue; // getter：随深浅色板切换，不快照
+Color get _kBlueDark => AppColors.blueDeep; // getter：随深浅色板切换，不快照
+Color get _kInk => AppColors.ink; // getter：随深浅色板切换，不快照
+Color get _kGray => AppColors.ink2; // getter：随深浅色板切换，不快照
+Color get _kBg => AppColors.bg; // getter：随深浅色板切换，不快照
+Color get _kCard => AppColors.fillSolid; // getter：随深浅色板切换，不快照
 
 class GenRecord {
   final int createdAt;
@@ -247,7 +247,7 @@ class _StatsPageState extends State<StatsPage> {
                                     if (buckets[bi].$2 + buckets[bi].$3 > 0)
                                       Text('${buckets[bi].$2 + buckets[bi].$3}',
                                           style: TextStyle(
-                                              fontSize: 9,
+                                              fontSize: 10.5,
                                               fontWeight: bi == sel
                                                   ? FontWeight.w700
                                                   : FontWeight.w400,
@@ -283,7 +283,7 @@ class _StatsPageState extends State<StatsPage> {
                                     const SizedBox(height: 4),
                                     Text(buckets[bi].$1,
                                         style: TextStyle(
-                                            fontSize: 8.5, color: _kGray),
+                                            fontSize: 10.5, color: _kGray),
                                         maxLines: 1,
                                         overflow: TextOverflow.clip),
                                   ],
@@ -306,14 +306,14 @@ class _StatsPageState extends State<StatsPage> {
                           builder: (context, scale, child) =>
                               Transform.scale(scale: scale, child: child),
                           child: ClipRRect(
-                            borderRadius: BorderRadius.circular(14),
+                            borderRadius: BorderRadius.circular(AppRadius.lg),
                             child: Container(
                               width: 124,
                               padding: const EdgeInsets.symmetric(
                                   horizontal: 10, vertical: 7),
                               decoration: BoxDecoration(
-                                color: Colors.white.withOpacity(0.94),
-                                borderRadius: BorderRadius.circular(14),
+                                color: AppColors.frosted,
+                                borderRadius: BorderRadius.circular(AppRadius.lg),
                                 boxShadow: [
                                   BoxShadow(
                                     color: _kBlue.withOpacity(0.18),
@@ -391,11 +391,11 @@ class _StatsPageState extends State<StatsPage> {
     // 12 列（周）x 7 行（星期），最后一列含今天
     final start = today.subtract(Duration(days: 12 * 7 - 1));
     return Container(
-      padding: const EdgeInsets.all(12),
+      padding: const EdgeInsets.all(AppSpace.md),
       decoration: BoxDecoration(
-        color: Colors.white.withOpacity(0.55),
-        borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: Colors.white.withOpacity(0.70)),
+        color: AppColors.card,
+        borderRadius: BorderRadius.circular(AppRadius.xl),
+        border: Border.all(color: AppColors.frostedBorder),
       ),
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -440,16 +440,16 @@ class _StatsPageState extends State<StatsPage> {
       child: Container(
         padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
         decoration: BoxDecoration(
-          color: Colors.white.withOpacity(0.60),
-          borderRadius: BorderRadius.circular(16),
-          border: Border.all(color: Colors.white.withOpacity(0.70)),
+          color: AppColors.card,
+          borderRadius: BorderRadius.circular(AppRadius.xl),
+          border: Border.all(color: AppColors.frostedBorder),
           boxShadow: const [
             BoxShadow(
                 color: Color(0x0A000000), blurRadius: 10, offset: Offset(0, 2))
           ],
         ),
         child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          Text(label, style: TextStyle(fontSize: 11.5, color: _kGray)),
+          Text(label, style: TextStyle(fontSize: 12, color: _kGray)),
           const SizedBox(height: 4),
           Text(value,
               style: TextStyle(
@@ -484,9 +484,9 @@ class _StatsPageState extends State<StatsPage> {
         LinearProgressIndicator(
           value: total == 0 ? 0 : e.value / total,
           minHeight: 8,
-          backgroundColor: const Color(0x29787880),
+          backgroundColor: AppColors.fill2,
           color: _kBlue,
-          borderRadius: BorderRadius.circular(99),
+          borderRadius: BorderRadius.circular(AppRadius.pill),
         ),
         const SizedBox(height: 10),
       ],

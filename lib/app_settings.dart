@@ -219,6 +219,13 @@ class AppSettings {
   /// 自动去掉图片重试）。关掉则只发文字，参考图仍可用于生图固定外貌。
   bool aiVision;
 
+  /// 「更多」菜单各功能使用次数（precise/inpaint/presets/assistant），
+  /// 菜单按频次排序，常用靠下近拇指。旧设置文件无此字段时为空。
+  Map<String, int> funcMenuCounts;
+
+  /// 「更多」菜单上次使用的功能 id，菜单里标小点提示。
+  String funcMenuLast;
+
   AppSettings({
     this.cancelMode = CancelMode.tap,
     this.autoCollapseSheet = false,
@@ -281,7 +288,9 @@ class AppSettings {
     this.aiMaxImagesEnabled = true,
     this.aiMaxImages = 4,
     this.aiVision = true,
-  });
+    Map<String, int>? funcMenuCounts,
+    this.funcMenuLast = '',
+  }) : funcMenuCounts = funcMenuCounts ?? <String, int>{};
 
   AppSettings copyWith({
     CancelMode? cancelMode,
@@ -345,6 +354,8 @@ class AppSettings {
     bool? aiMaxImagesEnabled,
     int? aiMaxImages,
     bool? aiVision,
+    Map<String, int>? funcMenuCounts,
+    String? funcMenuLast,
   }) {
     return AppSettings(
       cancelMode: cancelMode ?? this.cancelMode,
@@ -409,6 +420,8 @@ class AppSettings {
       aiMaxImagesEnabled: aiMaxImagesEnabled ?? this.aiMaxImagesEnabled,
       aiMaxImages: aiMaxImages ?? this.aiMaxImages,
       aiVision: aiVision ?? this.aiVision,
+      funcMenuCounts: funcMenuCounts ?? Map.of(this.funcMenuCounts),
+      funcMenuLast: funcMenuLast ?? this.funcMenuLast,
     );
   }
 
@@ -474,6 +487,8 @@ class AppSettings {
         'aiMaxImagesEnabled': aiMaxImagesEnabled,
         'aiMaxImages': aiMaxImages,
         'aiVision': aiVision,
+        'funcMenuCounts': funcMenuCounts,
+        'funcMenuLast': funcMenuLast,
         'schemaVersion': SettingsStore.schemaVersion,
       };
 
@@ -633,7 +648,21 @@ class AppSettings {
               .clamp(1, 50))
           .toInt(),
       aiVision: _parseBool(json['aiVision']) ?? defaults.aiVision,
+      funcMenuCounts: _parseCounts(json['funcMenuCounts']),
+      funcMenuLast: json['funcMenuLast'] is String
+          ? json['funcMenuLast'] as String
+          : defaults.funcMenuLast,
     );
+  }
+
+  static Map<String, int> _parseCounts(Object? value) {
+    if (value is! Map) return <String, int>{};
+    final out = <String, int>{};
+    value.forEach((k, v) {
+      final n = _parseInt(v);
+      if (k is String && n != null && n > 0) out[k] = n;
+    });
+    return out;
   }
 
   static CancelMode? _parseCancelMode(Object? value) {

@@ -7,9 +7,9 @@ import 'package:flutter/services.dart';
 import 'theme.dart';
 
 // 与 main.dart 顶部常量同值，但用下划线私有命名，避免 import 后冲突。
-Color _blue = AppColors.blue;
-Color _ink = AppColors.ink;
-Color _gray = AppColors.ink2;
+Color get _blue => AppColors.blue; // getter：随深浅色板切换，不快照
+Color get _ink => AppColors.ink; // getter：随深浅色板切换，不快照
+Color get _gray => AppColors.ink2; // getter：随深浅色板切换，不快照
 
 /// 因此横滑滚动/翻页不会误触发 scrub。
 const Duration _grabDelay = Duration(milliseconds: 250);
@@ -220,7 +220,7 @@ mixin _ScrubMixin<T extends StatefulWidget> on State<T> {
       child: IgnorePointer(
         child: Container(
           decoration: BoxDecoration(
-            borderRadius: BorderRadius.circular(14),
+            borderRadius: BorderRadius.circular(AppRadius.lg),
             boxShadow: [
               BoxShadow(
                 color: AppColors.blue.withOpacity(0.16),
@@ -236,11 +236,11 @@ mixin _ScrubMixin<T extends StatefulWidget> on State<T> {
             builder: (context, scale, child) =>
                 Transform.scale(scale: scale, child: child),
             child: ClipRRect(
-              borderRadius: BorderRadius.circular(14),
+              borderRadius: BorderRadius.circular(AppRadius.lg),
               child: Container(
                 padding:
                     const EdgeInsets.symmetric(horizontal: 14, vertical: 7),
-                color: Colors.white.withOpacity(0.94),
+                color: AppColors.frosted,
                 child: Text(text, style: style),
               ),
             ),
@@ -349,7 +349,7 @@ class _DragSegmentedState<T> extends State<DragSegmented<T>>
         padding: const EdgeInsets.all(_pad),
         decoration: BoxDecoration(
           color: AppColors.fill,
-          borderRadius: BorderRadius.circular(12),
+          borderRadius: BorderRadius.circular(AppRadius.md),
         ),
         child: LayoutBuilder(
           builder: (context, constraints) {
@@ -382,7 +382,7 @@ class _DragSegmentedState<T> extends State<DragSegmented<T>>
                       curve: AppMotion.fluidSpring,
                       child: Container(
                         decoration: BoxDecoration(
-                          color: Colors.white,
+                          color: AppColors.cardSolid,
                           borderRadius: BorderRadius.circular(9),
                           boxShadow: [
                             BoxShadow(
@@ -600,7 +600,7 @@ class _DragChipsState<T> extends State<DragChips<T>>
           Text(
             item.$2,
             style: TextStyle(
-              fontSize: 11,
+              fontSize: 12,
               fontWeight: active ? FontWeight.w600 : FontWeight.w500,
               color: item.$3 == 0 && !active
                   ? _gray.withOpacity(0.55)
@@ -612,7 +612,7 @@ class _DragChipsState<T> extends State<DragChips<T>>
           if (item.$3 >= 0) ...[
             const SizedBox(width: 3),
             Text('${item.$3}',
-                style: TextStyle(fontSize: 9, color: AppColors.ink3)),
+                style: TextStyle(fontSize: 10.5, color: AppColors.ink3)),
           ],
         ],
       ),
@@ -665,7 +665,7 @@ class _DragChipsState<T> extends State<DragChips<T>>
                       color: highlight == null && i == display
                           ? _blue.withOpacity(0.12)
                           : Colors.transparent,
-                      borderRadius: BorderRadius.circular(99),
+                      borderRadius: BorderRadius.circular(AppRadius.pill),
                     ),
                     child: Opacity(
                       opacity: 0,
@@ -688,7 +688,7 @@ class _DragChipsState<T> extends State<DragChips<T>>
                     decoration: BoxDecoration(
                       color: _blue.withOpacity(0.12),
                       border: Border.all(color: _blue.withOpacity(0.32)),
-                      borderRadius: BorderRadius.circular(99),
+                      borderRadius: BorderRadius.circular(AppRadius.pill),
                     ),
                   ),
                 ),

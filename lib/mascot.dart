@@ -1055,7 +1055,7 @@ class MascotAboutCard extends StatelessWidget {
               ),
               const SizedBox(height: 4),
               Text(name,
-                  style: const TextStyle(fontSize: 10, color: kGrayMascot)),
+                  style: const TextStyle(fontSize: 10.5, color: kGrayMascot)),
             ]),
             const SizedBox(width: 12),
           ],

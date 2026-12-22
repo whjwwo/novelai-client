@@ -8,12 +8,12 @@ import 'package:flutter/material.dart';
 import 'theme.dart';
 
 // 与 main.dart 顶部常量同值，但用下划线私有命名，避免 import 后冲突。
-Color _blue = AppColors.blue;
-Color _ink = AppColors.ink;
-Color _gray = AppColors.ink2;
-Color _bg = AppColors.bg;
-Color _card = AppColors.fillSolid;
-Color _orange = AppColors.orange;
+Color get _blue => AppColors.blue; // getter：随深浅色板切换，不快照
+Color get _ink => AppColors.ink; // getter：随深浅色板切换，不快照
+Color get _gray => AppColors.ink2; // getter：随深浅色板切换，不快照
+Color get _bg => AppColors.bg; // getter：随深浅色板切换，不快照
+Color get _card => AppColors.fillSolid; // getter：随深浅色板切换，不快照
+Color get _orange => AppColors.orange; // getter：随深浅色板切换，不快照
 /// [prompt] 为输入框当前文本。回调完成或抛错后页面恢复按钮状态；
 /// 是否关闭页面由调用方决定。
 typedef InpaintGenerateCallback = Future<void> Function(
@@ -314,7 +314,7 @@ class _InpaintPageState extends State<InpaintPage> {
       await widget.onGenerate(maskPng, _promptController.text.trim());
     } catch (e) {
       if (mounted) {
-        showTopToast(context, '生成失败：$e');
+        showErrorToast(context, '生成失败：$e', next: '检查网络与额度后重试');
       }
     } finally {
       if (mounted) setState(() => _generating = false);
@@ -332,6 +332,7 @@ class _InpaintPageState extends State<InpaintPage> {
           surfaceTintColor: Colors.transparent,
           elevation: 0,
           leading: IconButton(
+            tooltip: '关闭',
             icon: Icon(Icons.close, color: _ink),
             onPressed:
                 _generating ? null : () => Navigator.of(context).pop(),
@@ -353,7 +354,7 @@ class _InpaintPageState extends State<InpaintPage> {
                       const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
                   decoration: BoxDecoration(
                     color: _orange.withOpacity(0.12),
-                    borderRadius: BorderRadius.circular(12),
+                    borderRadius: BorderRadius.circular(AppRadius.md),
                   ),
                   child: Row(
                     children: [
@@ -428,7 +429,7 @@ class _InpaintPageState extends State<InpaintPage> {
                 rect: rect,
                 child: Container(
                   decoration: BoxDecoration(
-                    borderRadius: BorderRadius.circular(12),
+                    borderRadius: BorderRadius.circular(AppRadius.md),
                     boxShadow: [
                       BoxShadow(
                         color: Colors.black.withOpacity(0.10),
@@ -438,7 +439,7 @@ class _InpaintPageState extends State<InpaintPage> {
                     ],
                   ),
                   child: ClipRRect(
-                    borderRadius: BorderRadius.circular(12),
+                    borderRadius: BorderRadius.circular(AppRadius.md),
                     child: RawImage(image: _image, fit: BoxFit.fill),
                   ),
                 ),
@@ -446,7 +447,7 @@ class _InpaintPageState extends State<InpaintPage> {
               Positioned.fromRect(
                 rect: rect,
                 child: ClipRRect(
-                  borderRadius: BorderRadius.circular(12),
+                  borderRadius: BorderRadius.circular(AppRadius.md),
                   child: CustomPaint(
                     painter: _MaskPainter(
                       strokes: _strokes,
@@ -554,19 +555,19 @@ class _InpaintPageState extends State<InpaintPage> {
               contentPadding:
                   const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
               border: OutlineInputBorder(
-                borderRadius: BorderRadius.circular(14),
+                borderRadius: BorderRadius.circular(AppRadius.lg),
                 borderSide: BorderSide.none,
               ),
               enabledBorder: OutlineInputBorder(
-                borderRadius: BorderRadius.circular(14),
+                borderRadius: BorderRadius.circular(AppRadius.lg),
                 borderSide: BorderSide.none,
               ),
               focusedBorder: OutlineInputBorder(
-                borderRadius: BorderRadius.circular(14),
+                borderRadius: BorderRadius.circular(AppRadius.lg),
                 borderSide: BorderSide(color: _blue, width: 1.2),
               ),
               disabledBorder: OutlineInputBorder(
-                borderRadius: BorderRadius.circular(14),
+                borderRadius: BorderRadius.circular(AppRadius.lg),
                 borderSide: BorderSide.none,
               ),
             ),
@@ -590,7 +591,7 @@ class _InpaintPageState extends State<InpaintPage> {
                     backgroundColor: _blue,
                     disabledBackgroundColor: _gray.withOpacity(0.35),
                     shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(14),
+                      borderRadius: BorderRadius.circular(AppRadius.lg),
                     ),
                   ),
                   child: _generating
@@ -641,8 +642,8 @@ class _InpaintPageState extends State<InpaintPage> {
         child: Container(
           padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
           decoration: BoxDecoration(
-            color: active ? Colors.white : Colors.transparent,
-            borderRadius: BorderRadius.circular(8),
+            color: active ? AppColors.cardSolid : Colors.transparent,
+            borderRadius: BorderRadius.circular(AppRadius.sm),
             boxShadow: active
                 ? [
                     BoxShadow(
@@ -669,7 +670,7 @@ class _InpaintPageState extends State<InpaintPage> {
       padding: const EdgeInsets.all(3),
       decoration: BoxDecoration(
         color: _card,
-        borderRadius: BorderRadius.circular(10),
+        borderRadius: BorderRadius.circular(AppRadius.chip),
       ),
       child: Row(
         mainAxisSize: MainAxisSize.min,
@@ -697,7 +698,7 @@ class _InpaintPageState extends State<InpaintPage> {
           padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
           decoration: BoxDecoration(
             color: _card,
-            borderRadius: BorderRadius.circular(14),
+            borderRadius: BorderRadius.circular(AppRadius.lg),
           ),
           child: Row(
             mainAxisSize: MainAxisSize.min,
