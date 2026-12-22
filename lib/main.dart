@@ -7538,38 +7538,84 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                         : targets().fold<int>(
                             0, (a, t) => a + countOccurrences(t.$2.text, q));
                     return AlertDialog(
-                      title: const Text('查找替换'),
+                      shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(24)),
+                      title: Row(children: [
+                        Container(
+                          width: 34,
+                          height: 34,
+                          decoration: BoxDecoration(
+                              color: kBlue.withValues(alpha: 0.10),
+                              borderRadius: BorderRadius.circular(11)),
+                          child: Icon(Icons.find_replace_rounded,
+                              size: 19, color: kBlue),
+                        ),
+                        const SizedBox(width: 10),
+                        const Text('查找替换',
+                            style: TextStyle(
+                                fontSize: 17, fontWeight: FontWeight.w700)),
+                      ]),
                       content:
                           Column(mainAxisSize: MainAxisSize.min, children: [
                         TextField(
                           controller: findCtrl,
                           autofocus: true,
-                          decoration: const InputDecoration(
-                              labelText: '查找', hintText: '如 blue hair'),
+                          decoration: InputDecoration(
+                              labelText: '查找',
+                              hintText: '如 blue hair',
+                              filled: true,
+                              fillColor: AppColors.fill,
+                              border: OutlineInputBorder(
+                                  borderRadius: BorderRadius.circular(14),
+                                  borderSide: BorderSide.none)),
                           onChanged: (_) => setDlg(() {}),
                         ),
                         const SizedBox(height: 10),
                         TextField(
                           controller: replCtrl,
-                          decoration: const InputDecoration(
-                              labelText: '替换为', hintText: '留空即删除'),
+                          decoration: InputDecoration(
+                              labelText: '替换为',
+                              hintText: '留空即删除',
+                              filled: true,
+                              fillColor: AppColors.fill,
+                              border: OutlineInputBorder(
+                                  borderRadius: BorderRadius.circular(14),
+                                  borderSide: BorderSide.none)),
                         ),
                         SwitchListTile(
-                          contentPadding: EdgeInsets.zero,
+                          shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(14)),
+                          tileColor: AppColors.fill,
+                          contentPadding:
+                              const EdgeInsets.symmetric(horizontal: 12),
                           title: const Text('跨全部字段（正面/负面/角色）',
                               style: TextStyle(fontSize: 13.5)),
                           value: allFields,
                           onChanged: (v) => setDlg(() => allFields = v),
                         ),
+                        const SizedBox(height: 10),
                         Align(
                           alignment: Alignment.centerLeft,
-                          child: Text(
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(
+                                horizontal: 10, vertical: 5),
+                            decoration: BoxDecoration(
+                                color: total > 0
+                                    ? kBlue.withValues(alpha: 0.10)
+                                    : AppColors.fill,
+                                borderRadius:
+                                    BorderRadius.circular(AppRadius.pill)),
+                            child: Text(
                               q.isEmpty
                                   ? '输入查找词后显示命中数'
                                   : total == 0
                                       ? '未找到「$q」'
                                       : '共命中 $total 处${allFields ? '（全部字段）' : '（${fieldLabel()}）'}',
-                              style: TextStyle(fontSize: 12.5, color: kGray)),
+                                style: TextStyle(
+                                    fontSize: 12.5,
+                                    fontWeight: FontWeight.w600,
+                                    color: total > 0 ? kBlue : kGray)),
+                          ),
                         ),
                       ]),
                       actions: [
@@ -7647,7 +7693,11 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                 context: context,
                 builder: (ctx) => StatefulBuilder(
                   builder: (ctx, setDlg) => AlertDialog(
-                    title: const Text('提示词历史'),
+                    shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(24)),
+                    title: const Text('提示词历史',
+                        style: TextStyle(
+                            fontSize: 17, fontWeight: FontWeight.w700)),
                     content: SizedBox(
                       width: double.maxFinite,
                       child: _promptHistory.isEmpty
@@ -8356,27 +8406,49 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                                                   IconData icon,
                                                   String tip,
                                                   VoidCallback? onTap) =>
-                                              IconButton(
-                                                tooltip: tip,
-                                                visualDensity:
-                                                    VisualDensity.compact,
-                                                constraints:
-                                                    const BoxConstraints(
-                                                        minWidth: 34,
-                                                        minHeight: 34),
-                                                padding: EdgeInsets.zero,
-                                                onPressed: onTap,
-                                                icon: Icon(icon,
-                                                    size: 19,
-                                                    color: onTap == null
-                                                        ? AppColors.ink3
-                                                        : kBlue),
+                                              Padding(
+                                                padding: const EdgeInsets.only(
+                                                    left: 5),
+                                                child: Material(
+                                                  color: onTap == null
+                                                      ? AppColors.fill
+                                                      : AppColors.cardSolid,
+                                                  shape: const CircleBorder(),
+                                                  child: IconButton(
+                                                    tooltip: tip,
+                                                    visualDensity:
+                                                        VisualDensity.compact,
+                                                    constraints:
+                                                        const BoxConstraints(
+                                                            minWidth: 34,
+                                                            minHeight: 34),
+                                                    padding: EdgeInsets.zero,
+                                                    onPressed: onTap,
+                                                    icon: Icon(icon,
+                                                        size: 18,
+                                                        color: onTap == null
+                                                            ? AppColors.ink3
+                                                            : kBlue),
+                                                  ),
+                                                ),
                                               );
-                                          return Column(
-                                              crossAxisAlignment:
-                                                  CrossAxisAlignment.start,
-                                              children: [
-                                                Row(children: [
+                                          return Container(
+                                              margin: const EdgeInsets.only(
+                                                  bottom: 8),
+                                              padding:
+                                                  const EdgeInsets.fromLTRB(
+                                                      10, 6, 6, 2),
+                                              decoration: BoxDecoration(
+                                                color: AppColors.fill,
+                                                borderRadius:
+                                                    BorderRadius.circular(
+                                                        AppRadius.lg),
+                                              ),
+                                              child: Column(
+                                                  crossAxisAlignment:
+                                                      CrossAxisAlignment.start,
+                                                  children: [
+                                                    Row(children: [
                                                   Expanded(
                                                     child: Text(stats.label,
                                                         maxLines: 1,
@@ -8484,9 +8556,28 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                                                           : null),
                                                   toolBtn(Icons.history,
                                                       '提示词历史', showHistory),
-                                                  PopupMenuButton<String>(
+                                                  Padding(
+                                                    padding:
+                                                        const EdgeInsets.only(
+                                                            left: 5),
+                                                    child: Material(
+                                                      color:
+                                                          AppColors.cardSolid,
+                                                      shape:
+                                                          const CircleBorder(),
+                                                      child:
+                                                          PopupMenuButton<
+                                                              String>(
                                                     tooltip: '更多工具',
                                                     padding: EdgeInsets.zero,
+                                                    offset:
+                                                        const Offset(0, 40),
+                                                    shape:
+                                                        RoundedRectangleBorder(
+                                                            borderRadius:
+                                                                BorderRadius
+                                                                    .circular(
+                                                                        16)),
                                                     icon: Icon(Icons.more_horiz,
                                                         size: 20, color: kBlue),
                                                     onSelected: (v) {
@@ -8501,21 +8592,75 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                                                         jumpEditor(false);
                                                       }
                                                     },
-                                                    itemBuilder: (_) => const [
-                                                      PopupMenuItem(
-                                                          value: 'format',
-                                                          child: Text(
-                                                              '一键格式化（预览）')),
-                                                      PopupMenuItem(
-                                                          value: 'check',
-                                                          child: Text('标签检查')),
-                                                      PopupMenuItem(
-                                                          value: 'top',
-                                                          child: Text('回到顶部')),
-                                                      PopupMenuItem(
-                                                          value: 'bottom',
-                                                          child: Text('回到底部')),
+                                                    itemBuilder: (_) => [
+                                                      for (final it in const [
+                                                        (
+                                                          'format',
+                                                          Icons
+                                                              .auto_fix_high_rounded,
+                                                          '一键格式化',
+                                                          '预览后应用'
+                                                        ),
+                                                        (
+                                                          'check',
+                                                          Icons
+                                                              .fact_check_outlined,
+                                                          '标签检查',
+                                                          '重复 / 未闭合 / 粘连'
+                                                        ),
+                                                        (
+                                                          'top',
+                                                          Icons
+                                                              .vertical_align_top_rounded,
+                                                          '回到顶部',
+                                                          ''
+                                                        ),
+                                                        (
+                                                          'bottom',
+                                                          Icons
+                                                              .vertical_align_bottom_rounded,
+                                                          '回到底部',
+                                                          ''
+                                                        ),
+                                                      ])
+                                                        PopupMenuItem(
+                                                          value: it.$1,
+                                                          child: Row(children: [
+                                                            Icon(it.$2,
+                                                                size: 19,
+                                                                color: kBlue),
+                                                            const SizedBox(
+                                                                width: 10),
+                                                            Column(
+                                                              crossAxisAlignment:
+                                                                  CrossAxisAlignment
+                                                                      .start,
+                                                              mainAxisSize:
+                                                                  MainAxisSize
+                                                                      .min,
+                                                              children: [
+                                                                Text(it.$3,
+                                                                    style: const TextStyle(
+                                                                        fontSize:
+                                                                            14,
+                                                                        fontWeight:
+                                                                            FontWeight.w600)),
+                                                                if (it
+                                                                    .$4
+                                                                    .isNotEmpty)
+                                                                  Text(it.$4,
+                                                                      style: TextStyle(
+                                                                          fontSize:
+                                                                              11.5,
+                                                                          color:
+                                                                              kGray)),
+                                                              ],
+                                                            ),
+                                                          ]),
+                                                        ),
                                                     ],
+                                                      ),
+                                                    ),
                                                   ),
                                                 ]),
                                                 Padding(
@@ -8538,8 +8683,8 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                                                                   ? AppColors
                                                                       .purple
                                                                   : kGray)),
-                                                ),
-                                              ]);
+                                                    ),
+                                                  ]));
                                         }),
                                       ],
                                       Expanded(
