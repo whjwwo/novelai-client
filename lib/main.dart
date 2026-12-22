@@ -6875,14 +6875,15 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     setState(() => _galleryVisible = true);
   }
 
-  /// 角色位置九宫格（审计 P0）：选中格蓝边+浅蓝底+角色编号，
-  /// 其他角色以编号小点标在各自格里，格子缩小不再占半屏。
+  /// 角色位置九宫格（beta.3 打磨）：标题行+坐标胶囊、格名常驻、
+  /// 选中格蓝边浅底+编号徽章，其他角色紫点在右上，底部图例+居中。
   /// 自由坐标（旧数据 x=0.4）高亮最近格并注明，不改坐标本身。
   Widget _charPositionPanel(
       _CharEditor e, int charIx, void Function(void Function()) setSheet) {
     const pts = [0.25, 0.5, 0.75];
     final selected = nearestGridIndex(e.x, e.y);
     final exact = e.x == pts[selected % 3] && e.y == pts[selected ~/ 3];
+    final centered = e.x == 0.5 && e.y == 0.5;
     return Container(
       padding: const EdgeInsets.all(AppSpace.cardPad),
       decoration: BoxDecoration(
@@ -6890,111 +6891,188 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
         borderRadius: BorderRadius.circular(AppRadius.lg),
       ),
       child: SingleChildScrollView(
-        child: Column(children: [
-          Text('${e.displayName(charIx)} 在画面中的位置（多角色时生效）',
-              style:
-                  const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600)),
-          const SizedBox(height: 10),
-          ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 264, maxHeight: 264),
-            child: AspectRatio(
-              aspectRatio: 1,
-              child: GridView.count(
-                crossAxisCount: 3,
-                mainAxisSpacing: 7,
-                crossAxisSpacing: 7,
-                physics: const NeverScrollableScrollPhysics(),
-                children: [
-                  for (var i = 0; i < 9; i++)
-                    GestureDetector(
-                      onTap: () => setSheet(() {
-                        e.x = pts[i % 3];
-                        e.y = pts[i ~/ 3];
-                        _saveIndex();
-                      }),
-                      child: Container(
-                        decoration: BoxDecoration(
-                          color: i == selected
-                              ? kBlue.withValues(alpha: 0.13)
-                              : AppColors.cardSolid,
-                          borderRadius: BorderRadius.circular(AppRadius.md),
-                          border: Border.all(
-                            color: i == selected ? kBlue : AppColors.separator,
-                            width: i == selected ? 2.2 : 1,
-                          ),
-                        ),
-                        child: Stack(children: [
-                          Center(
-                            child: Icon(Icons.person,
-                                size: i == selected ? 26 : 20,
-                                color: i == selected ? kBlue : kGray),
-                          ),
-                          if (i == selected)
-                            Positioned(
-                              top: 4,
-                              left: 4,
-                              child: Container(
-                                padding: const EdgeInsets.symmetric(
-                                    horizontal: 5, vertical: 1),
-                                decoration: BoxDecoration(
-                                  color: kBlue,
-                                  borderRadius:
-                                      BorderRadius.circular(AppRadius.pill),
-                                ),
-                                child: Text('${charIx + 1}',
-                                    style: const TextStyle(
-                                        fontSize: 10.5,
-                                        fontWeight: FontWeight.w800,
-                                        color: Colors.white)),
-                              ),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          Row(children: [
+            Expanded(
+              child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text('${e.displayName(charIx)} · 画面位置',
+                        style: const TextStyle(
+                            fontSize: 13.5, fontWeight: FontWeight.w700)),
+                    const SizedBox(height: 2),
+                    Text('多角色时生效，点格子调整站位',
+                        style: TextStyle(fontSize: 11.5, color: kGray)),
+                  ]),
+            ),
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+              decoration: BoxDecoration(
+                color: AppColors.blueTint,
+                borderRadius: BorderRadius.circular(AppRadius.pill),
+              ),
+              child: Text(
+                  exact
+                      ? '${kGridLabels[selected]} · ${e.x}, ${e.y}'
+                      : '自由坐标 ${e.x}, ${e.y}',
+                  style: TextStyle(
+                      fontSize: 11.5,
+                      fontWeight: FontWeight.w700,
+                      color: kBlueDark)),
+            ),
+          ]),
+          const SizedBox(height: 12),
+          Center(
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 252, maxHeight: 252),
+              child: AspectRatio(
+                aspectRatio: 1,
+                child: GridView.count(
+                  crossAxisCount: 3,
+                  mainAxisSpacing: 6,
+                  crossAxisSpacing: 6,
+                  physics: const NeverScrollableScrollPhysics(),
+                  children: [
+                    for (var i = 0; i < 9; i++)
+                      GestureDetector(
+                        onTap: () => setSheet(() {
+                          e.x = pts[i % 3];
+                          e.y = pts[i ~/ 3];
+                          _saveIndex();
+                        }),
+                        child: Container(
+                          decoration: BoxDecoration(
+                            color: i == selected
+                                ? AppColors.blueTint
+                                : AppColors.cardSolid,
+                            borderRadius: BorderRadius.circular(AppRadius.md),
+                            border: Border.all(
+                              color:
+                                  i == selected ? kBlue : AppColors.separator,
+                              width: i == selected ? 2 : 1,
                             ),
-                          // 其他角色的位置点（编号小圆点，停用变灰）
-                          Positioned(
-                            right: 4,
-                            bottom: 4,
-                            child:
-                                Row(mainAxisSize: MainAxisSize.min, children: [
-                              for (var j = 0; j < _chars.length; j++)
-                                if (j != charIx &&
-                                    nearestGridIndex(
-                                            _chars[j].x, _chars[j].y) ==
-                                        i)
-                                  Container(
-                                    width: 15,
-                                    height: 15,
-                                    margin: const EdgeInsets.only(left: 3),
-                                    alignment: Alignment.center,
-                                    decoration: BoxDecoration(
-                                      color: _chars[j].enabled
-                                          ? AppColors.purple
-                                          : AppColors.ink3,
-                                      shape: BoxShape.circle,
-                                    ),
-                                    child: Text('${j + 1}',
-                                        style: const TextStyle(
-                                            fontSize: 9.5,
-                                            fontWeight: FontWeight.w800,
-                                            color: Colors.white)),
-                                  ),
-                            ]),
                           ),
-                        ]),
+                          child: Stack(children: [
+                            Center(
+                              child: Column(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    Icon(Icons.person,
+                                        size: i == selected ? 24 : 19,
+                                        color:
+                                            i == selected ? kBlue : kGray),
+                                    const SizedBox(height: 2),
+                                    Text(kGridLabels[i],
+                                        style: TextStyle(
+                                            fontSize: 10.5,
+                                            fontWeight: i == selected
+                                                ? FontWeight.w700
+                                                : FontWeight.w500,
+                                            color: i == selected
+                                                ? kBlueDark
+                                                : kGray)),
+                                  ]),
+                            ),
+                            if (i == selected)
+                              Positioned(
+                                top: 4,
+                                left: 4,
+                                child: Container(
+                                  width: 16,
+                                  height: 16,
+                                  alignment: Alignment.center,
+                                  decoration: BoxDecoration(
+                                    color: kBlue,
+                                    shape: BoxShape.circle,
+                                  ),
+                                  child: Text('${charIx + 1}',
+                                      style: const TextStyle(
+                                          fontSize: 10,
+                                          fontWeight: FontWeight.w800,
+                                          color: Colors.white)),
+                                ),
+                              ),
+                            // 其他角色的位置点（编号小圆点，停用变灰）
+                            Positioned(
+                              right: 4,
+                              top: 4,
+                              child: Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    for (var j = 0; j < _chars.length; j++)
+                                      if (j != charIx &&
+                                          nearestGridIndex(
+                                                  _chars[j].x, _chars[j].y) ==
+                                              i)
+                                        Container(
+                                          width: 15,
+                                          height: 15,
+                                          margin:
+                                              const EdgeInsets.only(left: 3),
+                                          alignment: Alignment.center,
+                                          decoration: BoxDecoration(
+                                            color: _chars[j].enabled
+                                                ? AppColors.purple
+                                                : AppColors.ink3,
+                                            shape: BoxShape.circle,
+                                          ),
+                                          child: Text('${j + 1}',
+                                              style: const TextStyle(
+                                                  fontSize: 9.5,
+                                                  fontWeight: FontWeight.w800,
+                                                  color: Colors.white)),
+                                        ),
+                                  ]),
+                            ),
+                          ]),
+                        ),
                       ),
-                    ),
-                ],
+                  ],
+                ),
               ),
             ),
           ),
           const SizedBox(height: 10),
-          Text(
-              exact
-                  ? '已选「${kGridLabels[selected]}」· x=${e.x} y=${e.y}'
-                  : '坐标 x=${e.x} y=${e.y} · 最近格「${kGridLabels[selected]}」，点格可对齐',
-              style: TextStyle(
-                  fontSize: 12, fontWeight: FontWeight.w600, color: kBlueDark)),
-          const SizedBox(height: 4),
-          Text('紫点为其他角色位置；角色顺序即站位顺序，可在上方左右移动调整',
-              style: TextStyle(fontSize: 11.5, color: kGray)),
+          Row(children: [
+            Container(
+              width: 8,
+              height: 8,
+              decoration: BoxDecoration(
+                  color: AppColors.purple, shape: BoxShape.circle),
+            ),
+            const SizedBox(width: 5),
+            Text('其他角色', style: TextStyle(fontSize: 11.5, color: kGray)),
+            const SizedBox(width: 12),
+            Text('顺序即站位', style: TextStyle(fontSize: 11.5, color: kGray)),
+            const Spacer(),
+            if (!exact)
+              Text('点格可对齐坐标',
+                  style: TextStyle(fontSize: 11.5, color: kBlueDark)),
+            const SizedBox(width: 8),
+            GestureDetector(
+              onTap: centered
+                  ? null
+                  : () => setSheet(() {
+                        e.x = 0.5;
+                        e.y = 0.5;
+                        _saveIndex();
+                      }),
+              child: Container(
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                decoration: BoxDecoration(
+                  color: centered ? AppColors.fill : AppColors.cardSolid,
+                  borderRadius: BorderRadius.circular(AppRadius.pill),
+                  border: Border.all(color: AppColors.separator),
+                ),
+                child: Text(centered ? '已居中' : '居中',
+                    style: TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w600,
+                        color: centered ? AppColors.ink3 : kBlueDark)),
+              ),
+            ),
+          ]),
         ]),
       ),
     );
@@ -8093,290 +8171,565 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                                         const SizedBox(height: 8),
                                       ],
                                       if (tab == 2) ...[
-                                        // 角色分栏（审计 P1）：名字+启用点、改名/复制/排序、删除可撤销
-                                        SizedBox(
-                                          height: 34,
-                                          child: ListView(
-                                            scrollDirection: Axis.horizontal,
-                                            children: [
-                                              for (var i = 0;
-                                                  i < _chars.length;
-                                                  i++)
-                                                Padding(
-                                                  padding:
-                                                      const EdgeInsets.only(
-                                                          right: 6),
-                                                  child: ChoiceChip(
-                                                    label: Row(
-                                                        mainAxisSize:
-                                                            MainAxisSize.min,
-                                                        children: [
-                                                          Container(
-                                                            width: 7,
-                                                            height: 7,
-                                                            decoration:
-                                                                BoxDecoration(
-                                                              color: _chars[i]
-                                                                      .enabled
-                                                                  ? kBlue
-                                                                  : AppColors
-                                                                      .ink3,
-                                                              shape: BoxShape
-                                                                  .circle,
+                                        // 角色栏（beta.3 打磨）：一张统一卡片两行——
+                                        // 行1 角色选择+启用，行2 分段切换+操作组；
+                                        // 去掉 ChoiceChip 的重复勾选标记。
+                                        Builder(builder: (context) {
+                                          final ix = charIx.clamp(
+                                              0, _chars.length - 1);
+                                          final e = _chars[ix];
+                                          Widget act(IconData icon, String tip,
+                                                  VoidCallback? onTap,
+                                                  {Color? color}) =>
+                                              IconButton(
+                                                tooltip: tip,
+                                                visualDensity:
+                                                    VisualDensity.compact,
+                                                constraints:
+                                                    const BoxConstraints(
+                                                        minWidth: 30,
+                                                        minHeight: 32),
+                                                padding: EdgeInsets.zero,
+                                                onPressed: onTap,
+                                                icon: Icon(icon,
+                                                    size: 18,
+                                                    color: onTap == null
+                                                        ? AppColors.ink3
+                                                            .withValues(
+                                                                alpha: 0.45)
+                                                        : (color ??
+                                                            AppColors.ink2)),
+                                              );
+                                          return Container(
+                                            margin: const EdgeInsets.only(
+                                                bottom: 8),
+                                            padding: const EdgeInsets.all(8),
+                                            decoration: BoxDecoration(
+                                              color: AppColors.fill,
+                                              borderRadius:
+                                                  BorderRadius.circular(
+                                                      AppRadius.lg),
+                                            ),
+                                            child: Column(children: [
+                                              Row(children: [
+                                                Expanded(
+                                                  child: SizedBox(
+                                                    height: 36,
+                                                    child: ListView(
+                                                      scrollDirection:
+                                                          Axis.horizontal,
+                                                      children: [
+                                                        for (var i = 0;
+                                                            i < _chars.length;
+                                                            i++)
+                                                          Padding(
+                                                            padding:
+                                                                const EdgeInsets
+                                                                    .only(
+                                                                    right: 6),
+                                                            child:
+                                                                GestureDetector(
+                                                              onTap: () =>
+                                                                  setSheet(() {
+                                                                charIx = i;
+                                                                completionArmed =
+                                                                    false;
+                                                              }),
+                                                              child: Container(
+                                                                padding:
+                                                                    const EdgeInsets
+                                                                        .symmetric(
+                                                                        horizontal:
+                                                                            12),
+                                                                alignment:
+                                                                    Alignment
+                                                                        .center,
+                                                                decoration:
+                                                                    BoxDecoration(
+                                                                  color: charIx ==
+                                                                          i
+                                                                      ? AppColors
+                                                                          .blueTint
+                                                                      : AppColors
+                                                                          .cardSolid,
+                                                                  borderRadius:
+                                                                      BorderRadius
+                                                                          .circular(
+                                                                              AppRadius.pill),
+                                                                  border: Border
+                                                                      .all(
+                                                                    color: charIx ==
+                                                                            i
+                                                                        ? kBlue
+                                                                        : AppColors
+                                                                            .separator,
+                                                                    width: charIx ==
+                                                                            i
+                                                                        ? 1.4
+                                                                        : 1,
+                                                                  ),
+                                                                ),
+                                                                child: Row(
+                                                                    mainAxisSize:
+                                                                        MainAxisSize
+                                                                            .min,
+                                                                    children: [
+                                                                      Container(
+                                                                        width: 7,
+                                                                        height:
+                                                                            7,
+                                                                        decoration:
+                                                                            BoxDecoration(
+                                                                          color: _chars[i].enabled
+                                                                              ? kBlue
+                                                                              : AppColors.ink3,
+                                                                          shape:
+                                                                              BoxShape.circle,
+                                                                        ),
+                                                                      ),
+                                                                      const SizedBox(
+                                                                          width:
+                                                                              6),
+                                                                      Text(
+                                                                        _chars[i]
+                                                                            .displayName(i),
+                                                                        style:
+                                                                            TextStyle(
+                                                                          fontSize:
+                                                                              13.5,
+                                                                          fontWeight: charIx == i
+                                                                              ? FontWeight.w700
+                                                                              : FontWeight.w500,
+                                                                          color: charIx == i
+                                                                              ? kBlueDark
+                                                                              : AppColors.ink2,
+                                                                        ),
+                                                                      ),
+                                                                      if (!_chars[i]
+                                                                          .enabled)
+                                                                        Text(
+                                                                          ' · 停用',
+                                                                          style:
+                                                                              TextStyle(
+                                                                            fontSize:
+                                                                                11,
+                                                                            color:
+                                                                                AppColors.ink3,
+                                                                          ),
+                                                                        ),
+                                                                    ]),
+                                                              ),
                                                             ),
                                                           ),
-                                                          const SizedBox(
-                                                              width: 5),
-                                                          Text(
-                                                              '${_chars[i].displayName(i)}${_chars[i].enabled ? '' : '（停用）'}'),
-                                                        ]),
-                                                    selected: charIx == i,
-                                                    onSelected: (_) =>
-                                                        setSheet(() {
-                                                      charIx = i;
-                                                      completionArmed = false;
-                                                    }),
+                                                        GestureDetector(
+                                                          onTap: _chars
+                                                                      .length >=
+                                                                  6
+                                                              ? null
+                                                              : () =>
+                                                                  setSheet(() {
+                                                                    _chars.add(_CharEditor(CharSlotData(
+                                                                        x: _chars.length %
+                                                                                    2 ==
+                                                                                0
+                                                                            ? 0.25
+                                                                            : 0.75)));
+                                                                    charIx =
+                                                                        _chars.length -
+                                                                            1;
+                                                                    charSub = 0;
+                                                                    completionArmed =
+                                                                        false;
+                                                                    _saveIndex();
+                                                                  }),
+                                                          child: Opacity(
+                                                            opacity: _chars
+                                                                        .length >=
+                                                                    6
+                                                                ? 0.4
+                                                                : 1,
+                                                            child: Container(
+                                                              padding:
+                                                                  const EdgeInsets
+                                                                      .symmetric(
+                                                                      horizontal:
+                                                                          11),
+                                                              alignment:
+                                                                  Alignment
+                                                                      .center,
+                                                              decoration:
+                                                                  BoxDecoration(
+                                                                color: AppColors
+                                                                    .cardSolid,
+                                                                borderRadius:
+                                                                    BorderRadius
+                                                                        .circular(
+                                                                            AppRadius.pill),
+                                                                border: Border.all(
+                                                                    color: AppColors
+                                                                        .separator),
+                                                              ),
+                                                              child: Row(
+                                                                  mainAxisSize:
+                                                                      MainAxisSize
+                                                                          .min,
+                                                                  children: [
+                                                                    Icon(
+                                                                        Icons
+                                                                            .add,
+                                                                        size:
+                                                                            15,
+                                                                        color:
+                                                                            kBlue),
+                                                                    const SizedBox(
+                                                                        width:
+                                                                            3),
+                                                                    Text(
+                                                                      '添加角色',
+                                                                      style:
+                                                                          TextStyle(
+                                                                        fontSize:
+                                                                            13,
+                                                                        fontWeight:
+                                                                            FontWeight.w500,
+                                                                        color: AppColors
+                                                                            .ink2,
+                                                                      ),
+                                                                    ),
+                                                                  ]),
+                                                            ),
+                                                          ),
+                                                        ),
+                                                      ],
+                                                    ),
                                                   ),
                                                 ),
-                                              ActionChip(
-                                                avatar: const Icon(Icons.add,
-                                                    size: 16),
-                                                label: const Text('添加角色'),
-                                                onPressed: _chars.length >= 6
-                                                    ? null
-                                                    : () => setSheet(() {
-                                                          _chars.add(_CharEditor(
-                                                              CharSlotData(
-                                                                  x: _chars.length %
-                                                                              2 ==
-                                                                          0
-                                                                      ? 0.25
-                                                                      : 0.75)));
-                                                          charIx =
-                                                              _chars.length - 1;
-                                                          charSub = 0;
-                                                          completionArmed =
-                                                              false;
-                                                          _saveIndex();
-                                                        }),
-                                              ),
-                                            ],
-                                          ),
-                                        ),
-                                        const SizedBox(height: 6),
-                                        Row(children: [
-                                          for (final (v, label) in const [
-                                            (0, '正面'),
-                                            (1, '负面'),
-                                            (2, '位置')
-                                          ])
-                                            Padding(
-                                              padding: const EdgeInsets.only(
-                                                  right: 6),
-                                              child: ChoiceChip(
-                                                label: Text(label),
-                                                selected: charSub == v,
-                                                onSelected: (_) => setSheet(() {
-                                                  charSub = v;
-                                                  completionArmed = false;
-                                                }),
-                                              ),
-                                            ),
-                                          const Spacer(),
-                                          const Text('启用',
-                                              style: TextStyle(fontSize: 12)),
-                                          const SizedBox(width: 4),
-                                          IosSwitch(
-                                            compact: true,
-                                            value: _chars[charIx.clamp(
-                                                    0, _chars.length - 1)]
-                                                .enabled,
-                                            onChanged: (v) => setSheet(() {
-                                              _chars[charIx.clamp(
-                                                      0, _chars.length - 1)]
-                                                  .enabled = v;
-                                              _saveIndex();
-                                            }),
-                                          ),
-                                        ]),
-                                        Row(children: [
-                                          Builder(builder: (context) {
-                                            final ix = charIx.clamp(
-                                                0, _chars.length - 1);
-                                            final e = _chars[ix];
-                                            Widget act(
-                                                    IconData icon,
-                                                    String tip,
-                                                    VoidCallback? onTap) =>
-                                                IconButton(
-                                                  tooltip: tip,
-                                                  visualDensity:
-                                                      VisualDensity.compact,
-                                                  constraints:
-                                                      const BoxConstraints(
-                                                          minWidth: 36,
-                                                          minHeight: 34),
-                                                  padding: EdgeInsets.zero,
-                                                  onPressed: onTap,
-                                                  icon: Icon(icon,
-                                                      size: 19,
-                                                      color: onTap == null
-                                                          ? AppColors.ink3
-                                                          : kBlue),
-                                                );
-                                            return Row(children: [
-                                              act(Icons.edit_outlined, '改名',
-                                                  () async {
-                                                final ctrl =
-                                                    TextEditingController(
-                                                        text: e.name);
-                                                final name =
-                                                    await showDialog<String>(
-                                                  context: context,
-                                                  builder: (ctx) => AlertDialog(
-                                                    title: const Text('角色改名'),
-                                                    content: TextField(
-                                                      controller: ctrl,
-                                                      autofocus: true,
-                                                      maxLength: 12,
-                                                      decoration:
-                                                          const InputDecoration(
-                                                              hintText:
-                                                                  '如 凌霜（留空显示角色N）'),
+                                                const SizedBox(width: 8),
+                                                Text('启用',
+                                                    style: TextStyle(
+                                                        fontSize: 12.5,
+                                                        color: AppColors.ink2)),
+                                                const SizedBox(width: 5),
+                                                IosSwitch(
+                                                  compact: true,
+                                                  value: e.enabled,
+                                                  onChanged: (v) =>
+                                                      setSheet(() {
+                                                    e.enabled = v;
+                                                    _saveIndex();
+                                                  }),
+                                                ),
+                                              ]),
+                                              const SizedBox(height: 6),
+                                              Row(children: [
+                                                Expanded(
+                                                  child: Container(
+                                                    height: 36,
+                                                    padding:
+                                                        const EdgeInsets.all(3),
+                                                    decoration: BoxDecoration(
+                                                      color: AppColors.fill2,
+                                                      borderRadius:
+                                                          BorderRadius.circular(
+                                                              10),
                                                     ),
-                                                    actions: [
-                                                      TextButton(
-                                                          onPressed: () =>
-                                                              Navigator.pop(
-                                                                  ctx),
+                                                    child: Row(children: [
+                                                      for (final (v, label)
+                                                          in const [
+                                                        (0, '正面'),
+                                                        (1, '负面'),
+                                                        (2, '位置')
+                                                      ])
+                                                        Expanded(
                                                           child:
-                                                              const Text('取消')),
-                                                      FilledButton(
-                                                          style: FilledButton
-                                                              .styleFrom(
-                                                                  backgroundColor:
-                                                                      kBlue),
-                                                          onPressed: () =>
-                                                              Navigator.pop(
-                                                                  ctx,
-                                                                  ctrl.text
-                                                                      .trim()),
-                                                          child:
-                                                              const Text('保存')),
-                                                    ],
+                                                              GestureDetector(
+                                                            onTap: () =>
+                                                                setSheet(() {
+                                                              charSub = v;
+                                                              completionArmed =
+                                                                  false;
+                                                            }),
+                                                            child: Container(
+                                                              alignment:
+                                                                  Alignment
+                                                                      .center,
+                                                              decoration:
+                                                                  BoxDecoration(
+                                                                color: charSub ==
+                                                                        v
+                                                                    ? AppColors
+                                                                        .cardSolid
+                                                                    : Colors
+                                                                        .transparent,
+                                                                borderRadius:
+                                                                    BorderRadius
+                                                                        .circular(
+                                                                            8),
+                                                                boxShadow:
+                                                                    charSub == v
+                                                                        ? [
+                                                                            BoxShadow(
+                                                                              color: Colors.black.withValues(alpha: 0.08),
+                                                                              blurRadius: 4,
+                                                                              offset: const Offset(0, 1),
+                                                                            ),
+                                                                          ]
+                                                                        : null,
+                                                              ),
+                                                              child: Text(
+                                                                label,
+                                                                style:
+                                                                    TextStyle(
+                                                                  fontSize:
+                                                                      13.5,
+                                                                  fontWeight: charSub ==
+                                                                          v
+                                                                      ? FontWeight
+                                                                          .w700
+                                                                      : FontWeight
+                                                                          .w500,
+                                                                  color: charSub ==
+                                                                          v
+                                                                      ? AppColors
+                                                                          .ink
+                                                                      : AppColors
+                                                                          .ink2,
+                                                                ),
+                                                              ),
+                                                            ),
+                                                          ),
+                                                        ),
+                                                    ]),
                                                   ),
-                                                );
-                                                ctrl.dispose();
-                                                if (name != null) {
-                                                  setSheet(() => e.name = name);
-                                                  _saveIndex();
-                                                }
-                                              }),
-                                              act(
-                                                  Icons.content_copy_outlined,
-                                                  '复制角色',
-                                                  _chars.length >= 6
-                                                      ? null
-                                                      : () => setSheet(() {
-                                                            final data =
-                                                                e.toData();
-                                                            if (data.name
-                                                                .trim()
-                                                                .isNotEmpty) {
-                                                              data.name =
-                                                                  '${data.name.trim()}副本';
-                                                            }
-                                                            _chars.insert(
-                                                                ix + 1,
-                                                                _CharEditor(
-                                                                    data));
-                                                            charIx = ix + 1;
-                                                            completionArmed =
-                                                                false;
+                                                ),
+                                                const SizedBox(width: 8),
+                                                Container(
+                                                  height: 36,
+                                                  padding:
+                                                      const EdgeInsets.symmetric(
+                                                          horizontal: 4),
+                                                  decoration: BoxDecoration(
+                                                    color: AppColors.cardSolid,
+                                                    borderRadius:
+                                                        BorderRadius.circular(
+                                                            AppRadius.pill),
+                                                  ),
+                                                  child: Row(
+                                                      mainAxisSize:
+                                                          MainAxisSize.min,
+                                                      children: [
+                                                        act(Icons.edit_outlined,
+                                                            '改名', () async {
+                                                          final ctrl =
+                                                              TextEditingController(
+                                                                  text: e.name);
+                                                          final name =
+                                                              await showDialog<
+                                                                  String>(
+                                                            context: context,
+                                                            builder: (ctx) =>
+                                                                AlertDialog(
+                                                              shape: RoundedRectangleBorder(
+                                                                  borderRadius:
+                                                                      BorderRadius.circular(
+                                                                          20)),
+                                                              title: const Text(
+                                                                  '角色改名'),
+                                                              content:
+                                                                  TextField(
+                                                                controller:
+                                                                    ctrl,
+                                                                autofocus: true,
+                                                                maxLength: 12,
+                                                                decoration:
+                                                                    const InputDecoration(
+                                                                        hintText:
+                                                                            '如 凌霜（留空显示角色N）'),
+                                                              ),
+                                                              actions: [
+                                                                TextButton(
+                                                                    onPressed: () =>
+                                                                        Navigator.pop(
+                                                                            ctx),
+                                                                    child:
+                                                                        const Text(
+                                                                            '取消')),
+                                                                FilledButton(
+                                                                    style: FilledButton.styleFrom(
+                                                                        backgroundColor:
+                                                                            kBlue),
+                                                                    onPressed: () =>
+                                                                        Navigator.pop(
+                                                                            ctx,
+                                                                            ctrl.text.trim()),
+                                                                    child:
+                                                                        const Text(
+                                                                            '保存')),
+                                                              ],
+                                                            ),
+                                                          );
+                                                          ctrl.dispose();
+                                                          if (name != null) {
+                                                            setSheet(() =>
+                                                                e.name = name);
                                                             _saveIndex();
-                                                            _toast(
-                                                                '已复制为${_chars[charIx].displayName(charIx)}');
-                                                          })),
-                                              act(
-                                                  Icons.chevron_left,
-                                                  '左移（顺序即站位）',
-                                                  ix <= 0
-                                                      ? null
-                                                      : () => setSheet(() {
-                                                            final t =
-                                                                _chars[ix - 1];
-                                                            _chars[ix - 1] = e;
-                                                            _chars[ix] = t;
-                                                            charIx = ix - 1;
-                                                            _saveIndex();
-                                                          })),
-                                              act(
-                                                  Icons.chevron_right,
-                                                  '右移（顺序即站位）',
-                                                  ix >= _chars.length - 1
-                                                      ? null
-                                                      : () => setSheet(() {
-                                                            final t =
-                                                                _chars[ix + 1];
-                                                            _chars[ix + 1] = e;
-                                                            _chars[ix] = t;
-                                                            charIx = ix + 1;
-                                                            _saveIndex();
-                                                          })),
-                                              act(
-                                                  Icons.delete_outline,
-                                                  '删除此角色',
-                                                  _chars.length <= 1
-                                                      ? null
-                                                      : () {
-                                                          _pushPromptSnapshot(
-                                                              '删除角色前');
-                                                          final removed = _chars
-                                                              .removeAt(ix);
-                                                          var restored = false;
-                                                          setSheet(() {
-                                                            charIx = ix.clamp(
-                                                                0,
-                                                                _chars.length -
-                                                                    1);
-                                                            completionArmed =
-                                                                false;
-                                                          });
-                                                          _saveIndex();
-                                                          _toastUndo(
-                                                              '已删除${removed.displayName(ix)}',
-                                                              () {
-                                                            restored = true;
-                                                            setSheet(() {
-                                                              _chars.insert(
-                                                                  ix.clamp(
-                                                                      0,
-                                                                      _chars
-                                                                          .length),
-                                                                  removed);
-                                                              charIx = ix;
-                                                            });
-                                                            _saveIndex();
-                                                          });
-                                                          Timer(
-                                                              const Duration(
-                                                                  seconds: 6),
-                                                              () {
-                                                            if (!restored) {
-                                                              removed.dispose();
-                                                            }
-                                                          });
+                                                          }
                                                         }),
-                                              const SizedBox(width: 4),
-                                              Text(
-                                                  '顺序即站位 · ${ix + 1}/${_chars.length}',
-                                                  style: TextStyle(
-                                                      fontSize: 11.5,
-                                                      color: kGray)),
-                                            ]);
-                                          }),
-                                        ]),
-                                        const SizedBox(height: 4),
+                                                        act(
+                                                            Icons
+                                                                .content_copy_outlined,
+                                                            '复制角色',
+                                                            _chars.length >= 6
+                                                                ? null
+                                                                : () =>
+                                                                    setSheet(
+                                                                        () {
+                                                                      final data =
+                                                                          e.toData();
+                                                                      if (data
+                                                                          .name
+                                                                          .trim()
+                                                                          .isNotEmpty) {
+                                                                        data.name =
+                                                                            '${data.name.trim()}副本';
+                                                                      }
+                                                                      _chars.insert(
+                                                                          ix + 1,
+                                                                          _CharEditor(
+                                                                              data));
+                                                                      charIx =
+                                                                          ix + 1;
+                                                                      completionArmed =
+                                                                          false;
+                                                                      _saveIndex();
+                                                                      _toast(
+                                                                          '已复制为${_chars[charIx].displayName(charIx)}');
+                                                                    })),
+                                                        act(
+                                                            Icons.chevron_left,
+                                                            '左移（顺序即站位）',
+                                                            ix <= 0
+                                                                ? null
+                                                                : () =>
+                                                                    setSheet(
+                                                                        () {
+                                                                      final t =
+                                                                          _chars[ix -
+                                                                              1];
+                                                                      _chars[ix -
+                                                                              1] =
+                                                                          e;
+                                                                      _chars[ix] =
+                                                                          t;
+                                                                      charIx =
+                                                                          ix - 1;
+                                                                      _saveIndex();
+                                                                    })),
+                                                        act(
+                                                            Icons.chevron_right,
+                                                            '右移（顺序即站位）',
+                                                            ix >= _chars.length - 1
+                                                                ? null
+                                                                : () =>
+                                                                    setSheet(
+                                                                        () {
+                                                                      final t =
+                                                                          _chars[ix +
+                                                                              1];
+                                                                      _chars[ix +
+                                                                              1] =
+                                                                          e;
+                                                                      _chars[ix] =
+                                                                          t;
+                                                                      charIx =
+                                                                          ix + 1;
+                                                                      _saveIndex();
+                                                                    })),
+                                                        act(
+                                                            Icons
+                                                                .delete_outline,
+                                                            '删除此角色',
+                                                            _chars.length <= 1
+                                                                ? null
+                                                                : () {
+                                                                    _pushPromptSnapshot(
+                                                                        '删除角色前');
+                                                                    final removed =
+                                                                        _chars.removeAt(
+                                                                            ix);
+                                                                    var restored =
+                                                                        false;
+                                                                    setSheet(() {
+                                                                      charIx = ix.clamp(
+                                                                          0,
+                                                                          _chars.length -
+                                                                              1);
+                                                                      completionArmed =
+                                                                          false;
+                                                                    });
+                                                                    _saveIndex();
+                                                                    _toastUndo(
+                                                                        '已删除${removed.displayName(ix)}',
+                                                                        () {
+                                                                      restored =
+                                                                          true;
+                                                                      setSheet(
+                                                                          () {
+                                                                        _chars.insert(
+                                                                            ix.clamp(0,
+                                                                                _chars.length),
+                                                                            removed);
+                                                                        charIx =
+                                                                            ix;
+                                                                      });
+                                                                      _saveIndex();
+                                                                    });
+                                                                    Timer(
+                                                                        const Duration(
+                                                                            seconds:
+                                                                                6),
+                                                                        () {
+                                                                      if (!restored) {
+                                                                        removed
+                                                                            .dispose();
+                                                                      }
+                                                                    });
+                                                                  },
+                                                            color:
+                                                                AppColors.rust),
+                                                      ]),
+                                                ),
+                                              ]),
+                                              if (_chars.length > 1) ...[
+                                                const SizedBox(height: 6),
+                                                Row(children: [
+                                                  Icon(Icons.swap_horiz,
+                                                      size: 13, color: kGray),
+                                                  const SizedBox(width: 4),
+                                                  Text(
+                                                      '顺序即站位 · 第 ${ix + 1}/${_chars.length} 位',
+                                                      style: TextStyle(
+                                                          fontSize: 11.5,
+                                                          color: kGray)),
+                                                  const Spacer(),
+                                                  GestureDetector(
+                                                    onTap: () => setSheet(() {
+                                                      charSub = 2;
+                                                      completionArmed = false;
+                                                    }),
+                                                    child: Text(
+                                                        '位置 ${kGridLabels[nearestGridIndex(e.x, e.y)]} ›',
+                                                        style: TextStyle(
+                                                            fontSize: 11.5,
+                                                            fontWeight:
+                                                                FontWeight.w600,
+                                                            color: kBlueDark)),
+                                                  ),
+                                                ]),
+                                              ],
+                                            ]),
+                                          );
+                                        }),
                                       ],
                                       // 审计 P0+P1 工具行：字数/token、模式状态、查找/撤销/历史/更多
                                       if (tab < 3 &&
