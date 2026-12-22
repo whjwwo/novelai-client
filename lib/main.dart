@@ -7358,10 +7358,10 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
             // 卡片式补全双列；首屏行数按面板高度预算封顶（beta.4）：
             // 补全流式占位后编辑区至少留约 6 行，光标行不被遮挡，
             // 多余候选在补全内下滑分页。chrome 估算：页签头 62 +
-            // 生成行 70 + 紧凑工具行 38 + 模式行/角色卡。
+            // 生成行 70 + 模式行（工具菜单已并入，beta.6）/角色卡+菜单行。
             final completionRows = completionVisibleRows(
               sheetHeight: sheetHeight,
-              chromeHeight: 62 + 70 + 38 + (tab == 0 ? 44 : tab == 2 ? 118 : 0),
+              chromeHeight: 62 + 70 + (tab == 0 ? 44 : tab == 2 ? (charSub == 2 ? 118 : 146) : 28),
               suggestionCount: _settings.suggestionCount,
               suggestionTotal: visibleSuggestions.length,
             );
@@ -7862,6 +7862,121 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
               );
             }
 
+
+            // beta.6：工具收进单个「⋯」菜单，与固定标签胶囊同高（24）对平，
+            // 不再占一整行大图标（Xie：缩小对平或只留一个符号塞进去）。
+            Widget promptToolsMenu() {
+              final issueCount = promptIssues(controller.text).length +
+                  findGluedArtists(controller.text).length;
+              final stack = stackFor(controller);
+              void applyStack(String? v) {
+                if (v == null) return;
+                controller.value = TextEditingValue(
+                  text: v,
+                  selection: TextSelection.collapsed(offset: v.length),
+                );
+                completionArmed = false;
+                _syncFixedHighlight();
+                _saveIndex();
+                setSheet(() {});
+              }
+              PopupMenuItem<String> item(String v, IconData icon, String label,
+                      {bool enabled = true, String sub = ''}) =>
+                  PopupMenuItem(
+                    value: v,
+                    enabled: enabled,
+                    height: 44,
+                    child: Row(children: [
+                      Icon(icon,
+                          size: 18,
+                          color: enabled ? kBlue : AppColors.ink3),
+                      const SizedBox(width: 10),
+                      Text(label,
+                          style: TextStyle(
+                              fontSize: 14,
+                              fontWeight: FontWeight.w600,
+                              color: enabled ? null : AppColors.ink3)),
+                      if (sub.isNotEmpty) ...[
+                        const SizedBox(width: 8),
+                        Text(sub,
+                            style:
+                                TextStyle(fontSize: 11.5, color: kGray)),
+                      ],
+                    ]),
+                  );
+              return Row(mainAxisSize: MainAxisSize.min, children: [
+                if (issueCount > 0)
+                  GestureDetector(
+                    onTap: showIssues,
+                    child: Container(
+                      height: 24,
+                      alignment: Alignment.center,
+                      padding: const EdgeInsets.symmetric(horizontal: 7),
+                      margin: const EdgeInsets.only(right: 4),
+                      decoration: BoxDecoration(
+                        color: AppColors.warnBg,
+                        borderRadius: BorderRadius.circular(AppRadius.pill),
+                        border: Border.all(
+                            color: AppColors.rust.withValues(alpha: 0.25)),
+                      ),
+                      child: Text('$issueCount处待查',
+                          style: TextStyle(
+                              fontSize: 11,
+                              fontWeight: FontWeight.w700,
+                              color: AppColors.rust)),
+                    ),
+                  ),
+                Material(
+                  color: AppColors.fill,
+                  borderRadius: BorderRadius.circular(AppRadius.pill),
+                  child: PopupMenuButton<String>(
+                    tooltip: '提示词工具',
+                    padding: EdgeInsets.zero,
+                    offset: const Offset(0, 28),
+                    shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(16)),
+                    constraints:
+                        const BoxConstraints(minWidth: 34, minHeight: 24),
+                    icon: Icon(Icons.more_horiz, size: 18, color: kBlue),
+                    onSelected: (v) {
+                      if (v == 'find') {
+                        showFindReplace();
+                      } else if (v == 'undo') {
+                        applyStack(stack.undo(controller.text));
+                      } else if (v == 'redo') {
+                        applyStack(stack.redo(controller.text));
+                      } else if (v == 'history') {
+                        showHistory();
+                      } else if (v == 'format') {
+                        showFormatPreview();
+                      } else if (v == 'check') {
+                        showIssues();
+                      } else if (v == 'top') {
+                        jumpEditor(true);
+                      } else if (v == 'bottom') {
+                        jumpEditor(false);
+                      }
+                    },
+                    itemBuilder: (_) => [
+                      item('find', Icons.search, '查找替换'),
+                      item('undo', Icons.undo, '撤销',
+                          enabled: stack.canUndo),
+                      item('redo', Icons.redo, '重做',
+                          enabled: stack.canRedo),
+                      item('history', Icons.history, '提示词历史'),
+                      item('format', Icons.auto_fix_high_rounded, '一键格式化',
+                          sub: '预览后应用'),
+                      item('check', Icons.fact_check_outlined, '标签检查',
+                          sub: '重复 / 未闭合 / 粘连'),
+                      item('top', Icons.vertical_align_top_rounded, '回到顶部'),
+                      item('bottom', Icons.vertical_align_bottom_rounded,
+                          '回到底部'),
+                    ],
+                  ),
+                ),
+              ]);
+            }
+
             final img = _currentImage;
             return Padding(
               padding: EdgeInsets.only(bottom: keyboard),
@@ -8035,6 +8150,8 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                                                     ),
                                                   ]),
                                             ),
+                                          const SizedBox(width: 6),
+                                          promptToolsMenu(),
                                         ]),
                                         // 固定段 chips：拖动重排、点按修改、长按取消固定
                                         if (_fixedSegs.isNotEmpty) ...[
@@ -8735,255 +8852,19 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                                           );
                                         }),
                                       ],
-                                      // beta.5 紧凑工具行：去掉字数/补全提示占位与大卡片，只留小图标入口
-                                      if (tab < 3 &&
-                                          !(tab == 2 && charSub == 2)) ...[
-                                        Builder(builder: (context) {
-                                          final issueCount = promptIssues(
-                                                      controller.text)
-                                                  .length +
-                                              findGluedArtists(controller.text)
-                                                  .length;
-                                          final stack = stackFor(controller);
-                                          Widget toolBtn(
-                                                  IconData icon,
-                                                  String tip,
-                                                  VoidCallback? onTap) =>
-                                              Padding(
-                                                padding: const EdgeInsets.only(
-                                                    left: 5),
-                                                child: Material(
-                                                  color: onTap == null
-                                                      ? AppColors.fill
-                                                      : AppColors.cardSolid,
-                                                  shape: const CircleBorder(),
-                                                  child: IconButton(
-                                                    tooltip: tip,
-                                                    visualDensity:
-                                                        VisualDensity.compact,
-                                                    constraints:
-                                                        const BoxConstraints(
-                                                            minWidth: 28,
-                                                            minHeight: 28),
-                                                    padding: EdgeInsets.zero,
-                                                    onPressed: onTap,
-                                                    icon: Icon(icon,
-                                                        size: 18,
-                                                        color: onTap == null
-                                                            ? AppColors.ink3
-                                                            : kBlue),
-                                                  ),
-                                                ),
-                                              );
-                                          return Padding(
-                                              padding: const EdgeInsets.only(
-                                                  bottom: 4),
-                                              child: Row(children: [
-                                                const Spacer(),
-                                                  if (issueCount > 0)
-                                                    GestureDetector(
-                                                      onTap: showIssues,
-                                                      child: Container(
-                                                        padding:
-                                                            const EdgeInsets
-                                                                .symmetric(
-                                                                horizontal: 7,
-                                                                vertical: 3),
-                                                        decoration:
-                                                            BoxDecoration(
-                                                          color:
-                                                              AppColors.warnBg,
-                                                          borderRadius:
-                                                              BorderRadius
-                                                                  .circular(
-                                                                      AppRadius
-                                                                          .pill),
-                                                          border: Border.all(
-                                                              color: AppColors
-                                                                  .rust
-                                                                  .withValues(
-                                                                      alpha:
-                                                                          0.25)),
-                                                        ),
-                                                        child: Text(
-                                                            '$issueCount处待查',
-                                                            style: TextStyle(
-                                                                fontSize: 11,
-                                                                fontWeight:
-                                                                    FontWeight
-                                                                        .w700,
-                                                                color: AppColors
-                                                                    .rust)),
-                                                      ),
-                                                    ),
-                                                  toolBtn(Icons.search, '查找替换',
-                                                      showFindReplace),
-                                                  toolBtn(
-                                                      Icons.undo,
-                                                      '撤销',
-                                                      stack.canUndo
-                                                          ? () {
-                                                              final v =
-                                                                  stack.undo(
-                                                                      controller
-                                                                          .text);
-                                                              if (v != null) {
-                                                                controller
-                                                                        .value =
-                                                                    TextEditingValue(
-                                                                  text: v,
-                                                                  selection: TextSelection
-                                                                      .collapsed(
-                                                                          offset:
-                                                                              v.length),
-                                                                );
-                                                                completionArmed =
-                                                                    false;
-                                                                _syncFixedHighlight();
-                                                                _saveIndex();
-                                                                setSheet(() {});
-                                                              }
-                                                            }
-                                                          : null),
-                                                  toolBtn(
-                                                      Icons.redo,
-                                                      '重做',
-                                                      stack.canRedo
-                                                          ? () {
-                                                              final v =
-                                                                  stack.redo(
-                                                                      controller
-                                                                          .text);
-                                                              if (v != null) {
-                                                                controller
-                                                                        .value =
-                                                                    TextEditingValue(
-                                                                  text: v,
-                                                                  selection: TextSelection
-                                                                      .collapsed(
-                                                                          offset:
-                                                                              v.length),
-                                                                );
-                                                                completionArmed =
-                                                                    false;
-                                                                _syncFixedHighlight();
-                                                                _saveIndex();
-                                                                setSheet(() {});
-                                                              }
-                                                            }
-                                                          : null),
-                                                  toolBtn(Icons.history,
-                                                      '提示词历史', showHistory),
-                                                  Padding(
-                                                    padding:
-                                                        const EdgeInsets.only(
-                                                            left: 5),
-                                                    child: Material(
-                                                      color:
-                                                          AppColors.cardSolid,
-                                                      shape:
-                                                          const CircleBorder(),
-                                                      child:
-                                                          PopupMenuButton<
-                                                              String>(
-                                                    tooltip: '更多工具',
-                                                    padding: EdgeInsets.zero,
-                                                    offset:
-                                                        const Offset(0, 40),
-                                                    shape:
-                                                        RoundedRectangleBorder(
-                                                            borderRadius:
-                                                                BorderRadius
-                                                                    .circular(
-                                                                        16)),
-                                                    icon: Icon(Icons.more_horiz,
-                                                        size: 20, color: kBlue),
-                                                    onSelected: (v) {
-                                                      if (v == 'format') {
-                                                        showFormatPreview();
-                                                      } else if (v == 'check') {
-                                                        showIssues();
-                                                      } else if (v == 'top') {
-                                                        jumpEditor(true);
-                                                      } else if (v ==
-                                                          'bottom') {
-                                                        jumpEditor(false);
-                                                      }
-                                                    },
-                                                    itemBuilder: (_) => [
-                                                      for (final it in const [
-                                                        (
-                                                          'format',
-                                                          Icons
-                                                              .auto_fix_high_rounded,
-                                                          '一键格式化',
-                                                          '预览后应用'
-                                                        ),
-                                                        (
-                                                          'check',
-                                                          Icons
-                                                              .fact_check_outlined,
-                                                          '标签检查',
-                                                          '重复 / 未闭合 / 粘连'
-                                                        ),
-                                                        (
-                                                          'top',
-                                                          Icons
-                                                              .vertical_align_top_rounded,
-                                                          '回到顶部',
-                                                          ''
-                                                        ),
-                                                        (
-                                                          'bottom',
-                                                          Icons
-                                                              .vertical_align_bottom_rounded,
-                                                          '回到底部',
-                                                          ''
-                                                        ),
-                                                      ])
-                                                        PopupMenuItem(
-                                                          value: it.$1,
-                                                          child: Row(children: [
-                                                            Icon(it.$2,
-                                                                size: 19,
-                                                                color: kBlue),
-                                                            const SizedBox(
-                                                                width: 10),
-                                                            Column(
-                                                              crossAxisAlignment:
-                                                                  CrossAxisAlignment
-                                                                      .start,
-                                                              mainAxisSize:
-                                                                  MainAxisSize
-                                                                      .min,
-                                                              children: [
-                                                                Text(it.$3,
-                                                                    style: const TextStyle(
-                                                                        fontSize:
-                                                                            14,
-                                                                        fontWeight:
-                                                                            FontWeight.w600)),
-                                                                if (it
-                                                                    .$4
-                                                                    .isNotEmpty)
-                                                                  Text(it.$4,
-                                                                      style: TextStyle(
-                                                                          fontSize:
-                                                                              11.5,
-                                                                          color:
-                                                                              kGray)),
-                                                              ],
-                                                            ),
-                                                          ]),
-                                                        ),
-                                                    ],
-                                                      ),
-                                                    ),
-                                                  ),
-                                                ]),
-                                              );
-                                        }),
-                                      ],
+                                      // beta.6：正面页工具菜单已并入固定标签行；
+                                      // 负面/角色页只留一行 24 高右对齐「⋯」菜单。
+                                      if (tab != 0 &&
+                                          tab < 3 &&
+                                          !(tab == 2 && charSub == 2))
+                                        Padding(
+                                          padding: const EdgeInsets.only(
+                                              bottom: 4),
+                                          child: Row(children: [
+                                            const Spacer(),
+                                            promptToolsMenu(),
+                                          ]),
+                                        ),
                                       // 补全在编辑区顶部流式占位（不悬浮覆盖）：
                                       // 编辑区被压到补全下方，光标行始终可见，
                                       // 参考图浮层在输入框上方留可见行的效果。

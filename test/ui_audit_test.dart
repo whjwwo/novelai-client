@@ -7,7 +7,7 @@ import 'package:novelai_client/update_check.dart';
 void main() {
   group('界面审计 P0+P1（v0.8.75）', () {
     test('版本单源同步', () {
-      expect(kAppVersion, '0.9.1-beta.5');
+      expect(kAppVersion, '0.9.1-beta.6');
     });
 
     test('更多菜单频次：默认值与 JSON 往返，旧文件无字段不崩', () {
