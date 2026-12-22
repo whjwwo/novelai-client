@@ -7358,10 +7358,10 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
             // 卡片式补全双列；首屏行数按面板高度预算封顶（beta.4）：
             // 补全流式占位后编辑区至少留约 6 行，光标行不被遮挡，
             // 多余候选在补全内下滑分页。chrome 估算：页签头 62 +
-            // 生成行 70 + 工具行 66 + 模式行/角色卡。
+            // 生成行 70 + 紧凑工具行 38 + 模式行/角色卡。
             final completionRows = completionVisibleRows(
               sheetHeight: sheetHeight,
-              chromeHeight: 62 + 70 + 66 + (tab == 0 ? 44 : tab == 2 ? 118 : 0),
+              chromeHeight: 62 + 70 + 38 + (tab == 0 ? 44 : tab == 2 ? 118 : 0),
               suggestionCount: _settings.suggestionCount,
               suggestionTotal: visibleSuggestions.length,
             );
@@ -8735,30 +8735,16 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                                           );
                                         }),
                                       ],
-                                      // 审计 P0+P1 工具行：字数/token、模式状态、查找/撤销/历史/更多
+                                      // beta.5 紧凑工具行：去掉字数/补全提示占位与大卡片，只留小图标入口
                                       if (tab < 3 &&
                                           !(tab == 2 && charSub == 2)) ...[
                                         Builder(builder: (context) {
-                                          final stats =
-                                              promptStats(controller.text);
                                           final issueCount = promptIssues(
                                                       controller.text)
                                                   .length +
                                               findGluedArtists(controller.text)
                                                   .length;
                                           final stack = stackFor(controller);
-                                          final modeText = _fixedMode &&
-                                                  _artistTestMode
-                                              ? '固定标签+画师测试开 · 补全暂停，长按框选'
-                                              : _fixedMode
-                                                  ? '固定标签开 · 补全暂停，长按框选一段设为固定'
-                                                  : _artistTestMode
-                                                      ? '画师测试开 · 补全暂停，长按框选画师段设替换位'
-                                                      : _fixedSegs.isNotEmpty
-                                                          ? '固定 ${_fixedSegs.length} 段生效 · 补全输入时出现'
-                                                          : _slotText.isNotEmpty
-                                                              ? '画师替换位生效 · 补全输入时出现'
-                                                              : '补全：实际输入时出现';
                                           Widget toolBtn(
                                                   IconData icon,
                                                   String tip,
@@ -8777,8 +8763,8 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                                                         VisualDensity.compact,
                                                     constraints:
                                                         const BoxConstraints(
-                                                            minWidth: 34,
-                                                            minHeight: 34),
+                                                            minWidth: 28,
+                                                            minHeight: 28),
                                                     padding: EdgeInsets.zero,
                                                     onPressed: onTap,
                                                     icon: Icon(icon,
@@ -8789,36 +8775,11 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                                                   ),
                                                 ),
                                               );
-                                          return Container(
-                                              margin: const EdgeInsets.only(
-                                                  bottom: 8),
-                                              padding:
-                                                  const EdgeInsets.fromLTRB(
-                                                      10, 6, 6, 2),
-                                              decoration: BoxDecoration(
-                                                color: AppColors.fill,
-                                                borderRadius:
-                                                    BorderRadius.circular(
-                                                        AppRadius.lg),
-                                              ),
-                                              child: Column(
-                                                  crossAxisAlignment:
-                                                      CrossAxisAlignment.start,
-                                                  children: [
-                                                    Row(children: [
-                                                  Expanded(
-                                                    child: Text(stats.label,
-                                                        maxLines: 1,
-                                                        overflow: TextOverflow
-                                                            .ellipsis,
-                                                        style: TextStyle(
-                                                            fontSize: 11.5,
-                                                            color: kGray,
-                                                            fontFeatures: const [
-                                                              FontFeature
-                                                                  .tabularFigures()
-                                                            ])),
-                                                  ),
+                                          return Padding(
+                                              padding: const EdgeInsets.only(
+                                                  bottom: 4),
+                                              child: Row(children: [
+                                                const Spacer(),
                                                   if (issueCount > 0)
                                                     GestureDetector(
                                                       onTap: showIssues,
@@ -9020,28 +8981,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                                                     ),
                                                   ),
                                                 ]),
-                                                Padding(
-                                                  padding:
-                                                      const EdgeInsets.only(
-                                                          bottom: 6),
-                                                  child: Text(modeText,
-                                                      maxLines: 1,
-                                                      overflow:
-                                                          TextOverflow.ellipsis,
-                                                      style: TextStyle(
-                                                          fontSize: 11.5,
-                                                          fontWeight: (_fixedMode ||
-                                                                  _artistTestMode)
-                                                              ? FontWeight.w700
-                                                              : FontWeight.w400,
-                                                          color: _fixedMode
-                                                              ? AppColors.pink
-                                                              : _artistTestMode
-                                                                  ? AppColors
-                                                                      .purple
-                                                                  : kGray)),
-                                                    ),
-                                                  ]));
+                                              );
                                         }),
                                       ],
                                       // 补全在编辑区顶部流式占位（不悬浮覆盖）：
