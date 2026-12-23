@@ -316,11 +316,8 @@ class RealsrEngine(private val context: Context) {
         try {
             // ---------------- 推理 ----------------
             emitProgress("放大", -1.0, "放大中（$modelDirName x$scale）")
-            runEngine(input, tmpOutput, modelDir, scale)
+            runEngineChecked(input, tmpOutput, modelDir, scale, outW * outH)
             checkCancelled()
-            if (!tmpOutput.exists() || tmpOutput.length() == 0L) {
-                throw EngineException("ENGINE_FAILED", "引擎退出正常但没有产出文件")
-            }
 
             val report = StringBuilder()
             var stripped = false
@@ -361,22 +358,110 @@ class RealsrEngine(private val context: Context) {
     }
 
     /**
-     * 执行 librealsr.so（realsr-ncnn）。
+     * 执行 librealsr.so（realsr-ncnn）并校验产出完整性。
      *
-     * 参数只用已确认的 -i/-o/-m/-s。原分支设置里有 tile/线程选项，说明二进制
-     * 大概率支持对应开关，但静态字符串里无法确认确切旗标名（-t/-j 等），
-     * 猜错旗标会导致引擎直接报错退出，所以先不传，靠引擎默认值（tile 自动）。
-     * 实机验证时可用 `librealsr.so -h` 确认后再加 -t（按图尺寸估算，如 256）。
+     * beta.16 实机：x4plus x4（3328x4864）对比图右侧底部约 1/5 空白，
+     * 引擎退出码 0、尺寸正确，但底部行带未写出（透明）。大输出时
+     * Vulkan 自动 tile 过大是首要嫌疑：先以 -t 128 小 tile 跑，产出
+     * 不完整或引擎报错再退回自动 tile；小输出顺序相反。-t 若不被
+     * 分支二进制支持会直接报错退出，退回路径保证不比旧版更差。
+     * 两次都不完整则报错，绝不把带空白的图存进画廊。
      */
-    private fun runEngine(input: File, tmpOutput: File, modelDir: File, scale: Int) {
+    private fun runEngineChecked(
+        input: File, tmpOutput: File, modelDir: File, scale: Int, outPixels: Long
+    ) {
+        val attempts: List<Int?> =
+            if (outPixels > 6_000_000L) listOf(128, null) else listOf(null, 128)
+        var lastError: EngineException? = null
+        for ((i, tile) in attempts.withIndex()) {
+            if (i > 0) {
+                emitProgress("放大", -1.0, "产出不完整，换 tile 重试")
+                tmpOutput.delete()
+            }
+            try {
+                runEngine(input, tmpOutput, modelDir, scale, tile)
+            } catch (e: EngineException) {
+                if (e.code == "CANCELLED" || e.code == "TIMEOUT") throw e
+                lastError = e
+                continue
+            }
+            if (!tmpOutput.exists() || tmpOutput.length() == 0L) {
+                lastError = EngineException("ENGINE_FAILED", "引擎退出正常但没有产出文件")
+                continue
+            }
+            if (outputComplete(input, tmpOutput)) return
+            lastError = EngineException(
+                "ENGINE_INCOMPLETE",
+                "超分产出底部/右侧为空白（引擎未写完），已重试仍不完整，请换模型或降低倍数"
+            )
+        }
+        throw lastError ?: EngineException("ENGINE_FAILED", "引擎失败")
+    }
+
+    /** 抽查产出底部与右侧行带：整带透明/纯黑而原图对应带不空 = 未写完。 */
+    private fun outputComplete(input: File, output: File): Boolean {
+        return try {
+            val (ow, oh) = imageSize(output)
+            if (ow <= 0 || oh <= 0) return false
+            val bandH = max(4, oh / 50)
+            val bandW = max(4, ow / 50)
+            val outBottom = blankFraction(output, Rect(0, oh - bandH, ow, oh))
+            val outRight = blankFraction(output, Rect(ow - bandW, 0, ow, oh))
+            if (outBottom < 0.95 && outRight < 0.95) return true
+            val (iw, ih) = imageSize(input)
+            if (iw <= 0 || ih <= 0) return false
+            val inBandH = max(2, ih / 50)
+            val inBandW = max(2, iw / 50)
+            val inBottom = blankFraction(input, Rect(0, ih - inBandH, iw, ih))
+            val inRight = blankFraction(input, Rect(iw - inBandW, 0, iw, ih))
+            // 原图对应带本身就空（真透明/纯黑边）不算产出残缺
+            (outBottom < 0.95 || inBottom >= 0.95) &&
+                (outRight < 0.95 || inRight >= 0.95)
+        } catch (_: Exception) {
+            true // 校验本身失败不阻断正常产出
+        }
+    }
+
+    /** 区域内透明或纯黑像素占比（降采样抽查，避免全图解码）。 */
+    private fun blankFraction(file: File, rect: Rect): Double {
+        val decoder = BitmapRegionDecoder.newInstance(file.absolutePath, false)
+            ?: return 0.0
+        try {
+            val opts = BitmapFactory.Options().apply { inSampleSize = 8 }
+            val bmp = decoder.decodeRegion(rect, opts) ?: return 0.0
+            try {
+                val px = IntArray(bmp.width * bmp.height)
+                bmp.getPixels(px, 0, bmp.width, 0, 0, bmp.width, bmp.height)
+                if (px.isEmpty()) return 0.0
+                var blank = 0
+                for (p in px) {
+                    val a = (p ushr 24) and 0xFF
+                    if (a < 16 || (p and 0xFFFFFF) == 0) blank++
+                }
+                return blank.toDouble() / px.size
+            } finally {
+                bmp.recycle()
+            }
+        } finally {
+            decoder.recycle()
+        }
+    }
+
+    private fun runEngine(
+        input: File, tmpOutput: File, modelDir: File, scale: Int, tile: Int?
+    ) {
         val engine = File(nativeLibDir(), ENGINE_SO)
-        val cmd = listOf(
+        val cmd = mutableListOf(
             engine.absolutePath,
             "-i", input.absolutePath,
             "-o", tmpOutput.absolutePath,
             "-m", modelDir.absolutePath,
             "-s", scale.toString()
         )
+        if (tile != null) {
+            cmd.add("-t")
+            cmd.add(tile.toString())
+        }
         val logTail = java.util.ArrayDeque<String>()
         val exit = runProcess(cmd, timeoutMs = 600_000L) { line ->
             if (logTail.size >= 40) logTail.removeFirst()

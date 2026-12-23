@@ -62,14 +62,16 @@ class _CompareViewState extends State<CompareView> {
                     scale: _zoom ? 2.2 : 1,
                     duration: const Duration(milliseconds: 260),
                     child: RepaintBoundary(
+                    child: SizedBox.expand(
                     child: Image.file(
                       File(widget.upscaledPath),
                       fit: BoxFit.cover,
-                      cacheWidth: 2160,
+                      cacheWidth: 1440,
                       errorBuilder: (_, __, ___) => ColoredBox(
                         color: AppColors.fillSolid,
                         child: Center(child: Text('超分图加载失败')),
                       ),
+                    ),
                     ),
                     ),
                   ),
@@ -84,6 +86,7 @@ class _CompareViewState extends State<CompareView> {
                       scale: _zoom ? 2.2 : 1,
                       duration: const Duration(milliseconds: 260),
                       child: RepaintBoundary(
+                      child: SizedBox.expand(
                       child: Image.file(
                         File(widget.originalPath),
                         fit: BoxFit.cover,
@@ -92,6 +95,7 @@ class _CompareViewState extends State<CompareView> {
                           color: AppColors.fillSolid,
                           child: Center(child: Text('原图加载失败')),
                         ),
+                      ),
                       ),
                       ),
                     ),
