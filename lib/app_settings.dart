@@ -100,8 +100,63 @@ class AppSettings {
   /// 灵感图库默认来源：danbooru / gelbooru。
   String exploreSource;
 
-  /// 灵感图库默认分级：g / s / q / e。
+  /// 灵感图库默认分级：g / s / q / e（旧字段，兼容读；新版双站分开记）。
   String exploreRating;
+
+  /// 灵感图库记忆（beta.18 审计 P0/P1）：双站分级/排序/搜索词/历史分开记，
+  /// 收藏视图、详情复制包含项、去审查开关持久化，升级不回默认。
+  String exploreRatingDan;
+  String exploreRatingGel;
+  String exploreSortDan;
+  String exploreSortGel;
+  String exploreQueryDan;
+  String exploreQueryGel;
+  List<String> exploreHistoryDan;
+  List<String> exploreHistoryGel;
+  bool exploreFavOnly;
+  bool exploreInclArtist;
+  bool exploreInclCopyright;
+  bool exploreInclMeta;
+  bool exploreStripCensor;
+
+  String exploreRatingFor(String source) =>
+      source == 'gelbooru' ? exploreRatingGel : exploreRatingDan;
+  String exploreSortFor(String source) =>
+      source == 'gelbooru' ? exploreSortGel : exploreSortDan;
+  String exploreQueryFor(String source) =>
+      source == 'gelbooru' ? exploreQueryGel : exploreQueryDan;
+  List<String> exploreHistoryFor(String source) =>
+      source == 'gelbooru' ? exploreHistoryGel : exploreHistoryDan;
+  void setExploreRating(String source, String v) {
+    if (source == 'gelbooru') {
+      exploreRatingGel = v;
+    } else {
+      exploreRatingDan = v;
+      exploreRating = v;
+    }
+  }
+  void setExploreSort(String source, String v) {
+    if (source == 'gelbooru') {
+      exploreSortGel = v;
+    } else {
+      exploreSortDan = v;
+    }
+  }
+  void setExploreQuery(String source, String v) {
+    if (source == 'gelbooru') {
+      exploreQueryGel = v;
+    } else {
+      exploreQueryDan = v;
+    }
+  }
+  void addExploreHistory(String source, String q) {
+    final t = q.trim();
+    if (t.isEmpty) return;
+    final list = exploreHistoryFor(source);
+    list.remove(t);
+    list.insert(0, t);
+    if (list.length > 8) list.removeRange(8, list.length);
+  }
 
   /// 生图完自动超分（沿用超分面板模型/倍率）。
   bool autoUpscale;
@@ -261,6 +316,19 @@ class AppSettings {
     this.exportQuality = 92,
     this.exploreSource = 'danbooru',
     this.exploreRating = 'g',
+    this.exploreRatingDan = 'g',
+    this.exploreRatingGel = 'g',
+    this.exploreSortDan = 'new',
+    this.exploreSortGel = 'new',
+    this.exploreQueryDan = '',
+    this.exploreQueryGel = '',
+    List<String>? exploreHistoryDan,
+    List<String>? exploreHistoryGel,
+    this.exploreFavOnly = false,
+    this.exploreInclArtist = true,
+    this.exploreInclCopyright = false,
+    this.exploreInclMeta = false,
+    this.exploreStripCensor = true,
     this.autoUpscale = false,
     this.autoUpscaleStrip = false,
     this.upscaleModel = 'models-Real-ESRGANv3-anime',
@@ -306,6 +374,8 @@ class AppSettings {
     List<String>? settingsCollapsed,
   })  : funcMenuCounts = funcMenuCounts ?? <String, int>{},
         gallerySearchHistory = gallerySearchHistory ?? <String>[],
+        exploreHistoryDan = exploreHistoryDan ?? <String>[],
+        exploreHistoryGel = exploreHistoryGel ?? <String>[],
         settingsCollapsed = settingsCollapsed ?? <String>['词库管理'];
 
   AppSettings copyWith({
@@ -332,6 +402,19 @@ class AppSettings {
     int? exportQuality,
     String? exploreSource,
     String? exploreRating,
+    String? exploreRatingDan,
+    String? exploreRatingGel,
+    String? exploreSortDan,
+    String? exploreSortGel,
+    String? exploreQueryDan,
+    String? exploreQueryGel,
+    List<String>? exploreHistoryDan,
+    List<String>? exploreHistoryGel,
+    bool? exploreFavOnly,
+    bool? exploreInclArtist,
+    bool? exploreInclCopyright,
+    bool? exploreInclMeta,
+    bool? exploreStripCensor,
     bool? autoUpscale,
     bool? autoUpscaleStrip,
     String? upscaleModel,
@@ -400,6 +483,22 @@ class AppSettings {
       exportQuality: exportQuality ?? this.exportQuality,
       exploreSource: exploreSource ?? this.exploreSource,
       exploreRating: exploreRating ?? this.exploreRating,
+      exploreRatingDan: exploreRatingDan ?? this.exploreRatingDan,
+      exploreRatingGel: exploreRatingGel ?? this.exploreRatingGel,
+      exploreSortDan: exploreSortDan ?? this.exploreSortDan,
+      exploreSortGel: exploreSortGel ?? this.exploreSortGel,
+      exploreQueryDan: exploreQueryDan ?? this.exploreQueryDan,
+      exploreQueryGel: exploreQueryGel ?? this.exploreQueryGel,
+      exploreHistoryDan:
+          exploreHistoryDan ?? List.of(this.exploreHistoryDan),
+      exploreHistoryGel:
+          exploreHistoryGel ?? List.of(this.exploreHistoryGel),
+      exploreFavOnly: exploreFavOnly ?? this.exploreFavOnly,
+      exploreInclArtist: exploreInclArtist ?? this.exploreInclArtist,
+      exploreInclCopyright:
+          exploreInclCopyright ?? this.exploreInclCopyright,
+      exploreInclMeta: exploreInclMeta ?? this.exploreInclMeta,
+      exploreStripCensor: exploreStripCensor ?? this.exploreStripCensor,
       autoUpscale: autoUpscale ?? this.autoUpscale,
       autoUpscaleStrip: autoUpscaleStrip ?? this.autoUpscaleStrip,
       upscaleModel: upscaleModel ?? this.upscaleModel,
@@ -473,6 +572,19 @@ class AppSettings {
         'exportQuality': exportQuality,
         'exploreSource': exploreSource,
         'exploreRating': exploreRating,
+        'exploreRatingDan': exploreRatingDan,
+        'exploreRatingGel': exploreRatingGel,
+        'exploreSortDan': exploreSortDan,
+        'exploreSortGel': exploreSortGel,
+        'exploreQueryDan': exploreQueryDan,
+        'exploreQueryGel': exploreQueryGel,
+        'exploreHistoryDan': exploreHistoryDan,
+        'exploreHistoryGel': exploreHistoryGel,
+        'exploreFavOnly': exploreFavOnly,
+        'exploreInclArtist': exploreInclArtist,
+        'exploreInclCopyright': exploreInclCopyright,
+        'exploreInclMeta': exploreInclMeta,
+        'exploreStripCensor': exploreStripCensor,
         'autoUpscale': autoUpscale,
         'autoUpscaleStrip': autoUpscaleStrip,
         'upscaleModel': upscaleModel,
@@ -577,6 +689,35 @@ class AppSettings {
           const ['all', 'g', 's', 'q', 'e'].contains(json['exploreRating'])
               ? json['exploreRating'] as String
               : defaults.exploreRating,
+      // 双站分级：新字段缺失时沿用旧 exploreRating，两站不回默认
+      exploreRatingDan: _parseRating(json['exploreRatingDan']) ??
+          _parseRating(json['exploreRating']) ??
+          defaults.exploreRatingDan,
+      exploreRatingGel: _parseRating(json['exploreRatingGel']) ??
+          _parseRating(json['exploreRating']) ??
+          defaults.exploreRatingGel,
+      exploreSortDan:
+          _parseSort(json['exploreSortDan']) ?? defaults.exploreSortDan,
+      exploreSortGel:
+          _parseSort(json['exploreSortGel']) ?? defaults.exploreSortGel,
+      exploreQueryDan: json['exploreQueryDan'] is String
+          ? json['exploreQueryDan'] as String
+          : defaults.exploreQueryDan,
+      exploreQueryGel: json['exploreQueryGel'] is String
+          ? json['exploreQueryGel'] as String
+          : defaults.exploreQueryGel,
+      exploreHistoryDan: _parseStringList(json['exploreHistoryDan']),
+      exploreHistoryGel: _parseStringList(json['exploreHistoryGel']),
+      exploreFavOnly:
+          _parseBool(json['exploreFavOnly']) ?? defaults.exploreFavOnly,
+      exploreInclArtist:
+          _parseBool(json['exploreInclArtist']) ?? defaults.exploreInclArtist,
+      exploreInclCopyright: _parseBool(json['exploreInclCopyright']) ??
+          defaults.exploreInclCopyright,
+      exploreInclMeta:
+          _parseBool(json['exploreInclMeta']) ?? defaults.exploreInclMeta,
+      exploreStripCensor: _parseBool(json['exploreStripCensor']) ??
+          defaults.exploreStripCensor,
       // 层级一致性：擦除开关开启则自动超分必开（旧数据/手改文件兜底）
       autoUpscale: (_parseBool(json['autoUpscale']) ?? defaults.autoUpscale) ||
           (_parseBool(json['autoUpscaleStrip']) ?? false),
@@ -693,6 +834,12 @@ class AppSettings {
           : defaults.settingsCollapsed,
     );
   }
+
+  static String? _parseRating(Object? v) =>
+      const ['all', 'g', 's', 'q', 'e'].contains(v) ? v as String : null;
+
+  static String? _parseSort(Object? v) =>
+      const ['new', 'score', 'fav', 'random'].contains(v) ? v as String : null;
 
   static List<String> _parseStringList(Object? value, {int max = 8}) {
     if (value is! List) return <String>[];

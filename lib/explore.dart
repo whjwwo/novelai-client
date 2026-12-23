@@ -16,6 +16,7 @@ import 'drag_select.dart';
 import 'dict.dart';
 import 'amenorira.dart';
 import 'ecdict.dart';
+import 'explore_logic.dart';
 import 'save_export.dart';
 import 'tags.dart';
 
@@ -466,6 +467,7 @@ class _ExplorePageState extends State<ExplorePage> {
   String _source = 'danbooru';
   String _ratingMax = 'g';
   Timer? _ratingRefreshTimer; // 分级拖动切换防抖，避免跨段连刷请求
+  Timer? _querySaveTimer; // 搜索词记忆防抖落盘
   String _sort = 'new';
   int _page = 1;
   List<BooruPost> _posts = [];
@@ -580,13 +582,40 @@ class _ExplorePageState extends State<ExplorePage> {
       ? (_danLogin?.isNotEmpty ?? false) && (_danKey?.isNotEmpty ?? false)
       : (_gelUserId?.isNotEmpty ?? false) && (_gelKey?.isNotEmpty ?? false);
 
+  /// 灵感记忆落盘（beta.18）：双站分级/排序/搜索词分开记，
+  /// 收藏视图一并记；切站/改分级/改排序/搜索都走这里。
+  void _persistExplore({bool recordHistory = false}) {
+    _queryBySource[_source] = _search.text;
+    SettingsStore.instance.update((s) {
+      s.exploreSource = _source;
+      s.setExploreRating(_source, _ratingMax);
+      s.setExploreSort(_source, _sort);
+      s.setExploreQuery('danbooru', _queryBySource['danbooru'] ?? '');
+      s.setExploreQuery('gelbooru', _queryBySource['gelbooru'] ?? '');
+      s.exploreFavOnly = _favOnly;
+      if (recordHistory) s.addExploreHistory(_source, _search.text);
+    });
+  }
+
+  void _setFavOnly(bool v) {
+    if (_favOnly == v) return;
+    setState(() => _favOnly = v);
+    _persistExplore();
+  }
+
   @override
   void initState() {
     super.initState();
     _scroll = ScrollController(
         initialScrollOffset: widget.initialSession?.scrollOffset ?? 0);
-    _source = SettingsStore.instance.settings.exploreSource;
-    _ratingMax = SettingsStore.instance.settings.exploreRating;
+    final saved = SettingsStore.instance.settings;
+    _source = saved.exploreSource;
+    _ratingMax = saved.exploreRatingFor(_source);
+    _sort = saved.exploreSortFor(_source);
+    _favOnly = saved.exploreFavOnly;
+    _queryBySource['danbooru'] = saved.exploreQueryDan;
+    _queryBySource['gelbooru'] = saved.exploreQueryGel;
+    _search.text = _queryBySource[_source] ?? '';
     final sess = widget.initialSession;
     if (sess != null) {
       _source = sess.source;
@@ -647,6 +676,8 @@ class _ExplorePageState extends State<ExplorePage> {
   @override
   void dispose() {
     _ratingRefreshTimer?.cancel();
+    _querySaveTimer?.cancel();
+    _persistExplore();
     _search.dispose();
     _headerCollapsed.dispose();
     _favTick.dispose();
@@ -1456,6 +1487,9 @@ class _ExplorePageState extends State<ExplorePage> {
   void _onSearchChanged(String value) {
     if (_headerCollapsed.value) _headerCollapsed.value = false;
     _queryBySource[_source] = value;
+    _querySaveTimer?.cancel();
+    _querySaveTimer =
+        Timer(const Duration(milliseconds: 600), _persistExplore);
     _suggDismissed = false;
     // 补全：当前段有实际字符才弹，逗号/空格空段不弹
     final seg = value.split(RegExp(r'[, ]')).last.trim();
@@ -1518,7 +1552,7 @@ class _ExplorePageState extends State<ExplorePage> {
           Stack(clipBehavior: Clip.none, children: [
             IconButton(
               tooltip: '我的收藏',
-              onPressed: () => setState(() => _favOnly = !_favOnly),
+              onPressed: () => _setFavOnly(!_favOnly),
               icon: Icon(_favOnly ? Icons.favorite : Icons.favorite_border,
                   color: _favOnly ? _kBlue : _kGray),
             ),
@@ -1562,13 +1596,16 @@ class _ExplorePageState extends State<ExplorePage> {
             selected: _source,
             onChanged: (v) {
               if (v == _source) return;
-              _queryBySource[_source] = _search.text;
+              _persistExplore();
               setState(() {
                 _source = v;
+                final saved = SettingsStore.instance.settings;
+                _ratingMax = saved.exploreRatingFor(v);
+                _sort = saved.exploreSortFor(v);
                 _search.text = _queryBySource[v] ?? '';
                 _suggestions = [];
               });
-              SettingsStore.instance.update((s) => s.exploreSource = v);
+              _persistExplore();
               if (!_favOnly) _refresh();
             },
           ),
@@ -1589,6 +1626,7 @@ class _ExplorePageState extends State<ExplorePage> {
                   }
                   setState(() => _suggestions = []);
                   _favOnly = false;
+                  _persistExplore(recordHistory: true);
                   _refresh();
                 },
               ),
@@ -1609,6 +1647,7 @@ class _ExplorePageState extends State<ExplorePage> {
               }
               setState(() => _suggestions = []);
               _favOnly = false;
+              _persistExplore(recordHistory: true);
               _refresh();
             },
           ),
@@ -1633,9 +1672,8 @@ class _ExplorePageState extends State<ExplorePage> {
                 onChanged: (v) {
                   if (v == _ratingMax) return;
                   setState(() => _ratingMax = v);
-                  SettingsStore.instance
-                      .update((s) => s.exploreRating = v);
                   _favOnly = false;
+                  _persistExplore();
                   _ratingRefreshTimer?.cancel();
                   _ratingRefreshTimer =
                       Timer(const Duration(milliseconds: 350), () {
@@ -1651,6 +1689,7 @@ class _ExplorePageState extends State<ExplorePage> {
                   borderRadius: BorderRadius.circular(AppRadius.xl)),
               onSelected: (v) {
                 setState(() => _sort = v);
+                _persistExplore();
                 _refresh();
               },
               itemBuilder: (_) => const [
@@ -1874,6 +1913,47 @@ class _ExplorePageState extends State<ExplorePage> {
             ),
           ),
         ]),
+        if (toks.isEmpty &&
+            SettingsStore.instance.settings
+                .exploreHistoryFor(_source)
+                .isNotEmpty) ...[
+          const SizedBox(height: 6),
+          Wrap(spacing: 6, runSpacing: 6, children: [
+            Icon(Icons.history, size: 14, color: _kGray),
+            for (final h in SettingsStore.instance.settings
+                .exploreHistoryFor(_source))
+              GestureDetector(
+                onTap: () {
+                  _search.text = h;
+                  _search.selection =
+                      TextSelection.collapsed(offset: h.length);
+                  _favOnly = false;
+                  _persistExplore(recordHistory: true);
+                  _refresh();
+                },
+                child: Container(
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
+                  decoration: BoxDecoration(
+                    color: AppColors.fill,
+                    borderRadius: BorderRadius.circular(AppRadius.pill),
+                    border: Border.all(color: AppColors.line),
+                  ),
+                  child: Text(h,
+                      style: TextStyle(fontSize: 12, color: _kInk)),
+                ),
+              ),
+            GestureDetector(
+              onTap: () {
+                SettingsStore.instance.update(
+                    (s) => s.exploreHistoryFor(_source).clear());
+                setState(() {});
+              },
+              child: Text('清空',
+                  style: TextStyle(fontSize: 12, color: _kGray)),
+            ),
+          ]),
+        ],
         if (toks.isNotEmpty) ...[
           const SizedBox(height: 6),
           Wrap(spacing: 6, runSpacing: 6, children: [
@@ -2138,6 +2218,7 @@ class _ExplorePageState extends State<ExplorePage> {
     _search.text = next;
     _queryBySource[_source] = next;
     _favOnly = false;
+    _persistExplore(recordHistory: true);
     _refresh();
   }
 
@@ -2425,10 +2506,14 @@ class _BooruDetailPageState extends State<_BooruDetailPage> {
                         color: dan ? _kBlueDark : AppColors.purple)),
               ),
               const SizedBox(width: 8),
-              Text('#${p.id}',
-                  style: const TextStyle(
-                      fontSize: 15, fontWeight: FontWeight.w600)),
-              SizedBox(width: 8),
+              Flexible(
+                child: Text('#${p.id}',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                        fontSize: 15, fontWeight: FontWeight.w600)),
+              ),
+              const SizedBox(width: 8),
               Text('${i + 1} / ${widget.posts.length}',
                   style: TextStyle(fontSize: 12, color: _kGray)),
             ]);
@@ -2572,11 +2657,18 @@ class _DetailBody extends StatefulWidget {
 }
 
 class _DetailBodyState extends State<_DetailBody> {
-  bool _inclArtist = true;
-  bool _inclCopyright = false;
-  bool _inclMeta = false; // 元数据默认不复制
+  // 复制包含项/去审查读记忆（beta.18），拨动即落盘，翻页重进不重置
+  late bool _inclArtist =
+      SettingsStore.instance.settings.exploreInclArtist;
+  late bool _inclCopyright =
+      SettingsStore.instance.settings.exploreInclCopyright;
+  late bool _inclMeta = SettingsStore.instance.settings.exploreInclMeta;
+  late bool _stripCensor =
+      SettingsStore.instance.settings.exploreStripCensor;
+  bool _metaExpanded = false; // 元数据组默认折叠
   late bool _fav = widget.isFavorite;
   Map<String, String> _cn = {};
+  Map<String, String> _cnAmenorira = {};
   late List<String> _artists = widget.post.artistTags;
   bool _busy = false;
   final _zoom = TransformationController();
@@ -2703,8 +2795,11 @@ class _DetailBodyState extends State<_DetailBody> {
       AmenoriraManager.instance.translate(allTags),
     ]).then((maps) {
       if (!mounted) return;
-      // amenorira 译名优先覆盖
-      setState(() => _cn = {...maps[0], ...maps[1]});
+      // amenorira 译名优先覆盖；角色只用 amenorira，画师不译（防错译）
+      setState(() {
+        _cnAmenorira = maps[1];
+        _cn = {...maps[0], ...maps[1]};
+      });
     });
   }
 
@@ -2719,7 +2814,7 @@ class _DetailBodyState extends State<_DetailBody> {
           artist.toLowerCase().replaceAll(RegExp(r'[_\s]+'), '')] ??
       0;
 
-  String _assemble() {
+  (String, int) _assembleCounted() {
     final p = widget.post;
     final parts = <String>[
       ...p.characterTags,
@@ -2731,10 +2826,19 @@ class _DetailBodyState extends State<_DetailBody> {
       if (_inclCopyright) ...p.copyrightTags,
       if (_inclMeta) ...p.metaTags,
     ];
-    // 去掉审查/分级标签（rating:explicit/questionable/sensitive/general 等）：
-    // 无论藏在常规还是元数据标签里都不带入
-    parts.removeWhere((t) => t.trim().toLowerCase().startsWith('rating:'));
-    return parts.join(', ');
+    // rating: 必删；审查标签按「去除审查标签」开关删（默认开）
+    final (kept, removed) =
+        stripCensorTags(parts, stripCensor: _stripCensor);
+    return (kept.join(', '), removed);
+  }
+
+  void _persistIncl() {
+    SettingsStore.instance.update((s) {
+      s.exploreInclArtist = _inclArtist;
+      s.exploreInclCopyright = _inclCopyright;
+      s.exploreInclMeta = _inclMeta;
+      s.exploreStripCensor = _stripCensor;
+    });
   }
 
   void _toast(String msg) => showTopToast(context, msg);
@@ -2862,12 +2966,14 @@ class _DetailBodyState extends State<_DetailBody> {
     final created = _createdText(p.createdAt);
     return ValueListenableBuilder<bool>(
       valueListenable: _zoomed,
-      builder: (c, zoomed, child) => ListView(
+      builder: (c, zoomed, child) => Column(children: [
+        Expanded(
+          child: ListView(
         // 放大时锁定列表滚动，单指平移看图不与滚动抢手势
         physics: zoomed
             ? const NeverScrollableScrollPhysics()
             : const AlwaysScrollableScrollPhysics(),
-        padding: const EdgeInsets.fromLTRB(16, 4, 16, 32),
+        padding: const EdgeInsets.fromLTRB(16, 4, 16, 20),
         children: [
           // 大图：按作品真实宽高比自适应完整显示（横图横排/竖图竖排，
           // 不裁切不变形）；沉浸式缩放同主页修复实现——viewer 不随状态
@@ -3077,49 +3183,35 @@ class _DetailBodyState extends State<_DetailBody> {
                           fontWeight: FontWeight.w600,
                           color: _kInk)),
                   SizedBox(width: 8),
-                  Text('点画师看全部作品 · 其他标签点按搜索',
-                      style: TextStyle(fontSize: 12, color: _kGray)),
+                  Expanded(
+                    child: Text('点画师看全部作品 · 其他标签点按搜索',
+                        style: TextStyle(fontSize: 12, color: _kGray)),
+                  ),
                 ]),
+                if (countCensorTags(p.generalTags) +
+                        countCensorTags(p.metaTags) >
+                    0) ...[
+                  const SizedBox(height: 6),
+                  Text(
+                      _stripCensor
+                          ? '审查标签 ${countCensorTags(p.generalTags) + countCensorTags(p.metaTags)} 个，复制/一键生图时已去除（删除线）'
+                          : '审查标签 ${countCensorTags(p.generalTags) + countCensorTags(p.metaTags)} 个，将原样带入（底栏可开去除）',
+                      style: TextStyle(
+                          fontSize: 12, color: AppColors.warnText)),
+                ],
                 const SizedBox(height: 10),
-                _group('角色', p.characterTags, AppColors.catCharacter),
+                _group('角色', p.characterTags, AppColors.catCharacter,
+                    cnMap: _cnAmenorira),
                 _group('版权', p.copyrightTags, AppColors.catCopyright),
                 _group('画师', p.artistTags, AppColors.catArtist,
-                    onTagTap: widget.onOpenArtist),
+                    onTagTap: widget.onOpenArtist, cnMap: const {}),
                 _group('常规', p.generalTags, _kBlue),
-                _group('元数据', p.metaTags, AppColors.catMeta),
+                _group('元数据', p.metaTags, AppColors.catMeta,
+                    collapsible: true),
               ]),
         ),
         const SizedBox(height: 12),
-        Wrap(spacing: 8, runSpacing: 8, children: [
-          _switchChip(
-              '包含画师', _inclArtist, (v) => setState(() => _inclArtist = v)),
-          _switchChip('包含版权', _inclCopyright,
-              (v) => setState(() => _inclCopyright = v)),
-          _switchChip(
-              '包含元数据', _inclMeta, (v) => setState(() => _inclMeta = v)),
-        ]),
-        const SizedBox(height: 16),
-        FilledButton.icon(
-          style: FilledButton.styleFrom(
-              backgroundColor: _kBlue,
-              minimumSize: const Size.fromHeight(50),
-              shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(AppRadius.xl))),
-          // 自动跳主页由图库页 _usePrompt 处理（先 popUntil 回主页再填词），
-          // 这里不能再 pop，否则关掉的是主页刚打开的提示词页。
-          onPressed: () => widget.onUsePrompt(_assemble()),
-          icon: const Icon(Icons.auto_awesome, size: 19),
-          label: const Text('一键生图（填入提示词）',
-              style: TextStyle(fontSize: 15, fontWeight: FontWeight.w600)),
-        ),
-        const SizedBox(height: 10),
         Row(children: [
-          Expanded(child: _actionBtn(Icons.copy_outlined, '复制提示词', () {
-            final text = _assemble();
-            Clipboard.setData(ClipboardData(text: text));
-            _toast('已复制 ${text.split(',').length} 个标签');
-          })),
-          const SizedBox(width: 9),
           Expanded(child: _actionBtn(Icons.image_outlined, '图生图',
               _busy ? null : () => _send(false))),
           const SizedBox(width: 9),
@@ -3146,6 +3238,98 @@ class _DetailBodyState extends State<_DetailBody> {
                 child: CircularProgressIndicator(color: _kBlue)),
           ),
         ],
+          ),
+        ),
+        _bottomBar(),
+      ]),
+    );
+  }
+
+  /// 常驻底栏（beta.18 P1）：复制包含勾选 + 去审查 + 一键生图/复制，
+  /// 标签再长也不用滚到底；拨动即记忆。
+  Widget _bottomBar() {
+    final selected = [_inclArtist, _inclCopyright, _inclMeta, _stripCensor]
+        .where((v) => v)
+        .length;
+    return Container(
+      padding: const EdgeInsets.fromLTRB(16, 10, 16, 10),
+      decoration: BoxDecoration(
+        color: AppColors.cardSolid,
+        border: Border(top: BorderSide(color: AppColors.line)),
+      ),
+      child: SafeArea(
+        top: false,
+        child: Column(mainAxisSize: MainAxisSize.min, children: [
+          Row(children: [
+            Text('复制包含 · 已选 $selected/4',
+                style: TextStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w600,
+                    color: _kGray)),
+          ]),
+          const SizedBox(height: 7),
+          SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            child: Row(children: [
+              _switchChip('包含画师', _inclArtist, (v) {
+                setState(() => _inclArtist = v);
+                _persistIncl();
+              }),
+              const SizedBox(width: 7),
+              _switchChip('包含版权', _inclCopyright, (v) {
+                setState(() => _inclCopyright = v);
+                _persistIncl();
+              }),
+              const SizedBox(width: 7),
+              _switchChip('包含元数据', _inclMeta, (v) {
+                setState(() => _inclMeta = v);
+                _persistIncl();
+              }),
+              const SizedBox(width: 7),
+              _switchChip('去除审查标签', _stripCensor, (v) {
+                setState(() => _stripCensor = v);
+                _persistIncl();
+              }),
+            ]),
+          ),
+          const SizedBox(height: 10),
+          Row(children: [
+            Expanded(
+              flex: 3,
+              child: FilledButton.icon(
+                style: FilledButton.styleFrom(
+                    backgroundColor: _kBlue,
+                    minimumSize: const Size.fromHeight(48),
+                    shape: RoundedRectangleBorder(
+                        borderRadius:
+                            BorderRadius.circular(AppRadius.xl))),
+                onPressed: () {
+                  final (text, removed) = _assembleCounted();
+                  if (removed > 0) {
+                    _toast('已去除审查/分级标签 $removed 个');
+                  }
+                  widget.onUsePrompt(text);
+                },
+                icon: const Icon(Icons.auto_awesome, size: 18),
+                label: const Text('一键生图（填入提示词）',
+                    style:
+                        TextStyle(fontSize: 14, fontWeight: FontWeight.w600)),
+              ),
+            ),
+            const SizedBox(width: 9),
+            Expanded(
+              flex: 2,
+              child: _actionBtn(Icons.copy_outlined, '复制提示词', () {
+                final (text, removed) = _assembleCounted();
+                Clipboard.setData(ClipboardData(text: text));
+                final n = text.isEmpty ? 0 : text.split(',').length;
+                _toast(removed > 0
+                    ? '已复制 $n 个标签，去掉审查/分级 $removed 个'
+                    : '已复制 $n 个标签');
+              }),
+            ),
+          ]),
+        ]),
       ),
     );
   }
@@ -3196,7 +3380,7 @@ class _DetailBodyState extends State<_DetailBody> {
           borderRadius: BorderRadius.circular(AppRadius.xl),
         ),
         child: Row(mainAxisSize: MainAxisSize.min, children: [
-          Icon(value ? Icons.check_circle : Icons.circle_outlined,
+          Icon(value ? Icons.check : Icons.add,
               size: 15, color: value ? _kBlue : _kGray),
           const SizedBox(width: 5),
           Text(label,
@@ -3249,25 +3433,46 @@ class _DetailBodyState extends State<_DetailBody> {
   }
 
   Widget _group(String title, List<String> tags, Color color,
-      {void Function(String tag)? onTagTap}) {
+      {void Function(String tag)? onTagTap,
+      Map<String, String>? cnMap,
+      bool collapsible = false}) {
     if (tags.isEmpty) return const SizedBox.shrink();
+    final cn = cnMap ?? _cn;
+    final collapsed = collapsible && !_metaExpanded;
     return Padding(
       padding: const EdgeInsets.only(bottom: 13),
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        Row(children: [
-          Container(
-            width: 8,
-            height: 8,
-            decoration: BoxDecoration(color: color, shape: BoxShape.circle),
-          ),
-          const SizedBox(width: 7),
-          Text(title,
-              style: TextStyle(
-                  fontSize: 13.5, fontWeight: FontWeight.w600, color: _kInk)),
-          const SizedBox(width: 6),
-          Text('${tags.length}',
-              style: TextStyle(fontSize: 12, color: _kGray)),
-        ]),
+        GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onTap: collapsible
+              ? () => setState(() => _metaExpanded = !_metaExpanded)
+              : null,
+          child: Row(children: [
+            Container(
+              width: 8,
+              height: 8,
+              decoration:
+                  BoxDecoration(color: color, shape: BoxShape.circle),
+            ),
+            const SizedBox(width: 7),
+            Text(title,
+                style: TextStyle(
+                    fontSize: 13.5,
+                    fontWeight: FontWeight.w600,
+                    color: _kInk)),
+            const SizedBox(width: 6),
+            Text('${tags.length}',
+                style: TextStyle(fontSize: 12, color: _kGray)),
+            if (collapsible) ...[
+              const SizedBox(width: 4),
+              Icon(collapsed ? Icons.expand_more : Icons.expand_less,
+                  size: 16, color: _kGray),
+              Text(collapsed ? '展开' : '收起',
+                  style: TextStyle(fontSize: 12, color: _kGray)),
+            ],
+          ]),
+        ),
+        if (!collapsed) ...[
         const SizedBox(height: 8),
         Wrap(
           spacing: 7,
@@ -3293,13 +3498,21 @@ class _DetailBodyState extends State<_DetailBody> {
                     border: Border.all(color: color.withOpacity(0.16)),
                   ),
                   child: Text(
-                    (_cn[t]?.isNotEmpty ?? false) ? '$t · ${_cn[t]}' : t,
-                    style: TextStyle(fontSize: 12.5, color: _kInk),
+                    (cn[t]?.isNotEmpty ?? false) ? '$t · ${cn[t]}' : t,
+                    style: TextStyle(
+                        fontSize: 12.5,
+                        color: _stripCensor && isCensorTag(t)
+                            ? _kGray
+                            : _kInk,
+                        decoration: _stripCensor && isCensorTag(t)
+                            ? TextDecoration.lineThrough
+                            : null),
                   ),
                 ),
               ),
           ],
         ),
+        ],
         ],
       ),
     );
@@ -3748,6 +3961,8 @@ class _ArtistWorksPageState extends State<_ArtistWorksPage> {
             onChanged: (v) {
               if (v == _ratingMax) return;
               setState(() => _ratingMax = v);
+              SettingsStore.instance
+                  .update((s) => s.setExploreRating(widget.source, v));
               _ratingTimer?.cancel();
               _ratingTimer = Timer(const Duration(milliseconds: 350), () {
                 if (mounted) _refresh();
@@ -3762,6 +3977,8 @@ class _ArtistWorksPageState extends State<_ArtistWorksPage> {
               RoundedRectangleBorder(borderRadius: BorderRadius.circular(AppRadius.xl)),
           onSelected: (v) {
             setState(() => _sort = v);
+            SettingsStore.instance
+                .update((s) => s.setExploreSort(widget.source, v));
             _refresh();
           },
           itemBuilder: (_) => const [

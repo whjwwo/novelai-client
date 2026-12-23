@@ -64,7 +64,7 @@ class _SettingsPageState extends State<SettingsPage>
     '后台生成': '后台 通知 权限 电池 白名单 自启动 保活 锁屏 相册',
     '保存与导出': '保存 导出 格式 png jpg webp 质量 相册',
     '智能补全': '补全 词库 字典 法典 拼音 译名 热度 danbooru amenorira ecdict 下载',
-    '灵感图库': '灵感 图库 来源 分级 danbooru gelbooru 账户',
+    '灵感图库': '灵感 图库 来源 分级 排序 审查 马赛克 复制 包含 画师 版权 元数据 danbooru gelbooru 账户',
     '日志': '日志 导出 错误 记录 log',
     '版本更新': '更新 版本 预览版 正式版 检查 github 下载 安装',
     '关于': '关于 版本 仓库 致谢 水苍玉 看板娘',
@@ -1969,7 +1969,7 @@ class _SettingsPageState extends State<SettingsPage>
                 const SizedBox(height: 14),
                 const Align(
                   alignment: Alignment.centerLeft,
-                  child: Text('默认分级', style: TextStyle(fontSize: 15)),
+                  child: Text('默认分级（双站）', style: TextStyle(fontSize: 15)),
                 ),
                 const SizedBox(height: 8),
                 DragSegmented<String>(
@@ -1980,9 +1980,77 @@ class _SettingsPageState extends State<SettingsPage>
                     ('q', '擦边'),
                     ('e', '露骨'),
                   ],
-                  selected: _settings.exploreRating,
+                  selected: _settings.exploreRatingFor(
+                      _settings.exploreSource),
                   onChanged: (v) {
-                    _settings.exploreRating = v;
+                    _settings.setExploreRating('danbooru', v);
+                    _settings.setExploreRating('gelbooru', v);
+                    _saveSettings();
+                    setState(() {});
+                  },
+                ),
+                const SizedBox(height: 6),
+                Text('图库里改分级/排序/搜索词会按 Danbooru、Gelbooru 分开记住；这里改的是双站默认值。',
+                    style: TextStyle(fontSize: 12, height: 1.5, color: kGray)),
+                const SizedBox(height: 14),
+                const Align(
+                  alignment: Alignment.centerLeft,
+                  child: Text('默认排序（双站）', style: TextStyle(fontSize: 15)),
+                ),
+                const SizedBox(height: 8),
+                DragSegmented<String>(
+                  items: const [
+                    ('new', '最新'),
+                    ('score', '评分'),
+                    ('fav', '收藏数'),
+                    ('random', '随机'),
+                  ],
+                  selected:
+                      _settings.exploreSortFor(_settings.exploreSource),
+                  onChanged: (v) {
+                    _settings.setExploreSort('danbooru', v);
+                    _settings.setExploreSort('gelbooru', v);
+                    _saveSettings();
+                    setState(() {});
+                  },
+                ),
+                const SizedBox(height: 8),
+                SettingSwitchRow(
+                  title: '去除审查标签',
+                  subtitle: '复制/一键生图时去掉 censored、马赛克等审查标签，rating: 分级标签始终去掉',
+                  value: _settings.exploreStripCensor,
+                  onChanged: (v) {
+                    _settings.exploreStripCensor = v;
+                    _saveSettings();
+                    setState(() {});
+                  },
+                ),
+                SettingSwitchRow(
+                  title: '复制包含画师',
+                  subtitle: '详情一键生图/复制默认带 artist: 画师标签',
+                  value: _settings.exploreInclArtist,
+                  onChanged: (v) {
+                    _settings.exploreInclArtist = v;
+                    _saveSettings();
+                    setState(() {});
+                  },
+                ),
+                SettingSwitchRow(
+                  title: '复制包含版权',
+                  subtitle: '详情一键生图/复制默认带版权标签',
+                  value: _settings.exploreInclCopyright,
+                  onChanged: (v) {
+                    _settings.exploreInclCopyright = v;
+                    _saveSettings();
+                    setState(() {});
+                  },
+                ),
+                SettingSwitchRow(
+                  title: '复制包含元数据',
+                  subtitle: '详情一键生图/复制默认带元数据标签',
+                  value: _settings.exploreInclMeta,
+                  onChanged: (v) {
+                    _settings.exploreInclMeta = v;
                     _saveSettings();
                     setState(() {});
                   },
