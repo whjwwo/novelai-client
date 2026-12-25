@@ -47,9 +47,9 @@ List<CharSlotData> migrateLegacyChar(String? legacy) =>
     [CharSlotData(prompt: legacy ?? '')];
 
 List<CharSlotData> decodeCharacters(dynamic raw, String? legacy) {
-  if (raw is List && raw.isNotEmpty) {
-    final list = raw.whereType<Map>().map(CharSlotData.fromJson).toList();
-    if (list.isNotEmpty) return list;
+  if (raw is List) {
+    // 空列表是用户删光角色后的合法状态，不复活空栏。
+    return raw.whereType<Map>().map(CharSlotData.fromJson).toList();
   }
   return migrateLegacyChar(legacy);
 }
@@ -70,28 +70,33 @@ String _withPrefix(String text) {
 }
 
 /// 正面 char_captions。
-List<Map<String, dynamic>> charCaptions(List<CharSlotData> all) => [
+List<Map<String, dynamic>> charCaptions(List<CharSlotData> all,
+        {bool autoPosition = false}) =>
+    [
       for (final c in activeCharacters(all))
         {
           'char_caption': _withPrefix(c.prompt),
           'centers': [
-            {'x': c.x, 'y': c.y}
+            autoPosition ? {'x': 0.5, 'y': 0.5} : {'x': c.x, 'y': c.y}
           ],
         }
     ];
 
 /// 负面 char_captions，与正面一一对应（无负面给空串占位）。
-List<Map<String, dynamic>> charNegativeCaptions(List<CharSlotData> all) => [
+List<Map<String, dynamic>> charNegativeCaptions(List<CharSlotData> all,
+        {bool autoPosition = false}) =>
+    [
       for (final c in activeCharacters(all))
         {
           'char_caption': c.uc.trim(),
           'centers': [
-            {'x': c.x, 'y': c.y}
+            autoPosition ? {'x': 0.5, 'y': 0.5} : {'x': c.x, 'y': c.y}
           ],
         }
     ];
 
-bool useCharCoords(List<CharSlotData> all) {
+bool useCharCoords(List<CharSlotData> all, {bool autoPosition = false}) {
+  if (autoPosition) return false;
   final act = activeCharacters(all);
   return act.length > 1 || act.any((c) => c.x != 0.5 || c.y != 0.5);
 }

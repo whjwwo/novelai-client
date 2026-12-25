@@ -135,6 +135,7 @@ class AppSettings {
       exploreRating = v;
     }
   }
+
   void setExploreSort(String source, String v) {
     if (source == 'gelbooru') {
       exploreSortGel = v;
@@ -142,6 +143,7 @@ class AppSettings {
       exploreSortDan = v;
     }
   }
+
   void setExploreQuery(String source, String v) {
     if (source == 'gelbooru') {
       exploreQueryGel = v;
@@ -149,6 +151,7 @@ class AppSettings {
       exploreQueryDan = v;
     }
   }
+
   void addExploreHistory(String source, String q) {
     final t = q.trim();
     if (t.isEmpty) return;
@@ -287,6 +290,9 @@ class AppSettings {
   /// 画廊最近搜索（最多 8 条，新 key，旧文件缺失为空）。
   List<String> gallerySearchHistory;
 
+  /// 角色位置由 AI 决定：开启时不发送手动九宫格坐标。
+  bool charAutoPosition;
+
   /// 设置页折叠的分组名（beta.9 设置审计 P0-5）。
   /// 默认折叠低频大块「词库管理」；旧文件缺字段走此默认，
   /// 用户展开后存空列表，升级不回默认、其余设置不受影响。
@@ -372,6 +378,7 @@ class AppSettings {
     this.galleryColumns = 2,
     List<String>? gallerySearchHistory,
     List<String>? settingsCollapsed,
+    this.charAutoPosition = true,
   })  : funcMenuCounts = funcMenuCounts ?? <String, int>{},
         gallerySearchHistory = gallerySearchHistory ?? <String>[],
         exploreHistoryDan = exploreHistoryDan ?? <String>[],
@@ -458,6 +465,7 @@ class AppSettings {
     int? galleryColumns,
     List<String>? gallerySearchHistory,
     List<String>? settingsCollapsed,
+    bool? charAutoPosition,
   }) {
     return AppSettings(
       cancelMode: cancelMode ?? this.cancelMode,
@@ -489,14 +497,11 @@ class AppSettings {
       exploreSortGel: exploreSortGel ?? this.exploreSortGel,
       exploreQueryDan: exploreQueryDan ?? this.exploreQueryDan,
       exploreQueryGel: exploreQueryGel ?? this.exploreQueryGel,
-      exploreHistoryDan:
-          exploreHistoryDan ?? List.of(this.exploreHistoryDan),
-      exploreHistoryGel:
-          exploreHistoryGel ?? List.of(this.exploreHistoryGel),
+      exploreHistoryDan: exploreHistoryDan ?? List.of(this.exploreHistoryDan),
+      exploreHistoryGel: exploreHistoryGel ?? List.of(this.exploreHistoryGel),
       exploreFavOnly: exploreFavOnly ?? this.exploreFavOnly,
       exploreInclArtist: exploreInclArtist ?? this.exploreInclArtist,
-      exploreInclCopyright:
-          exploreInclCopyright ?? this.exploreInclCopyright,
+      exploreInclCopyright: exploreInclCopyright ?? this.exploreInclCopyright,
       exploreInclMeta: exploreInclMeta ?? this.exploreInclMeta,
       exploreStripCensor: exploreStripCensor ?? this.exploreStripCensor,
       autoUpscale: autoUpscale ?? this.autoUpscale,
@@ -543,8 +548,8 @@ class AppSettings {
       galleryColumns: galleryColumns ?? this.galleryColumns,
       gallerySearchHistory:
           gallerySearchHistory ?? List.of(this.gallerySearchHistory),
-      settingsCollapsed:
-          settingsCollapsed ?? List.of(this.settingsCollapsed),
+      settingsCollapsed: settingsCollapsed ?? List.of(this.settingsCollapsed),
+      charAutoPosition: charAutoPosition ?? this.charAutoPosition,
     );
   }
 
@@ -628,6 +633,7 @@ class AppSettings {
         'galleryColumns': galleryColumns,
         'gallerySearchHistory': gallerySearchHistory,
         'settingsCollapsed': settingsCollapsed,
+        'charAutoPosition': charAutoPosition,
         'schemaVersion': SettingsStore.schemaVersion,
       };
 
@@ -716,8 +722,8 @@ class AppSettings {
           defaults.exploreInclCopyright,
       exploreInclMeta:
           _parseBool(json['exploreInclMeta']) ?? defaults.exploreInclMeta,
-      exploreStripCensor: _parseBool(json['exploreStripCensor']) ??
-          defaults.exploreStripCensor,
+      exploreStripCensor:
+          _parseBool(json['exploreStripCensor']) ?? defaults.exploreStripCensor,
       // 层级一致性：擦除开关开启则自动超分必开（旧数据/手改文件兜底）
       autoUpscale: (_parseBool(json['autoUpscale']) ?? defaults.autoUpscale) ||
           (_parseBool(json['autoUpscaleStrip']) ?? false),
@@ -832,6 +838,8 @@ class AppSettings {
       settingsCollapsed: json['settingsCollapsed'] is List
           ? _parseStringList(json['settingsCollapsed'], max: 32)
           : defaults.settingsCollapsed,
+      charAutoPosition:
+          _parseBool(json['charAutoPosition']) ?? defaults.charAutoPosition,
     );
   }
 

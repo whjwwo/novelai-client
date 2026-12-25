@@ -89,6 +89,7 @@ void main() {
         galleryColumns: 3,
         gallerySearchHistory: ['cat', 'dog'],
         settingsCollapsed: ['外观', '生成'],
+        charAutoPosition: false,
       );
 
   AppSettings roundTrip(AppSettings s) => AppSettings.fromJson(
@@ -177,6 +178,7 @@ void main() {
       expect(r.galleryColumns, 3);
       expect(r.gallerySearchHistory, ['cat', 'dog']);
       expect(r.settingsCollapsed, ['外观', '生成']);
+      expect(r.charAutoPosition, isFalse);
       // 兜底：整表一致，漏字段/多字段都爆
       expect(r.toJson(), s.toJson());
     });
@@ -262,6 +264,7 @@ void main() {
         'galleryColumns',
         'gallerySearchHistory',
         'settingsCollapsed',
+        'charAutoPosition',
         'schemaVersion',
       });
     });

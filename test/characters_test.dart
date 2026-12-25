@@ -22,6 +22,21 @@ void main() {
     expect(useCharCoords(all), isTrue);
     expect(joinedCharPrompt(all), 'red eyes | boy, black hair');
   });
+  test('位置由 AI 决定：不发送手动坐标', () {
+    final all = [
+      CharSlotData(prompt: 'red eyes', x: 0.25, y: 0.25),
+      CharSlotData(prompt: 'boy', x: 0.75, y: 0.75),
+    ];
+    expect(useCharCoords(all, autoPosition: true), isFalse);
+    expect(charCaptions(all, autoPosition: true)[0]['centers'],
+        [
+          {'x': 0.5, 'y': 0.5}
+        ]);
+    expect(useCharCoords(all), isTrue);
+  });
+  test('删光角色后空列表不复活', () {
+    expect(decodeCharacters([], 'red eyes'), isEmpty);
+  });
   test('json 往返', () {
     final c = CharSlotData(prompt: 'a', uc: 'b', x: 0.1, y: 0.9, enabled: false);
     final d = CharSlotData.fromJson(c.toJson());

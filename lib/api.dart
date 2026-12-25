@@ -56,6 +56,7 @@ class ApiException implements Exception {
         return message;
     }
   }
+
   @override
   String toString() => friendly;
 }
@@ -158,7 +159,8 @@ class NovelAiApi {
       final req = await client.getUrl(ApiSite.uri('/user/subscription'));
       req.headers.set('Authorization', 'Bearer $token');
       req.headers.set('Accept', 'application/json');
-      req.headers.set('User-Agent', 'NovelAI-Client-Flutter/${AppLog.appVersion.isEmpty ? 'unknown' : AppLog.appVersion}');
+      req.headers.set('User-Agent',
+          'NovelAI-Client-Flutter/${AppLog.appVersion.isEmpty ? 'unknown' : AppLog.appVersion}');
       final resp = await req.close().timeout(const Duration(seconds: 30));
       final body = await resp.transform(utf8.decoder).join();
       if (resp.statusCode != 200) {
@@ -176,16 +178,14 @@ class NovelAiApi {
       final data = jsonDecode(body) as Map<String, dynamic>;
       final steps = (data['trainingStepsLeft'] as Map?) ?? const {};
       final fixed = (steps['fixedTrainingStepsLeft'] as num?)?.toInt() ?? 0;
-      final purchased =
-          (steps['purchasedTrainingSteps'] as num?)?.toInt() ?? 0;
+      final purchased = (steps['purchasedTrainingSteps'] as num?)?.toInt() ?? 0;
       final usage = (data['usage'] as Map?) ?? const {};
       final sub = Subscription(
         tier: (data['tier'] as num?)?.toInt() ?? 0,
         active: data['active'] == true,
         anlas: fixed + purchased,
         usagePercent: (usage['percent'] as num?)?.toDouble() ?? 0,
-        purchasedPercent:
-            (usage['purchasedPercent'] as num?)?.toDouble() ?? 0,
+        purchasedPercent: (usage['purchasedPercent'] as num?)?.toDouble() ?? 0,
         timeUntilNextPercent:
             (usage['timeUntilNextPercent'] as num?)?.toInt() ?? 0,
       );
@@ -211,6 +211,7 @@ class NovelAiApi {
     required String negativePrompt,
     String characterPrompt = '',
     List<CharSlotData> characters = const [],
+    bool charAutoPosition = true,
     required int width,
     required int height,
     required int steps,
@@ -236,12 +237,14 @@ class NovelAiApi {
     }
     // 官方负面 UC 预设：拼到用户 UC 之前，用户负面文本原样保留
     final fullNegative = mergeUcPreset(model, ucPreset, negativePrompt);
-    final effectiveChars = characters.isNotEmpty
-        ? characters
-        : migrateLegacyChar(characterPrompt);
-    final captions = charCaptions(effectiveChars);
-    final negCaptions = charNegativeCaptions(effectiveChars);
-    final coords = useCharCoords(effectiveChars);
+    final effectiveChars =
+        characters.isNotEmpty ? characters : migrateLegacyChar(characterPrompt);
+    final captions =
+        charCaptions(effectiveChars, autoPosition: charAutoPosition);
+    final negCaptions =
+        charNegativeCaptions(effectiveChars, autoPosition: charAutoPosition);
+    final coords =
+        useCharCoords(effectiveChars, autoPosition: charAutoPosition);
     // 精确参考：五组平行数组（字段形状按 NovelAI 文档，V5 细节待实机验证）
     final activeRefs = preciseRefs.where((r) => r.enabled).toList();
     final refImages = <String>[];
@@ -249,44 +252,44 @@ class NovelAiApi {
       refImages.add(base64Encode(await File(r.path).readAsBytes()));
     }
     final parameters = <String, dynamic>{
-        'params_version': isV5 ? 4 : 3,
-        'width': width,
-        'height': height,
-        'scale': scale,
-        'sampler': sampler,
-        'steps': steps,
-        'seed': seed,
-        'n_samples': 1,
-        // 预设文本已由客户端按官方内容拼接，服务端开关保持关闭防重复添加
-        'ucPreset': 3,
-        'qualityToggle': false,
-        'sm': false,
-        'sm_dyn': false,
-        'dynamic_thresholding': false,
-        'controlnet_strength': 1,
-        'legacy': false,
-        'add_original_image': false,
-        'cfg_rescale': 0,
-        'noise_schedule': 'karras',
-        'legacy_v3_extend': false,
-        'uncond_scale': 1,
-        'negative_prompt': fullNegative,
-        'uc': fullNegative,
-        'prompt': fullPrompt,
-        'reference_image_multiple': <dynamic>[],
-        'reference_information_extracted_multiple': <dynamic>[],
-        'reference_strength_multiple': <dynamic>[],
-        'extra_noise_seed': seed,
-        'v4_prompt': {
-          'use_coords': coords,
-          'use_order': false,
-          'caption': {'base_caption': fullPrompt, 'char_captions': captions},
-        },
-        'v4_negative_prompt': {
-          'use_coords': false,
-          'use_order': false,
-          'caption': {'base_caption': fullNegative, 'char_captions': negCaptions},
-        },
+      'params_version': isV5 ? 4 : 3,
+      'width': width,
+      'height': height,
+      'scale': scale,
+      'sampler': sampler,
+      'steps': steps,
+      'seed': seed,
+      'n_samples': 1,
+      // 预设文本已由客户端按官方内容拼接，服务端开关保持关闭防重复添加
+      'ucPreset': 3,
+      'qualityToggle': false,
+      'sm': false,
+      'sm_dyn': false,
+      'dynamic_thresholding': false,
+      'controlnet_strength': 1,
+      'legacy': false,
+      'add_original_image': false,
+      'cfg_rescale': 0,
+      'noise_schedule': 'karras',
+      'legacy_v3_extend': false,
+      'uncond_scale': 1,
+      'negative_prompt': fullNegative,
+      'uc': fullNegative,
+      'prompt': fullPrompt,
+      'reference_image_multiple': <dynamic>[],
+      'reference_information_extracted_multiple': <dynamic>[],
+      'reference_strength_multiple': <dynamic>[],
+      'extra_noise_seed': seed,
+      'v4_prompt': {
+        'use_coords': coords,
+        'use_order': false,
+        'caption': {'base_caption': fullPrompt, 'char_captions': captions},
+      },
+      'v4_negative_prompt': {
+        'use_coords': false,
+        'use_order': false,
+        'caption': {'base_caption': fullNegative, 'char_captions': negCaptions},
+      },
     };
     if (inpaint != null) {
       // 局部重绘：action=infill，image 原图 + mask 蒙版（白=重绘区）。
@@ -322,11 +325,14 @@ class NovelAiApi {
       ];
       parameters['director_reference_strength_values'] = [
         for (final r in activeRefs)
-          isV5 ? r.strength.clamp(0, 5).toDouble() : r.strength.clamp(0, 1).toDouble()
+          isV5
+              ? r.strength.clamp(0, 5).toDouble()
+              : r.strength.clamp(0, 1).toDouble()
       ];
       // V5 必须为 0；V4.5 为 1 - fidelity
       parameters['director_reference_secondary_strength_values'] = [
-        for (final r in activeRefs) isV5 ? 0 : (1 - r.fidelity).clamp(0, 1).toDouble()
+        for (final r in activeRefs)
+          isV5 ? 0 : (1 - r.fidelity).clamp(0, 1).toDouble()
       ];
       parameters['director_reference_information_extracted'] = [
         for (final _ in activeRefs) 1
@@ -335,7 +341,11 @@ class NovelAiApi {
     final body = {
       'input': fullPrompt,
       'model': model,
-      'action': inpaint != null ? 'infill' : img2img != null ? 'img2img' : 'generate',
+      'action': inpaint != null
+          ? 'infill'
+          : img2img != null
+              ? 'img2img'
+              : 'generate',
       'parameters': parameters,
     };
 
@@ -369,19 +379,16 @@ class NovelAiApi {
         // 断连降级：零帧到达且失败很早（<6s，服务端尚未开始出图）时
         // 自动降级非流式重试一次防丢图；已收到帧或耗时较长说明服务端
         // 可能已生成并扣费，绝不重试防双扣。
-        final connDropped = e is HttpException ||
-            e is SocketException ||
-            e is TimeoutException;
-        if (frames == 0 &&
-            const [400, 404, 405, 415, 422].contains(code)) {
-          AppLog.instance.warn(
-              '生成', '流式接口拒绝 HTTP $code，自动降级非流式生成');
+        final connDropped =
+            e is HttpException || e is SocketException || e is TimeoutException;
+        if (frames == 0 && const [400, 404, 405, 415, 422].contains(code)) {
+          AppLog.instance.warn('生成', '流式接口拒绝 HTTP $code，自动降级非流式生成');
           parameters.remove('stream');
         } else if (frames == 0 &&
             connDropped &&
             sw.elapsedMilliseconds < 6000) {
-          AppLog.instance.warn('生成',
-              '流式连接中断（零帧，${sw.elapsedMilliseconds}ms），1.5s 后自动降级非流式重试一次');
+          AppLog.instance.warn(
+              '生成', '流式连接中断（零帧，${sw.elapsedMilliseconds}ms），1.5s 后自动降级非流式重试一次');
           parameters.remove('stream');
           await Future<void>.delayed(const Duration(milliseconds: 1500));
         } else {
@@ -392,17 +399,17 @@ class NovelAiApi {
     return _postZip(token, body, kind, sw);
   }
 
-  Future<Uint8List> _postZip(
-      String token, Map<String, dynamic> body, String kind, Stopwatch sw) async {
+  Future<Uint8List> _postZip(String token, Map<String, dynamic> body,
+      String kind, Stopwatch sw) async {
     final client = HttpClient();
     _client = client;
     try {
-      final req =
-          await client.postUrl(ApiSite.uri('/ai/generate-image'));
+      final req = await client.postUrl(ApiSite.uri('/ai/generate-image'));
       req.headers.set('Authorization', 'Bearer $token');
       req.headers.set('Content-Type', 'application/json');
       req.headers.set('Accept', 'application/zip');
-      req.headers.set('User-Agent', 'NovelAI-Client-Flutter/${AppLog.appVersion.isEmpty ? 'unknown' : AppLog.appVersion}');
+      req.headers.set('User-Agent',
+          'NovelAI-Client-Flutter/${AppLog.appVersion.isEmpty ? 'unknown' : AppLog.appVersion}');
       req.add(utf8.encode(jsonEncode(body)));
       final resp = await req.close().timeout(const Duration(seconds: 180));
       final bytes = await resp
@@ -440,12 +447,13 @@ class NovelAiApi {
     final client = HttpClient();
     _client = client;
     try {
-      final req = await client
-          .postUrl(ApiSite.uri('/ai/generate-image-stream'));
+      final req =
+          await client.postUrl(ApiSite.uri('/ai/generate-image-stream'));
       req.headers.set('Authorization', 'Bearer $token');
       req.headers.set('Content-Type', 'application/json');
       req.headers.set('Accept', 'application/x-msgpack');
-      req.headers.set('User-Agent', 'NovelAI-Client-Flutter/${AppLog.appVersion.isEmpty ? 'unknown' : AppLog.appVersion}');
+      req.headers.set('User-Agent',
+          'NovelAI-Client-Flutter/${AppLog.appVersion.isEmpty ? 'unknown' : AppLog.appVersion}');
       req.add(utf8.encode(jsonEncode(body)));
       final resp = await req.close().timeout(const Duration(seconds: 180));
       if (resp.statusCode != 200) {
@@ -523,7 +531,10 @@ Uint8List extractFirstFromZip(Uint8List zip) {
   // 找 EOCD（PK\x05\x06），从尾部向前扫
   var eocd = -1;
   for (var i = zip.length - 22; i >= 0 && i >= zip.length - 22 - 65536; i--) {
-    if (data.getUint32(i, Endian.little) == 0x06054b50) { eocd = i; break; }
+    if (data.getUint32(i, Endian.little) == 0x06054b50) {
+      eocd = i;
+      break;
+    }
   }
   if (eocd >= 0) {
     final count = data.getUint16(eocd + 10, Endian.little);
@@ -536,8 +547,8 @@ Uint8List extractFirstFromZip(Uint8List zip) {
       final extraLen = data.getUint16(off + 30, Endian.little);
       final commentLen = data.getUint16(off + 32, Endian.little);
       final localOff = data.getUint32(off + 42, Endian.little);
-      final name = utf8.decode(
-          zip.sublist(off + 46, off + 46 + nameLen), allowMalformed: true);
+      final name = utf8.decode(zip.sublist(off + 46, off + 46 + nameLen),
+          allowMalformed: true);
       if (!name.endsWith('/') && compSize > 0) {
         final lNameLen = data.getUint16(localOff + 26, Endian.little);
         final lExtraLen = data.getUint16(localOff + 28, Endian.little);
@@ -548,7 +559,8 @@ Uint8List extractFirstFromZip(Uint8List zip) {
             : method == 8
                 ? Uint8List.fromList(ZLibDecoder(raw: true).convert(content))
                 : throw Exception('不支持的 zip 压缩方式 $method');
-        AppLog.instance.info('生成', 'zip 解包 $name 方法=$method 压缩=$compSize 解出=${out.length} 字节');
+        AppLog.instance.info(
+            '生成', 'zip 解包 $name 方法=$method 压缩=$compSize 解出=${out.length} 字节');
         return out;
       }
       off += 46 + nameLen + extraLen + commentLen;
@@ -558,7 +570,6 @@ Uint8List extractFirstFromZip(Uint8List zip) {
   AppLog.instance.warn('生成', '返回内容无 zip 中央目录，按原始字节处理 ${zip.length} 字节');
   return zip;
 }
-
 
 /// 极简 MessagePack 解码（只覆盖流式帧用到的 map/str/bin/int/bool/nil/array）。
 class MsgpackDecoder {

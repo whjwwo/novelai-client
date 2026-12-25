@@ -954,8 +954,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     for (final e in _chars) {
       e.dispose();
     }
-    _chars =
-        (list.isEmpty ? [CharSlotData()] : list).map(_CharEditor.new).toList();
+    _chars = list.map(_CharEditor.new).toList();
   }
 
   int _steps = 23;
@@ -1902,6 +1901,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
           prompt: _prompt.text,
           negativePrompt: _uc.text,
           characters: _charData,
+          charAutoPosition: _settings.charAutoPosition,
           width: _width,
           height: _height,
           steps: _steps,
@@ -3424,8 +3424,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                         LinearProgressIndicator(
                           value: pct >= 0 ? pct.clamp(0.0, 1.0) : null,
                           minHeight: 3,
-                          borderRadius:
-                              BorderRadius.circular(AppRadius.pill),
+                          borderRadius: BorderRadius.circular(AppRadius.pill),
                         ),
                       ],
                     ),
@@ -4075,6 +4074,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
       prompt: prompt,
       negativePrompt: _uc.text,
       characters: _charData,
+      charAutoPosition: _settings.charAutoPosition,
       width: img.width,
       height: img.height,
       steps: _steps,
@@ -4188,25 +4188,25 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
               SizedBox(
                 height: MediaQuery.of(context).size.height * 0.62,
                 child: GridView.builder(
-                physics: const ClampingScrollPhysics(),
-                gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
-                  crossAxisCount: 4,
-                  mainAxisSpacing: 8,
-                  crossAxisSpacing: 8,
-                  childAspectRatio: 0.75,
-                ),
-                itemCount: _images.length,
-                itemBuilder: (context, i) {
-                  final img = _images[_images.length - 1 - i];
-                  return GestureDetector(
-                    onTap: () => Navigator.pop(context, img.path),
-                    child: ClipRRect(
-                      borderRadius: BorderRadius.circular(AppRadius.chip),
-                      child: Image.file(File(img.path),
-                          fit: BoxFit.cover, cacheWidth: 240),
-                    ),
-                  );
-                },
+                  physics: const ClampingScrollPhysics(),
+                  gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+                    crossAxisCount: 4,
+                    mainAxisSpacing: 8,
+                    crossAxisSpacing: 8,
+                    childAspectRatio: 0.75,
+                  ),
+                  itemCount: _images.length,
+                  itemBuilder: (context, i) {
+                    final img = _images[_images.length - 1 - i];
+                    return GestureDetector(
+                      onTap: () => Navigator.pop(context, img.path),
+                      child: ClipRRect(
+                        borderRadius: BorderRadius.circular(AppRadius.chip),
+                        child: Image.file(File(img.path),
+                            fit: BoxFit.cover, cacheWidth: 240),
+                      ),
+                    );
+                  },
                 ),
               ),
             ]),
@@ -7458,7 +7458,10 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                         style: const TextStyle(
                             fontSize: 13.5, fontWeight: FontWeight.w700)),
                     const SizedBox(height: 2),
-                    Text('多角色时生效，点格子调整站位',
+                    Text(
+                        _settings.charAutoPosition
+                            ? '位置由 AI 决定，不发送手动坐标'
+                            : '多角色时生效，点格子调整站位',
                         style: TextStyle(fontSize: 11.5, color: kGray)),
                   ]),
             ),
@@ -7469,121 +7472,156 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                 borderRadius: BorderRadius.circular(AppRadius.pill),
               ),
               child: Text(
-                  exact
-                      ? '${kGridLabels[selected]} · ${e.x}, ${e.y}'
-                      : '自由坐标 ${e.x}, ${e.y}',
+                  _settings.charAutoPosition
+                      ? 'AI 决定'
+                      : exact
+                          ? '${kGridLabels[selected]} · ${e.x}, ${e.y}'
+                          : '自由坐标 ${e.x}, ${e.y}',
                   style: TextStyle(
                       fontSize: 11.5,
                       fontWeight: FontWeight.w700,
                       color: kBlueDark)),
             ),
           ]),
-          const SizedBox(height: 12),
-          Center(
-            child: ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 252, maxHeight: 252),
-              child: AspectRatio(
-                aspectRatio: 1,
-                child: GridView.count(
-                  crossAxisCount: 3,
-                  mainAxisSpacing: 6,
-                  crossAxisSpacing: 6,
-                  physics: const NeverScrollableScrollPhysics(),
+          const SizedBox(height: 10),
+          Row(children: [
+            Expanded(
+              child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    for (var i = 0; i < 9; i++)
-                      GestureDetector(
-                        onTap: () => setSheet(() {
-                          e.x = pts[i % 3];
-                          e.y = pts[i ~/ 3];
-                          _saveIndex();
-                        }),
-                        child: Container(
-                          decoration: BoxDecoration(
-                            color: i == selected
-                                ? AppColors.blueTint
-                                : AppColors.cardSolid,
-                            borderRadius: BorderRadius.circular(AppRadius.md),
-                            border: Border.all(
-                              color:
-                                  i == selected ? kBlue : AppColors.separator,
-                              width: i == selected ? 2 : 1,
-                            ),
-                          ),
-                          child: Stack(children: [
-                            Center(
-                              child: Column(
-                                  mainAxisSize: MainAxisSize.min,
-                                  children: [
-                                    Icon(Icons.person,
-                                        size: i == selected ? 24 : 19,
-                                        color: i == selected ? kBlue : kGray),
-                                    const SizedBox(height: 2),
-                                    Text(kGridLabels[i],
-                                        style: TextStyle(
-                                            fontSize: 10.5,
-                                            fontWeight: i == selected
-                                                ? FontWeight.w700
-                                                : FontWeight.w500,
-                                            color: i == selected
-                                                ? kBlueDark
-                                                : kGray)),
-                                  ]),
-                            ),
-                            if (i == selected)
-                              Positioned(
-                                top: 4,
-                                left: 4,
-                                child: Container(
-                                  width: 16,
-                                  height: 16,
-                                  alignment: Alignment.center,
-                                  decoration: BoxDecoration(
-                                    color: kBlue,
-                                    shape: BoxShape.circle,
-                                  ),
-                                  child: Text('${charIx + 1}',
-                                      style: const TextStyle(
-                                          fontSize: 10,
-                                          fontWeight: FontWeight.w800,
-                                          color: Colors.white)),
+                    const Text('位置由 AI 决定',
+                        style: TextStyle(
+                            fontSize: 13, fontWeight: FontWeight.w600)),
+                    Text('开启时忽略下方手动九宫格',
+                        style: TextStyle(fontSize: 11.5, color: kGray)),
+                  ]),
+            ),
+            IosSwitch(
+              compact: true,
+              value: _settings.charAutoPosition,
+              onChanged: (v) {
+                setSheet(() => _settings.charAutoPosition = v);
+                SettingsStore.instance.save();
+              },
+            ),
+          ]),
+          const SizedBox(height: 12),
+          IgnorePointer(
+            ignoring: _settings.charAutoPosition,
+            child: Opacity(
+              opacity: _settings.charAutoPosition ? 0.38 : 1,
+              child: Center(
+                child: ConstrainedBox(
+                  constraints:
+                      const BoxConstraints(maxWidth: 252, maxHeight: 252),
+                  child: AspectRatio(
+                    aspectRatio: 1,
+                    child: GridView.count(
+                      crossAxisCount: 3,
+                      mainAxisSpacing: 6,
+                      crossAxisSpacing: 6,
+                      physics: const NeverScrollableScrollPhysics(),
+                      children: [
+                        for (var i = 0; i < 9; i++)
+                          GestureDetector(
+                            onTap: () => setSheet(() {
+                              e.x = pts[i % 3];
+                              e.y = pts[i ~/ 3];
+                              _saveIndex();
+                            }),
+                            child: Container(
+                              decoration: BoxDecoration(
+                                color: i == selected
+                                    ? AppColors.blueTint
+                                    : AppColors.cardSolid,
+                                borderRadius:
+                                    BorderRadius.circular(AppRadius.md),
+                                border: Border.all(
+                                  color: i == selected
+                                      ? kBlue
+                                      : AppColors.separator,
+                                  width: i == selected ? 2 : 1,
                                 ),
                               ),
-                            // 其他角色的位置点（编号小圆点，停用变灰）
-                            Positioned(
-                              right: 4,
-                              top: 4,
-                              child: Row(
-                                  mainAxisSize: MainAxisSize.min,
-                                  children: [
-                                    for (var j = 0; j < _chars.length; j++)
-                                      if (j != charIx &&
-                                          nearestGridIndex(
-                                                  _chars[j].x, _chars[j].y) ==
-                                              i)
-                                        Container(
-                                          width: 15,
-                                          height: 15,
-                                          margin:
-                                              const EdgeInsets.only(left: 3),
-                                          alignment: Alignment.center,
-                                          decoration: BoxDecoration(
-                                            color: _chars[j].enabled
-                                                ? AppColors.purple
-                                                : AppColors.ink3,
-                                            shape: BoxShape.circle,
-                                          ),
-                                          child: Text('${j + 1}',
-                                              style: const TextStyle(
-                                                  fontSize: 9.5,
-                                                  fontWeight: FontWeight.w800,
-                                                  color: Colors.white)),
-                                        ),
-                                  ]),
+                              child: Stack(children: [
+                                Center(
+                                  child: Column(
+                                      mainAxisSize: MainAxisSize.min,
+                                      children: [
+                                        Icon(Icons.person,
+                                            size: i == selected ? 24 : 19,
+                                            color:
+                                                i == selected ? kBlue : kGray),
+                                        const SizedBox(height: 2),
+                                        Text(kGridLabels[i],
+                                            style: TextStyle(
+                                                fontSize: 10.5,
+                                                fontWeight: i == selected
+                                                    ? FontWeight.w700
+                                                    : FontWeight.w500,
+                                                color: i == selected
+                                                    ? kBlueDark
+                                                    : kGray)),
+                                      ]),
+                                ),
+                                if (i == selected)
+                                  Positioned(
+                                    top: 4,
+                                    left: 4,
+                                    child: Container(
+                                      width: 16,
+                                      height: 16,
+                                      alignment: Alignment.center,
+                                      decoration: BoxDecoration(
+                                        color: kBlue,
+                                        shape: BoxShape.circle,
+                                      ),
+                                      child: Text('${charIx + 1}',
+                                          style: const TextStyle(
+                                              fontSize: 10,
+                                              fontWeight: FontWeight.w800,
+                                              color: Colors.white)),
+                                    ),
+                                  ),
+                                // 其他角色的位置点（编号小圆点，停用变灰）
+                                Positioned(
+                                  right: 4,
+                                  top: 4,
+                                  child: Row(
+                                      mainAxisSize: MainAxisSize.min,
+                                      children: [
+                                        for (var j = 0; j < _chars.length; j++)
+                                          if (j != charIx &&
+                                              nearestGridIndex(_chars[j].x,
+                                                      _chars[j].y) ==
+                                                  i)
+                                            Container(
+                                              width: 15,
+                                              height: 15,
+                                              margin: const EdgeInsets.only(
+                                                  left: 3),
+                                              alignment: Alignment.center,
+                                              decoration: BoxDecoration(
+                                                color: _chars[j].enabled
+                                                    ? AppColors.purple
+                                                    : AppColors.ink3,
+                                                shape: BoxShape.circle,
+                                              ),
+                                              child: Text('${j + 1}',
+                                                  style: const TextStyle(
+                                                      fontSize: 9.5,
+                                                      fontWeight:
+                                                          FontWeight.w800,
+                                                      color: Colors.white)),
+                                            ),
+                                      ]),
+                                ),
+                              ]),
                             ),
-                          ]),
-                        ),
-                      ),
-                  ],
+                          ),
+                      ],
+                    ),
+                  ),
                 ),
               ),
             ),
@@ -7678,7 +7716,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
 
     HighlightController controllerFor(int t) {
       if (t == 0) return _prompt;
-      if (t == 1) return _uc;
+      if (t == 1 || _chars.isEmpty) return _uc;
       final e = _chars[charIx.clamp(0, _chars.length - 1)];
       return charSub == 1 ? e.neg : e.pos;
     }
@@ -7955,7 +7993,8 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
               final head = before.substring(0, segStart);
               // beta.1: 只处理插入点附近空格，不全文压缩（防折行重排）
               final headTrim = head.endsWith(' ') ? head : '$head ';
-              final afterTrim = after.startsWith(' ') ? after.substring(1) : after;
+              final afterTrim =
+                  after.startsWith(' ') ? after.substring(1) : after;
               final newText = '$headTrim$insert, $afterTrim';
               stackFor(controller).record(controller.text,
                   nowMs: DateTime.now().millisecondsSinceEpoch, force: true);
@@ -7990,7 +8029,8 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
               final head = before.substring(0, segStart);
               // beta.1: 只处理插入点附近空格，不全文压缩（防折行重排）
               final headTrim = head.endsWith(' ') ? head : '$head ';
-              final afterTrim = after.startsWith(' ') ? after.substring(1) : after;
+              final afterTrim =
+                  after.startsWith(' ') ? after.substring(1) : after;
               final newText = '$headTrim$insert, $afterTrim';
               stackFor(controller).record(controller.text,
                   nowMs: DateTime.now().millisecondsSinceEpoch, force: true);
@@ -8009,7 +8049,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
             // ---- 审计 P0+P1 工具：撤销/查找/格式化/检查/历史 ----
             String fieldLabel() => tab == 0
                 ? '正面'
-                : tab == 1
+                : tab == 1 || _chars.isEmpty
                     ? '负面'
                     : '${_chars[charIx.clamp(0, _chars.length - 1)].displayName(charIx.clamp(0, _chars.length - 1))}${charSub == 1 ? '负面' : '正面'}';
 
@@ -8898,6 +8938,39 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                                         // 行1 角色选择+启用，行2 分段切换+操作组；
                                         // 去掉 ChoiceChip 的重复勾选标记。
                                         Builder(builder: (context) {
+                                          if (_chars.isEmpty) {
+                                            return Container(
+                                              margin: const EdgeInsets.only(
+                                                  bottom: 8),
+                                              padding: const EdgeInsets.all(14),
+                                              decoration: BoxDecoration(
+                                                color: AppColors.fill,
+                                                borderRadius:
+                                                    BorderRadius.circular(
+                                                        AppRadius.lg),
+                                              ),
+                                              child: Row(children: [
+                                                Expanded(
+                                                  child: Text('暂无角色',
+                                                      style: TextStyle(
+                                                          fontSize: 13,
+                                                          color: kGray)),
+                                                ),
+                                                FilledButton.icon(
+                                                  onPressed: () => setSheet(() {
+                                                    _chars.add(_CharEditor(
+                                                        CharSlotData()));
+                                                    charIx = 0;
+                                                    charSub = 0;
+                                                    _saveIndex();
+                                                  }),
+                                                  icon: const Icon(Icons.add,
+                                                      size: 16),
+                                                  label: const Text('添加角色'),
+                                                ),
+                                              ]),
+                                            );
+                                          }
                                           final ix = charIx.clamp(
                                               0, _chars.length - 1);
                                           final e = _chars[ix];
@@ -9382,54 +9455,48 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                                                         act(
                                                             Icons
                                                                 .delete_outline,
-                                                            '删除此角色',
-                                                            _chars.length <= 1
-                                                                ? null
-                                                                : () {
-                                                                    _pushPromptSnapshot(
-                                                                        '删除角色前');
-                                                                    final removed =
-                                                                        _chars.removeAt(
-                                                                            ix);
-                                                                    var restored =
-                                                                        false;
-                                                                    setSheet(
-                                                                        () {
-                                                                      charIx = ix.clamp(
-                                                                          0,
-                                                                          _chars.length -
-                                                                              1);
-                                                                      completionArmed =
-                                                                          false;
-                                                                    });
-                                                                    _saveIndex();
-                                                                    _toastUndo(
-                                                                        '已删除${removed.displayName(ix)}',
-                                                                        () {
-                                                                      restored =
-                                                                          true;
-                                                                      setSheet(
-                                                                          () {
-                                                                        _chars.insert(
-                                                                            ix.clamp(0,
-                                                                                _chars.length),
-                                                                            removed);
-                                                                        charIx =
-                                                                            ix;
-                                                                      });
-                                                                      _saveIndex();
-                                                                    });
-                                                                    Timer(
-                                                                        const Duration(
-                                                                            seconds:
-                                                                                6),
-                                                                        () {
-                                                                      if (!restored) {
-                                                                        removed
-                                                                            .dispose();
-                                                                      }
-                                                                    });
-                                                                  },
+                                                            '删除此角色', () {
+                                                          _pushPromptSnapshot(
+                                                              '删除角色前');
+                                                          final removed = _chars
+                                                              .removeAt(ix);
+                                                          var restored = false;
+                                                          setSheet(() {
+                                                            charIx = _chars
+                                                                    .isEmpty
+                                                                ? 0
+                                                                : ix.clamp(
+                                                                    0,
+                                                                    _chars.length -
+                                                                        1);
+                                                            completionArmed =
+                                                                false;
+                                                          });
+                                                          _saveIndex();
+                                                          _toastUndo(
+                                                              '已删除${removed.displayName(ix)}',
+                                                              () {
+                                                            restored = true;
+                                                            setSheet(() {
+                                                              _chars.insert(
+                                                                  ix.clamp(
+                                                                      0,
+                                                                      _chars
+                                                                          .length),
+                                                                  removed);
+                                                              charIx = ix;
+                                                            });
+                                                            _saveIndex();
+                                                          });
+                                                          Timer(
+                                                              const Duration(
+                                                                  seconds: 6),
+                                                              () {
+                                                            if (!restored) {
+                                                              removed.dispose();
+                                                            }
+                                                          });
+                                                        },
                                                             color:
                                                                 AppColors.rust),
                                                       ]),
@@ -9453,7 +9520,10 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                                                       completionArmed = false;
                                                     }),
                                                     child: Text(
-                                                        '位置 ${kGridLabels[nearestGridIndex(e.x, e.y)]} ›',
+                                                        _settings
+                                                                .charAutoPosition
+                                                            ? '位置 AI 决定 ›'
+                                                            : '位置 ${kGridLabels[nearestGridIndex(e.x, e.y)]} ›',
                                                         style: TextStyle(
                                                             fontSize: 11.5,
                                                             fontWeight:
@@ -9735,7 +9805,9 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                                           ]),
                                         ),
                                       Expanded(
-                                        child: (tab == 2 && charSub == 2)
+                                        child: (tab == 2 &&
+                                                charSub == 2 &&
+                                                _chars.isNotEmpty)
                                             ? _charPositionPanel(
                                                 _chars[charIx.clamp(
                                                     0, _chars.length - 1)],
@@ -9793,7 +9865,8 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                                                       border: InputBorder.none,
                                                       hintText: tab == 0
                                                           ? '正面提示词（支持中文/拼音补全）'
-                                                          : tab == 1
+                                                          : tab == 1 ||
+                                                                  _chars.isEmpty
                                                               ? '负面提示词'
                                                               : charSub == 1
                                                                   ? '${_chars[charIx.clamp(0, _chars.length - 1)].displayName(charIx)} 负面提示词'
