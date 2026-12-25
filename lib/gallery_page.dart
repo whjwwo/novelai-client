@@ -44,6 +44,7 @@ class _GalleryPageState extends State<GalleryPage> {
   String _modelFilter = '全部模型'; // 存模型 id 或「全部模型」
   String _ratioFilter = '全部比例';
   String _sort = 'new'; // new 最新 / old 最旧 / fav 收藏优先 / size 尺寸大到小
+  bool _dupOnly = false; // 重复检测：只看重复图（筛选面板入口）
   bool _selecting = false;
   final Set<String> _selected = {};
   final ScrollController _scroll = ScrollController();
@@ -76,7 +77,8 @@ class _GalleryPageState extends State<GalleryPage> {
       _query.isNotEmpty ||
       _modelFilter != '全部模型' ||
       _ratioFilter != '全部比例' ||
-      _sort != 'new';
+      _sort != 'new' ||
+      _dupOnly;
 
   int get _favCount => widget.images.where((e) => e.favorite).length;
   int get _srCount => widget.images.where((e) => e.kind == '超分').length;
@@ -101,6 +103,8 @@ class _GalleryPageState extends State<GalleryPage> {
       if (_searchFocus.hasFocus && _headerCollapsed) {
         _headerCollapsed = false;
       }
+      // 输入后没按搜索键就离开（点图/收键盘）也记住最近搜索
+      if (!_searchFocus.hasFocus) _saveSearchHistory(_query);
       if (mounted) setState(() {}); // 焦点变化显隐搜索历史/高频词
     });
   }
@@ -170,7 +174,7 @@ class _GalleryPageState extends State<GalleryPage> {
   List<GenImage> get _filtered {
     // 过滤+排序结果缓存：滚动/头部折叠等重建不再全量重算
     final key =
-        '$_tab|$_query|$_modelFilter|$_ratioFilter|$_sort|${widget.images.length}|$_favCount|$_srCount|${widget.images.isEmpty ? '' : widget.images.last.path}';
+        '$_tab|$_query|$_modelFilter|$_ratioFilter|$_sort|$_dupOnly|${widget.images.length}|$_favCount|$_srCount|${widget.images.isEmpty ? '' : widget.images.last.path}';
     final cached = _filteredCache;
     if (cached != null && _filteredKey == key) return cached;
     var list = _tabBase;
@@ -192,6 +196,10 @@ class _GalleryPageState extends State<GalleryPage> {
     }
     if (_ratioFilter != '全部比例') {
       list = list.where((e) => e.ratioLabel == _ratioFilter).toList();
+    }
+    if (_dupOnly) {
+      _ensureMeta();
+      list = list.where((e) => _duplicatePaths.contains(e.path)).toList();
     }
     switch (_sort) {
       case 'old':
@@ -274,6 +282,7 @@ class _GalleryPageState extends State<GalleryPage> {
       _modelFilter = '全部模型';
       _ratioFilter = '全部比例';
       _sort = 'new';
+      _dupOnly = false;
       _renderCount = 36;
     });
   }
@@ -282,12 +291,18 @@ class _GalleryPageState extends State<GalleryPage> {
     final v = q.trim();
     if (v.isEmpty) return;
     SettingsStore.instance.update((s) {
-      s.gallerySearchHistory.remove(v);
+      s.gallerySearchHistory
+          .removeWhere((e) => e.toLowerCase() == v.toLowerCase());
       s.gallerySearchHistory.insert(0, v);
       if (s.gallerySearchHistory.length > 8) {
         s.gallerySearchHistory = s.gallerySearchHistory.sublist(0, 8);
       }
     });
+  }
+
+  void _clearSearchHistory() {
+    SettingsStore.instance.update((s) => s.gallerySearchHistory = []);
+    setState(() {});
   }
 
   void _applySearch(String v) {
@@ -505,6 +520,13 @@ class _GalleryPageState extends State<GalleryPage> {
     final aspect =
         (img.height == 0 ? 0.75 : img.width / img.height).clamp(0.45, 1.8);
     final isDup = _duplicatePaths.contains(img.path);
+    // cacheWidth 与实际显示物理像素对齐：列宽=(屏宽-左右边距16*2-列间距)/列数，
+    // 再乘 DPR。旧固定值 420/300/240 在 390pt@3x 下分别欠 522/342/248，
+    // 2 列明显发糊；缩略图文件宽同步提到 540（thumb_cache.dart）。
+    final mq = MediaQuery.of(context);
+    final gapW = _columns == 2 ? 10.0 : 8.0;
+    final colW = (mq.size.width - 32 - gapW * (_columns - 1)) / _columns;
+    final thumbCacheWidth = (colW * mq.devicePixelRatio).ceil().clamp(160, 720);
     // 徽章收敛：尺寸不再常驻（详情页有），只留一枚功能徽章
     final badgeText = [
       if (img.kind == '超分')
@@ -564,11 +586,7 @@ class _GalleryPageState extends State<GalleryPage> {
                       File(ThumbCache.instance.thumbPathSync(img.path) ??
                           img.path),
                       fit: BoxFit.cover,
-                      cacheWidth: _columns == 2
-                          ? 420
-                          : _columns == 3
-                              ? 300
-                              : 240,
+                      cacheWidth: thumbCacheWidth,
                       gaplessPlayback: true,
                       errorBuilder: (c, e, s) => Container(
                             color: AppColors.fillSolid,
@@ -662,8 +680,10 @@ class _GalleryPageState extends State<GalleryPage> {
   }
 
   /// 原型三枚下拉胶囊：白底、圆角 99、右侧 chevron；选中非默认时蓝 tint+蓝描边。
-  Widget _filterPill(String label, bool active, VoidCallback onTap) {
+  Widget _filterPill(String label, bool active, VoidCallback onTap,
+      {int flex = 1}) {
     return Expanded(
+      flex: flex,
       child: Pressable(
         semanticLabel: label,
         onTap: onTap,
@@ -865,6 +885,28 @@ class _GalleryPageState extends State<GalleryPage> {
         padding: const EdgeInsets.symmetric(horizontal: 16),
         children: [
           for (final h in history) chip(h, Icons.history),
+          if (history.isNotEmpty)
+            Padding(
+              padding: const EdgeInsets.only(right: 8),
+              child: Pressable(
+                semanticLabel: '清除最近搜索',
+                onTap: _clearSearchHistory,
+                child: Container(
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 11, vertical: 6),
+                  decoration: BoxDecoration(
+                    color: AppColors.fill,
+                    borderRadius: BorderRadius.circular(AppRadius.pill),
+                  ),
+                  child: Row(mainAxisSize: MainAxisSize.min, children: [
+                    Icon(Icons.delete_outline, size: 13, color: kGray),
+                    const SizedBox(width: 5),
+                    Text('清除最近搜索',
+                        style: TextStyle(fontSize: 13, color: kGray)),
+                  ]),
+                ),
+              ),
+            ),
           for (final t in hot) chip(t, Icons.tag),
         ],
       ),
@@ -1245,7 +1287,7 @@ class _GalleryPageState extends State<GalleryPage> {
                               current: _modelFilter,
                               onPick: (v) => _modelFilter = v,
                             );
-                          }),
+                          }, flex: 3),
                           const SizedBox(width: 8),
                           _filterPill(_ratioFilter, _ratioFilter != '全部比例', () {
                             final base = _tabBase;
@@ -1263,7 +1305,7 @@ class _GalleryPageState extends State<GalleryPage> {
                               current: _ratioFilter,
                               onPick: (v) => _ratioFilter = v,
                             );
-                          }),
+                          }, flex: 2),
                           const SizedBox(width: 8),
                           _filterPill(_sortLabels[_sort]!, _sort != 'new', () {
                             _pickFilter(
@@ -1275,7 +1317,26 @@ class _GalleryPageState extends State<GalleryPage> {
                               current: _sort,
                               onPick: (v) => _sort = v,
                             );
-                          }),
+                          }, flex: 3),
+                          const SizedBox(width: 8),
+                          // 重复检测入口提到筛选行（原只在多选栏里，
+                          // 不进多选根本发现不了）；面板带计数。
+                          _filterPill(_dupOnly ? '只看重复' : '重复检测', _dupOnly, () {
+                            _ensureMeta();
+                            final base = _tabBase;
+                            final dupCount = base
+                                .where((e) => _duplicatePaths.contains(e.path))
+                                .length;
+                            _pickFilter(
+                              title: '重复检测',
+                              options: [
+                                ('all', '全部图片', base.length),
+                                ('dup', '只看重复（保留最新一张外）', dupCount),
+                              ],
+                              current: _dupOnly ? 'dup' : 'all',
+                              onPick: (v) => _dupOnly = v == 'dup',
+                            );
+                          }, flex: 2),
                         ]),
                       ),
                       if (_filterActive)
@@ -1353,8 +1414,8 @@ class _GalleryPageState extends State<GalleryPage> {
         ),
         transitionsBuilder: (context, animation, secondary, child) =>
             FadeTransition(
-          opacity: CurvedAnimation(
-              parent: animation, curve: Curves.easeOutCubic),
+          opacity:
+              CurvedAnimation(parent: animation, curve: Curves.easeOutCubic),
           child: child,
         ),
       ),

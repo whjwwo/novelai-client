@@ -65,8 +65,7 @@ class UpscaleModel {
 const List<UpscaleModel> kUpscaleModels = [
   UpscaleModel('models-Real-ESRGANv3-anime', 'v3-anime（推荐）', [2, 3, 4],
       '动漫图通用，x2/x3/x4，速度与画质均衡 · 内置'),
-  UpscaleModel(
-      'models-illustrationjanai-span', 'IllustrationJaNai（插画）', [2],
+  UpscaleModel('models-illustrationjanai-span', 'IllustrationJaNai（插画）', [2],
       '专为彩色插画训练，线条与细节更锐，仅 x2 · 非商用许可',
       speedFactor: 0.7,
       downloadParamUrl:
@@ -98,11 +97,11 @@ const List<UpscaleModel> kUpscaleModels = [
       downloadParamBytes: 116029,
       downloadBinBytes: 33424520,
       engineDirName: 'models-Real-x4plus'),
-  UpscaleModel('models-Real-ESRGAN-anime', 'anime', [4],
-      '旧版动漫模型，仅 x4，线条更锐但更慢 · 内置',
+  UpscaleModel(
+      'models-Real-ESRGAN-anime', 'anime', [4], '旧版动漫模型，仅 x4，线条更锐但更慢 · 内置',
       speedFactor: 3),
-  UpscaleModel('models-RealeSR-general-v3', 'general-v3', [4],
-      '通用/写实向，仅 x4，照片类更合适 · 内置',
+  UpscaleModel(
+      'models-RealeSR-general-v3', 'general-v3', [4], '通用/写实向，仅 x4，照片类更合适 · 内置',
       speedFactor: 1.2),
 ];
 
@@ -114,8 +113,7 @@ class UpscaleModelStore {
     final dir = Directory('${docs.path}/realsr-models/${model.diskDirName}');
     // beta.14/15 已下载到旧目录名（引擎不认），原地改名迁移免重下。
     if (model.diskDirName != model.dirName && !await dir.exists()) {
-      final legacy =
-          Directory('${docs.path}/realsr-models/${model.dirName}');
+      final legacy = Directory('${docs.path}/realsr-models/${model.dirName}');
       if (await legacy.exists()) {
         try {
           await legacy.rename(dir.path);
@@ -134,6 +132,43 @@ class UpscaleModelStore {
         await bin.exists() &&
         await bin.length() == model.downloadBinBytes &&
         await param.length() > 0;
+  }
+
+  /// 可选模型实际占用字节（设置页模型管理列表用）：磁盘目录 +
+  /// beta.14/15 旧目录名残留都算，含 .part 半成品。
+  static Future<int> diskBytes(UpscaleModel model) async {
+    if (!model.downloadable) return 0;
+    final docs = await getApplicationDocumentsDirectory();
+    var total = 0;
+    for (final name in {model.diskDirName, model.dirName}) {
+      final dir = Directory('${docs.path}/realsr-models/$name');
+      if (!await dir.exists()) continue;
+      await for (final e in dir.list(recursive: true)) {
+        if (e is File) {
+          try {
+            total += await e.length();
+          } catch (_) {}
+        }
+      }
+    }
+    return total;
+  }
+
+  /// 删除可选模型文件（设置页模型管理）：磁盘目录与旧目录名残留
+  /// 一并删；不改设置里选中的模型，下次超分用到时自动重新下载。
+  static Future<void> deleteModel(UpscaleModel model) async {
+    if (!model.downloadable) return;
+    final docs = await getApplicationDocumentsDirectory();
+    for (final name in {model.diskDirName, model.dirName}) {
+      final dir = Directory('${docs.path}/realsr-models/$name');
+      try {
+        if (await dir.exists()) await dir.delete(recursive: true);
+      } catch (e) {
+        AppLog.instance.warn('超分', '删除模型 ${model.label} 失败：$e');
+        rethrow;
+      }
+    }
+    AppLog.instance.info('超分', '已删除可选模型 ${model.label}');
   }
 
   /// 下载 param+bin（.part 临时文件，字节数校验后改名落位）。
@@ -164,8 +199,7 @@ class UpscaleModelStore {
           sink.add(chunk);
           received += chunk.length;
           if (model.downloadBytes > 0) {
-            onProgress?.call(
-                (received / model.downloadBytes).clamp(0.0, 1.0));
+            onProgress?.call((received / model.downloadBytes).clamp(0.0, 1.0));
           }
         }
       } finally {
@@ -567,10 +601,9 @@ class _UpscaleSheetState extends State<UpscaleSheet> {
     _downloadClient = HttpClient();
     try {
       await UpscaleModelStore.ensureDownloaded(m, m.scales.first,
-          client: _downloadClient,
-          onProgress: (p) {
-            if (mounted) setState(() => _downloadPct = p);
-          });
+          client: _downloadClient, onProgress: (p) {
+        if (mounted) setState(() => _downloadPct = p);
+      });
       if (mounted) {
         setState(() => _downloaded[m.dirName] = true);
         showTopToast(context, '${m.label} 已下载');
@@ -644,10 +677,8 @@ class _UpscaleSheetState extends State<UpscaleSheet> {
             _stage = '下载模型';
           });
           _downloadClient = HttpClient();
-          modelDirPath = await UpscaleModelStore.ensureDownloaded(
-              model, scale,
-              client: _downloadClient,
-              onProgress: (p) {
+          modelDirPath = await UpscaleModelStore.ensureDownloaded(model, scale,
+              client: _downloadClient, onProgress: (p) {
             if (mounted) setState(() => _downloadPct = p);
           });
           _downloadClient = null;
@@ -839,9 +870,8 @@ class _UpscaleSheetState extends State<UpscaleSheet> {
 
   @override
   Widget build(BuildContext context) {
-    final sizeCheck = (_inW > 0 && _inH > 0)
-        ? checkUpscaleSize(_inW, _inH, _scale)
-        : null;
+    final sizeCheck =
+        (_inW > 0 && _inH > 0) ? checkUpscaleSize(_inW, _inH, _scale) : null;
     return PopScope(
       canPop: !_busy,
       onPopInvokedWithResult: (didPop, _) {
@@ -921,13 +951,12 @@ class _UpscaleSheetState extends State<UpscaleSheet> {
         ),
         const SizedBox(width: 12),
         Expanded(
-          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          child:
+              Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
             Text(
-              _inW > 0
-                  ? '$_inW×$_inH → $outW×$outH（x$_scale）'
-                  : '读取图片尺寸中…',
-              style: const TextStyle(
-                  fontSize: 14.5, fontWeight: FontWeight.w600),
+              _inW > 0 ? '$_inW×$_inH → $outW×$outH（x$_scale）' : '读取图片尺寸中…',
+              style:
+                  const TextStyle(fontSize: 14.5, fontWeight: FontWeight.w600),
             ),
             const SizedBox(height: 2),
             Text('${_model.label} · $_estimateText',
@@ -997,8 +1026,7 @@ class _UpscaleSheetState extends State<UpscaleSheet> {
         child: Column(children: [
           for (var i = 0; i < kUpscaleModels.length; i++) ...[
             if (i > 0)
-              Divider(
-                  height: 1, indent: 16, color: AppColors.separator),
+              Divider(height: 1, indent: 16, color: AppColors.separator),
             _modelRow(kUpscaleModels[i]),
           ],
         ]),
@@ -1089,9 +1117,7 @@ class _UpscaleSheetState extends State<UpscaleSheet> {
           child: Column(children: [
             SettingSwitchRow(
               title: '擦除后写入自定义提示词',
-              subtitle: customUsable
-                  ? '擦除干净后写入下方内容'
-                  : '本次擦除与自动擦除都关着，开启任一后可用',
+              subtitle: customUsable ? '擦除干净后写入下方内容' : '本次擦除与自动擦除都关着，开启任一后可用',
               value: _customMeta,
               onChanged: customUsable
                   ? (v) {
@@ -1142,8 +1168,8 @@ class _UpscaleSheetState extends State<UpscaleSheet> {
         child: Row(children: [
           Expanded(
             child: Text(title,
-                style: const TextStyle(
-                    fontSize: 14, fontWeight: FontWeight.w700)),
+                style:
+                    const TextStyle(fontSize: 14, fontWeight: FontWeight.w700)),
           ),
           Flexible(
             child: Text(summary,
@@ -1172,27 +1198,28 @@ class _UpscaleSheetState extends State<UpscaleSheet> {
           constraints: const BoxConstraints(minHeight: 54),
           padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
           decoration: BoxDecoration(
-            color: selected
-                ? _blue.withValues(alpha: 0.07)
-                : Colors.transparent,
+            color:
+                selected ? _blue.withValues(alpha: 0.07) : Colors.transparent,
           ),
           child: Row(children: [
             Icon(selected ? Icons.check_circle : Icons.circle_outlined,
                 size: 21, color: selected ? _blue : _gray),
             const SizedBox(width: 10),
             Expanded(
-              child:
-                  Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                Text(m.label,
-                    style: TextStyle(
-                        fontSize: 14.5,
-                        fontWeight:
-                            selected ? FontWeight.w700 : FontWeight.w600,
-                        color: _ink)),
-                const SizedBox(height: 1),
-                Text(m.desc,
-                    style: TextStyle(fontSize: 12, height: 1.3, color: _gray)),
-              ]),
+              child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(m.label,
+                        style: TextStyle(
+                            fontSize: 14.5,
+                            fontWeight:
+                                selected ? FontWeight.w700 : FontWeight.w600,
+                            color: _ink)),
+                    const SizedBox(height: 1),
+                    Text(m.desc,
+                        style:
+                            TextStyle(fontSize: 12, height: 1.3, color: _gray)),
+                  ]),
             ),
             const SizedBox(width: 8),
             if (m.downloadable && !downloaded)
@@ -1276,26 +1303,23 @@ class _UpscaleSheetState extends State<UpscaleSheet> {
           ),
           const SizedBox(width: 12),
           Expanded(
-            child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                      _downloading
-                          ? '下载模型中'
-                          : '${_runModel?.label ?? _model.label} x$_runScale 放大中',
-                      style: const TextStyle(
-                          fontSize: 15, fontWeight: FontWeight.w700)),
-                  const SizedBox(height: 2),
-                  Text(
-                      '已用 $_elapsedSec 秒${remaining != null ? ' · 约还需 $remaining 秒' : ''}',
-                      style: TextStyle(fontSize: 12.5, color: _gray)),
-                ]),
+            child:
+                Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Text(
+                  _downloading
+                      ? '下载模型中'
+                      : '${_runModel?.label ?? _model.label} x$_runScale 放大中',
+                  style: const TextStyle(
+                      fontSize: 15, fontWeight: FontWeight.w700)),
+              const SizedBox(height: 2),
+              Text(
+                  '已用 $_elapsedSec 秒${remaining != null ? ' · 约还需 $remaining 秒' : ''}',
+                  style: TextStyle(fontSize: 12.5, color: _gray)),
+            ]),
           ),
           Text(pct >= 0 ? '${(pct * 100).round()}%' : '…',
               style: TextStyle(
-                  fontSize: 17,
-                  fontWeight: FontWeight.w700,
-                  color: _blueDark)),
+                  fontSize: 17, fontWeight: FontWeight.w700, color: _blueDark)),
         ]),
         const SizedBox(height: 14),
         ClipRRect(
@@ -1341,8 +1365,7 @@ class _UpscaleSheetState extends State<UpscaleSheet> {
           ]),
         ],
         const SizedBox(height: 6),
-        Text('请勿关闭面板；取消后原图保留',
-            style: TextStyle(fontSize: 12, color: _gray)),
+        Text('请勿关闭面板；取消后原图保留', style: TextStyle(fontSize: 12, color: _gray)),
       ]),
     );
   }
@@ -1358,8 +1381,7 @@ class _UpscaleSheetState extends State<UpscaleSheet> {
         aspectRatio: _inH > 0 ? _inW / _inH : 832 / 1216,
       ),
       const SizedBox(height: 8),
-      Text('拖分割线对比，点右下角放大看细节',
-          style: TextStyle(fontSize: 12, color: _gray)),
+      Text('拖分割线对比，点右下角放大看细节', style: TextStyle(fontSize: 12, color: _gray)),
       const SizedBox(height: 10),
       Container(
         width: double.infinity,
@@ -1397,8 +1419,7 @@ class _UpscaleSheetState extends State<UpscaleSheet> {
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
         Row(children: [
           Icon(check.passed ? Icons.verified : Icons.warning_amber,
-              size: 18,
-              color: check.passed ? _blueDark : AppColors.warnText),
+              size: 18, color: check.passed ? _blueDark : AppColors.warnText),
           const SizedBox(width: 6),
           Expanded(
             child: Text(check.summary,
@@ -1430,8 +1451,7 @@ class _UpscaleSheetState extends State<UpscaleSheet> {
         Icon(Icons.error_outline, size: 19, color: AppColors.warnText),
         const SizedBox(width: 8),
         Expanded(
-          child: Text(
-              _errorHint == null ? _error! : '${_error!}。$_errorHint',
+          child: Text(_errorHint == null ? _error! : '${_error!}。$_errorHint',
               style: TextStyle(
                   fontSize: 12.5,
                   height: 1.35,
@@ -1475,15 +1495,12 @@ class _UpscaleSheetState extends State<UpscaleSheet> {
               onPressed: () async {
                 try {
                   await SaveExport.saveToGallery(_result!.outputPath,
-                      format:
-                          SettingsStore.instance.settings.exportFormat,
-                      quality:
-                          SettingsStore.instance.settings.exportQuality);
+                      format: SettingsStore.instance.settings.exportFormat,
+                      quality: SettingsStore.instance.settings.exportQuality);
                   if (mounted) showTopToast(context, '已保存到相册');
                 } catch (e) {
                   if (mounted) {
-                    showErrorToast(context, '保存失败：$e',
-                        next: '检查存储空间后重试');
+                    showErrorToast(context, '保存失败：$e', next: '检查存储空间后重试');
                   }
                 }
               },
@@ -1501,17 +1518,13 @@ class _UpscaleSheetState extends State<UpscaleSheet> {
             child: OutlinedButton.icon(
               onPressed: () async {
                 try {
-                  final done = await SaveExport.exportFile(
-                      _result!.outputPath,
-                      format:
-                          SettingsStore.instance.settings.exportFormat,
-                      quality:
-                          SettingsStore.instance.settings.exportQuality);
+                  final done = await SaveExport.exportFile(_result!.outputPath,
+                      format: SettingsStore.instance.settings.exportFormat,
+                      quality: SettingsStore.instance.settings.exportQuality);
                   if (mounted && done) showTopToast(context, '已导出');
                 } catch (e) {
                   if (mounted) {
-                    showErrorToast(context, '导出失败：$e',
-                        next: '检查存储空间后重试');
+                    showErrorToast(context, '导出失败：$e', next: '检查存储空间后重试');
                   }
                 }
               },

@@ -12,8 +12,8 @@ void main() {
 
     test('数字权重 1.2::tag（带/不带结尾 ::）', () {
       expect(parseWeightShell('1.2::long hair'), ('long hair', '1.2::', ''));
-      expect(parseWeightShell('1.2::long hair::'),
-          ('long hair', '1.2::', '::'));
+      expect(
+          parseWeightShell('1.2::long hair::'), ('long hair', '1.2::', '::'));
       expect(parseWeightShell('2::smile::'), ('smile', '2::', '::'));
     });
 
@@ -33,15 +33,14 @@ void main() {
     });
 
     test('单括号 (tag:1.2) 与 (tag)', () {
-      expect(parseWeightShell('(long hair:1.2)'),
-          ('long hair', '(', ':1.2)'));
+      expect(parseWeightShell('(long hair:1.2)'), ('long hair', '(', ':1.2)'));
       expect(parseWeightShell('(long hair)'), ('long hair', '(', ')'));
       expect(parseWeightShell('(long hair'), ('long hair', '(', ''));
     });
 
     test('外壳内空格被修剪', () {
-      expect(parseWeightShell('1.2:: long hair ::'),
-          ('long hair', '1.2::', '::'));
+      expect(
+          parseWeightShell('1.2:: long hair ::'), ('long hair', '1.2::', '::'));
       expect(parseWeightShell('{{ long hair }}'), ('long hair', '{{', '}}'));
     });
   });
@@ -54,8 +53,8 @@ void main() {
 
     test('裸 artist: 与大小写/空格容忍', () {
       expect(parseCompletionSegment('artist:wlop'), ('wlop', 'artist:', '', 1));
-      expect(parseCompletionSegment('Artist: wlop'),
-          ('wlop', 'artist:', '', 1));
+      expect(
+          parseCompletionSegment('Artist: wlop'), ('wlop', 'artist:', '', 1));
     });
 
     test('其他分类前缀', () {
@@ -66,10 +65,9 @@ void main() {
     });
 
     test('无前缀/未知前缀不强制分类', () {
-      expect(parseCompletionSegment('long hair'),
-          ('long hair', '', '', null));
-      expect(parseCompletionSegment('rating:safe'),
-          ('rating:safe', '', '', null));
+      expect(parseCompletionSegment('long hair'), ('long hair', '', '', null));
+      expect(
+          parseCompletionSegment('rating:safe'), ('rating:safe', '', '', null));
     });
 
     test('括号外壳内 artist:', () {
@@ -204,8 +202,7 @@ void main() {
     });
 
     test('已写标签不再联想', () {
-      final out =
-          associationSuggestions(const ['maid'], '', const {'apron'});
+      final out = associationSuggestions(const ['maid'], '', const {'apron'});
       expect(out.map((t) => t.en), isNot(contains('apron')));
     });
 
@@ -272,10 +269,79 @@ void main() {
 
     test('searchTags 预计算索引结果不变', () {
       expect(searchTags('silver', null).first.en, 'silver hair');
-      expect(searchTags('yinfa', null).map((e) => e.en),
-          contains('silver hair'));
-      expect(searchTags('yf', null).map((e) => e.en),
-          contains('silver hair'));
+      expect(
+          searchTags('yinfa', null).map((e) => e.en), contains('silver hair'));
+      expect(searchTags('yf', null).map((e) => e.en), contains('silver hair'));
+    });
+  });
+
+  group('补全抑制（P1-2：只实际输入触发，固定/画师模式抑制）', () {
+    bool show({
+      bool enabled = true,
+      int tab = 0,
+      int charSub = 0,
+      bool fixed = false,
+      bool artistTest = false,
+      bool armed = true,
+      bool dismissed = false,
+      String segment = 'sm',
+    }) =>
+        shouldShowCompletion(
+          completionEnabled: enabled,
+          tab: tab,
+          charSub: charSub,
+          fixedMode: fixed,
+          artistTestMode: artistTest,
+          armed: armed,
+          dismissed: dismissed,
+          segment: segment,
+        );
+
+    test('当前段提取：逗号后为空段（刚打逗号/空段）段为空', () {
+      expect(completionSegmentAt('1girl,', 6), '');
+      expect(completionSegmentAt('1girl, ', 7), '');
+      expect(completionSegmentAt('1girl, ,', 8), '');
+      expect(completionSegmentAt('', 0), '');
+      expect(completionSegmentAt('   ', 3), '');
+      expect(completionSegmentAt(',', 1), '');
+    });
+
+    test('当前段提取：实际输入字符才有段，光标位置决定段', () {
+      expect(completionSegmentAt('1girl, sm', 9), 'sm');
+      expect(completionSegmentAt('smile, blush', 3), 'smi');
+      expect(completionSegmentAt('smile', 5), 'smile');
+      // 只剩外壳不算实际输入
+      expect(completionSegmentAt('1girl, 1.2::', 12), '');
+      expect(completionSegmentAt('artist:', 7), '');
+      expect(completionSegmentAt('artist:w', 8), 'w');
+    });
+
+    test('逗号/空段抑制：armed 也抑制，输入字符后才显示', () {
+      expect(show(segment: completionSegmentAt('1girl, ', 7)), isFalse);
+      expect(show(segment: completionSegmentAt('1girl, s', 8)), isTrue);
+      expect(show(segment: ''), isFalse);
+    });
+
+    test('固定标签 / 画师测试模式抑制，关掉恢复', () {
+      expect(show(fixed: true), isFalse);
+      expect(show(artistTest: true), isFalse);
+      expect(show(fixed: true, artistTest: true), isFalse);
+      expect(show(), isTrue);
+    });
+
+    test('未实际输入（未 armed）/ 已关闭 / 总开关关均抑制', () {
+      expect(show(armed: false), isFalse);
+      expect(show(dismissed: true), isFalse);
+      expect(show(enabled: false), isFalse);
+    });
+
+    test('页签抑制：tab>=3 与角色位置页不显示，正/负/角色正负显示', () {
+      expect(show(tab: 3), isFalse);
+      expect(show(tab: 2, charSub: 2), isFalse);
+      expect(show(tab: 0), isTrue);
+      expect(show(tab: 1), isTrue);
+      expect(show(tab: 2, charSub: 0), isTrue);
+      expect(show(tab: 2, charSub: 1), isTrue);
     });
   });
 }

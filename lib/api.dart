@@ -67,6 +67,26 @@ String friendlyError(Object e) {
   return '$e';
 }
 
+/// 生成失败时是否扣费的说明（错误条直给，不让用户猜）：
+/// 服务端明确拒绝（4xx）通常未生成未扣费；断连/超时/5xx 时服务端
+/// 可能已生成并扣费，必须提醒先查余额再重试，防重复扣费。
+String chargeNoteForError(Object e) {
+  if (e is ApiException) {
+    final code = e.statusCode ?? 0;
+    if (code >= 400 && code < 500) {
+      return '服务端已拒绝本次请求，通常未扣费（以账户余额为准）';
+    }
+    if (code >= 500) {
+      return '服务端异常，是否扣费不确定：先看账户余额变化，再决定是否重试';
+    }
+    return '是否扣费不确定：先看账户余额变化，再决定是否重试';
+  }
+  if (e is SocketException || e is TimeoutException || e is HttpException) {
+    return '连接中断，服务端可能已生成并扣费：先查余额/画廊，确认没出图再重试，避免重复扣费';
+  }
+  return '图片未保存，是否扣费不确定：先看账户余额变化，再决定是否重试';
+}
+
 /// API 站点解析：官方与第三方反代共用 NovelAI 原生路径
 /// （/ai/generate-image、/ai/generate-image-stream、/user/subscription），
 /// 仅 Base 不同。第三方站无公开文档，按原生 API 反代形态适配；
@@ -138,7 +158,7 @@ class NovelAiApi {
       final req = await client.getUrl(ApiSite.uri('/user/subscription'));
       req.headers.set('Authorization', 'Bearer $token');
       req.headers.set('Accept', 'application/json');
-      req.headers.set('User-Agent', 'NovelAI-Client-Flutter/0.3');
+      req.headers.set('User-Agent', 'NovelAI-Client-Flutter/${AppLog.appVersion.isEmpty ? 'unknown' : AppLog.appVersion}');
       final resp = await req.close().timeout(const Duration(seconds: 30));
       final body = await resp.transform(utf8.decoder).join();
       if (resp.statusCode != 200) {
@@ -328,6 +348,7 @@ class NovelAiApi {
                 : '文生图';
     AppLog.instance.info('生成',
         '开始 $kind 站点=${ApiSite.label} model=$model ${width}x$height steps=$steps cfg=$scale seed=$seed');
+    AppLog.instance.breadcrumb('发起$kind ${width}x$height $steps步 seed=$seed');
     final sw = Stopwatch()..start();
     if (streamPreview) {
       // 流式生成：POST /ai/generate-image-stream，parameters.stream='msgpack'。
@@ -381,7 +402,7 @@ class NovelAiApi {
       req.headers.set('Authorization', 'Bearer $token');
       req.headers.set('Content-Type', 'application/json');
       req.headers.set('Accept', 'application/zip');
-      req.headers.set('User-Agent', 'NovelAI-Client-Flutter/0.3');
+      req.headers.set('User-Agent', 'NovelAI-Client-Flutter/${AppLog.appVersion.isEmpty ? 'unknown' : AppLog.appVersion}');
       req.add(utf8.encode(jsonEncode(body)));
       final resp = await req.close().timeout(const Duration(seconds: 180));
       final bytes = await resp
@@ -424,7 +445,7 @@ class NovelAiApi {
       req.headers.set('Authorization', 'Bearer $token');
       req.headers.set('Content-Type', 'application/json');
       req.headers.set('Accept', 'application/x-msgpack');
-      req.headers.set('User-Agent', 'NovelAI-Client-Flutter/0.3');
+      req.headers.set('User-Agent', 'NovelAI-Client-Flutter/${AppLog.appVersion.isEmpty ? 'unknown' : AppLog.appVersion}');
       req.add(utf8.encode(jsonEncode(body)));
       final resp = await req.close().timeout(const Duration(seconds: 180));
       if (resp.statusCode != 200) {

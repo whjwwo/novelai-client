@@ -26,6 +26,10 @@ class AppLog {
   AppLog._();
   static final AppLog instance = AppLog._();
 
+  /// 当前版本号，由 main 启动时注入（单源 kAppVersion，见 update_check.dart），
+  /// 写进导出/复制的日志头，定位问题先看版本。未注入时显示「未知」。
+  static String appVersion = '';
+
   static const int _maxEntries = 2000;
   final List<LogEntry> _entries = [];
   File? _file;
@@ -110,8 +114,37 @@ class AppLog {
   void error(String tag, String message) =>
       log(tag, message, level: 'ERROR');
 
-  String exportText() =>
-      '${_entries.map((e) => e.line).join('\n')}\n';
+  /// 操作面包屑：关键动作（生成/重试/取消/复制等）留一条 [操作] 日志，
+  /// 随日志落盘、重启后仍在；导出时在头部汇总最近 30 条，
+  /// 看日志先知道用户刚才做了什么。绝不记提示词/Token 原文。
+  void breadcrumb(String action) => log('操作', action);
+
+  /// 最近操作面包屑（时间正序，最多 30 条）。
+  List<LogEntry> get breadcrumbs {
+    final ops = _entries.where((e) => e.tag == '操作').toList();
+    return ops.length <= 30 ? ops : ops.sublist(ops.length - 30);
+  }
+
+  String get _header {
+    final crumbs = breadcrumbs;
+    final buf = StringBuffer()
+      ..writeln(
+          '水苍玉 v${appVersion.isEmpty ? '未知' : appVersion} 日志导出 ${DateTime.now().toIso8601String().substring(0, 19).replaceAll('T', ' ')}')
+      ..writeln('（不含 Token 原文，仅尾 4 位掩码）')
+      ..writeln('最近操作（面包屑 ${crumbs.length} 条）：');
+    if (crumbs.isEmpty) {
+      buf.writeln('  （暂无）');
+    } else {
+      for (final e in crumbs) {
+        buf.writeln(
+            '  ${e.time.hour.toString().padLeft(2, '0')}:${e.time.minute.toString().padLeft(2, '0')}:${e.time.second.toString().padLeft(2, '0')} ${e.message}');
+      }
+    }
+    buf.writeln('----------------------------------------');
+    return buf.toString();
+  }
+
+  String exportText() => '$_header${_entries.map((e) => e.line).join('\n')}\n';
 
   Future<void> clear() async {
     _entries.clear();
@@ -127,11 +160,8 @@ class AppLog {
         .substring(0, 19)
         .replaceAll(RegExp(r'[:T]'), '-');
     final f = File('${dir.path}/novelai-client-log-$stamp.txt');
-    await f.writeAsString(
-        '水苍玉日志导出 $stamp\n'
-        '（不含 Token 原文，仅尾 4 位掩码）\n'
-        '----------------------------------------\n'
-        '${exportText()}');
+    // exportText 头部已含版本号 + 最近操作面包屑，不再重复加头
+    await f.writeAsString(exportText());
     return f;
   }
 }
@@ -158,6 +188,7 @@ class _LogPageState extends State<LogPage> {
   }
 
   Future<void> _export() async {
+    HapticFeedback.selectionClick();
     try {
       final f = await AppLog.instance.exportFile();
       await SharePlus.instance.share(ShareParams(
@@ -190,6 +221,7 @@ class _LogPageState extends State<LogPage> {
             tooltip: '复制全部',
             icon: const Icon(Icons.copy_outlined, size: 19),
             onPressed: () async {
+              HapticFeedback.selectionClick();
               await Clipboard.setData(
                   ClipboardData(text: AppLog.instance.exportText()));
               if (mounted) {
@@ -207,6 +239,7 @@ class _LogPageState extends State<LogPage> {
             tooltip: '清空',
             icon: const Icon(Icons.delete_outline, size: 19),
             onPressed: () async {
+              HapticFeedback.selectionClick();
               final ok = await showDialog<bool>(
                 context: context,
                 builder: (c) => AlertDialog(
@@ -245,11 +278,27 @@ class _LogPageState extends State<LogPage> {
                     _errorsOnly,
                     () => setState(() => _errorsOnly = true)),
                 const Spacer(),
-                Text('不含 Token 原文',
+                Text(
+                    'v${AppLog.appVersion.isEmpty ? '未知' : AppLog.appVersion} · 不含 Token 原文',
                     style: TextStyle(fontSize: 12, color: AppColors.ink2)),
               ],
             ),
           ),
+          // 最近操作面包屑：导出日志头部同款汇总，页内先看用户刚做了什么
+          if (AppLog.instance.breadcrumbs.isNotEmpty)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 0, 16, 10),
+              child: Align(
+                alignment: Alignment.centerLeft,
+                child: Text(
+                  '最近操作：${AppLog.instance.breadcrumbs.reversed.take(4).map((e) => e.message).join(' › ')}',
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                      fontSize: 12, height: 1.45, color: AppColors.ink2),
+                ),
+              ),
+            ),
           Expanded(
             child: list.isEmpty
                 ? const AppEmptyState(
@@ -317,7 +366,10 @@ class _LogPageState extends State<LogPage> {
 
   Widget _filterChip(String label, bool selected, VoidCallback onTap) {
     return GestureDetector(
-      onTap: onTap,
+      onTap: () {
+        HapticFeedback.selectionClick();
+        onTap();
+      },
       child: Container(
         padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
         decoration: BoxDecoration(

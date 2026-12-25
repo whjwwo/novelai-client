@@ -160,31 +160,31 @@ class AiPromptCard {
   factory AiPromptCard.fromJson(Map<dynamic, dynamic> j) {
     final res = parseAiResolution(j);
     return AiPromptCard(
-        title: _s(j['title']),
-        baseTag: _s(j['baseTag'] ?? j['tag']),
-        baseNl: _s(j['baseNl'] ?? j['nl']),
-        negative: _s(j['negative'] ?? j['uc']),
-        width: res.$1,
-        height: res.$2,
-        count: parseAiCount(j),
-        autoGenerate: j['autoGenerate'] == true || j['generate'] == true,
-        useReference: parseAiUseReference(j),
-        referenceType: parseAiReferenceType(j),
-        referenceStrength: parseAiReferenceStrength(j),
-        characters: [
-          for (final c
-              in (j['characters'] is List ? j['characters'] as List : const []))
-            if (c is Map)
-              (
-                name: _s(c['name']),
-                tag: _s(c['tag'] ?? c['prompt']),
-                nl: _s(c['nl']),
-                uc: _s(c['uc'] ?? c['negative']),
-                x: _d(c['x'], 0.5),
-                y: _d(c['y'], 0.5),
-              )
-        ],
-      );
+      title: _s(j['title']),
+      baseTag: _s(j['baseTag'] ?? j['tag']),
+      baseNl: _s(j['baseNl'] ?? j['nl']),
+      negative: _s(j['negative'] ?? j['uc']),
+      width: res.$1,
+      height: res.$2,
+      count: parseAiCount(j),
+      autoGenerate: j['autoGenerate'] == true || j['generate'] == true,
+      useReference: parseAiUseReference(j),
+      referenceType: parseAiReferenceType(j),
+      referenceStrength: parseAiReferenceStrength(j),
+      characters: [
+        for (final c
+            in (j['characters'] is List ? j['characters'] as List : const []))
+          if (c is Map)
+            (
+              name: _s(c['name']),
+              tag: _s(c['tag'] ?? c['prompt']),
+              nl: _s(c['nl']),
+              uc: _s(c['uc'] ?? c['negative']),
+              x: _d(c['x'], 0.5),
+              y: _d(c['y'], 0.5),
+            )
+      ],
+    );
   }
 
   bool get isEmpty =>
@@ -300,7 +300,8 @@ class AiReferenceImage {
       );
 
   /// 转主页精确参考；卡片给了类型/强度覆盖时以卡片为准。
-  PreciseRef toPreciseRef({String typeOverride = '', double strengthOverride = 0}) =>
+  PreciseRef toPreciseRef(
+          {String typeOverride = '', double strengthOverride = 0}) =>
       PreciseRef(
         path: path,
         type: kAiReferenceTypes.contains(typeOverride) ? typeOverride : type,
@@ -359,9 +360,7 @@ class AiReferencePlan {
 
   /// 每张生成图另扣的 Anlas（基础生成费用之外）。
   int get costPerImage => aiReferenceCostPerImage(
-      mode: mode,
-      enabledCount: refs.length,
-      img2imgStrength: img2imgStrength);
+      mode: mode, enabledCount: refs.length, img2imgStrength: img2imgStrength);
 
   String get summary => isImg2Img
       ? '图生图参考「${refs.first.label}」· 强度 ${img2imgStrength.toStringAsFixed(2)}'
@@ -426,8 +425,8 @@ List<Map<String, dynamic>> aiVisionContent(
 bool aiMessagesHaveImages(List<Map<String, dynamic>> messages) =>
     messages.any((m) =>
         m['content'] is List &&
-        (m['content'] as List).any(
-            (part) => part is Map && part['type'] == 'image_url'));
+        (m['content'] as List)
+            .any((part) => part is Map && part['type'] == 'image_url'));
 
 /// 去掉消息里的图片只留文字（模型不支持视觉时的降级重试）。
 List<Map<String, dynamic>> stripAiMessageImages(
@@ -531,8 +530,8 @@ int parseAiCount(Map<dynamic, dynamic> j) {
     return (
       width: requestedWidth,
       height: requestedHeight,
-      applied: requestedWidth != currentWidth ||
-          requestedHeight != currentHeight,
+      applied:
+          requestedWidth != currentWidth || requestedHeight != currentHeight,
       note: null
     );
   }
@@ -624,7 +623,8 @@ class AiMessage {
             if (_s(q).trim().isNotEmpty) _s(q).trim()
         ],
         images: [
-          for (final q in (j['images'] is List ? j['images'] as List : const []))
+          for (final q
+              in (j['images'] is List ? j['images'] as List : const []))
             if (_s(q).trim().isNotEmpty) _s(q).trim()
         ],
         visionFallback: j['visionFallback'] == true,
@@ -685,8 +685,10 @@ class AiConversation {
         messages = messages ?? [],
         references = references ?? [];
 
-  List<AiReferenceImage> get enabledReferences =>
-      [for (final r in references) if (r.enabled) r];
+  List<AiReferenceImage> get enabledReferences => [
+        for (final r in references)
+          if (r.enabled) r
+      ];
 
   /// 按当前模式/启用数算的参考图计划（无启用参考返回 null）。
   AiReferencePlan? referencePlan() {
@@ -719,9 +721,8 @@ class AiConversation {
         draft: _s(j['draft']),
         contextStart:
             j['contextStart'] is num ? (j['contextStart'] as num).toInt() : 0,
-        referenceMode: _s(j['referenceMode']) == 'img2img'
-            ? 'img2img'
-            : 'precise',
+        referenceMode:
+            _s(j['referenceMode']) == 'img2img' ? 'img2img' : 'precise',
         img2imgStrength: (j['img2imgStrength'] is num
                 ? (j['img2imgStrength'] as num).toDouble()
                 : 0.55)
@@ -909,8 +910,7 @@ List<Map<String, String>> aiHistoryMessages(AiConversation conv,
   final start = conv.contextStart.clamp(0, conv.messages.length);
   final usable = [
     for (final m in conv.messages.sublist(start))
-      if (!m.error &&
-          (m.historyText.trim().isNotEmpty || m.images.isNotEmpty))
+      if (!m.error && (m.historyText.trim().isNotEmpty || m.images.isNotEmpty))
         m
   ];
   final tail = usable.length > maxMessages
@@ -930,7 +930,8 @@ List<Map<String, String>> aiHistoryMessages(AiConversation conv,
 }
 
 /// 读图片文件转视觉 data URL；文件不存在/过大返回 null（跳过不崩）。
-Future<String?> aiImageDataUrl(String path, {int maxBytes = 3 * 1024 * 1024}) async {
+Future<String?> aiImageDataUrl(String path,
+    {int maxBytes = 3 * 1024 * 1024}) async {
   try {
     final f = File(path);
     if (!await f.exists()) return null;
@@ -955,8 +956,7 @@ Future<List<Map<String, dynamic>>> buildAiHistoryApiMessages(
   final start = conv.contextStart.clamp(0, conv.messages.length);
   final usable = [
     for (final m in conv.messages.sublist(start))
-      if (!m.error &&
-          (m.historyText.trim().isNotEmpty || m.images.isNotEmpty))
+      if (!m.error && (m.historyText.trim().isNotEmpty || m.images.isNotEmpty))
         m
   ];
   final tail = usable.length > maxMessages
@@ -1015,9 +1015,8 @@ Future<Map<String, dynamic>?> buildAiReferenceMessage(
 }) async {
   final refs = conv.enabledReferences;
   if (refs.isEmpty) return null;
-  final modeText = conv.referenceMode == 'img2img'
-      ? '图生图模式（用第一张作底图改）'
-      : '精确参考模式（固定人物外貌）';
+  final modeText =
+      conv.referenceMode == 'img2img' ? '图生图模式（用第一张作底图改）' : '精确参考模式（固定人物外貌）';
   final labels = [
     for (var i = 0; i < refs.length; i++)
       '参考图${i + 1}「${refs[i].label}」（${refs[i].typeLabel}）'
@@ -1296,8 +1295,7 @@ String aiGenerateContract({
   required bool maxImagesEnabled,
   required int maxImages,
 }) {
-  final sizes =
-      kAiFreeResolutions.map((r) => '${r.$1}×${r.$2}').join('、');
+  final sizes = kAiFreeResolutions.map((r) => '${r.$1}×${r.$2}').join('、');
   final cap = maxImagesEnabled
       ? '用户设置了一次最多出 $maxImages 张（所有卡片 count 合计），'
           '你的计划合计不要超过这个数。'
@@ -1501,7 +1499,12 @@ class AiAssistantClient {
     // 去图片（模型不支持视觉时最后降级，文字照常答）。
     final attempts =
         <({bool stream, bool thinking, bool sampling, bool images})>[
-      (stream: stream, thinking: thinking != 'off', sampling: true, images: true),
+      (
+        stream: stream,
+        thinking: thinking != 'off',
+        sampling: true,
+        images: true
+      ),
       if (thinking != 'off')
         (stream: stream, thinking: false, sampling: true, images: true),
       (stream: stream, thinking: false, sampling: false, images: true),
@@ -2199,9 +2202,8 @@ class _AiRulesPageState extends State<AiRulesPage> {
               ? AppEmptyState(
                   icon: Icons.rule_outlined,
                   title: _store.rules.isEmpty ? '还没有规则' : '没有匹配的规则',
-                  message: _store.rules.isEmpty
-                      ? '点右上角新增，或恢复内置规则。'
-                      : '换个关键词再搜搜。',
+                  message:
+                      _store.rules.isEmpty ? '点右上角新增，或恢复内置规则。' : '换个关键词再搜搜。',
                 )
               : ListView.builder(
                   padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
@@ -2234,7 +2236,8 @@ class _AiRulesPageState extends State<AiRulesPage> {
                                   horizontal: 6, vertical: 1),
                               decoration: BoxDecoration(
                                 color: AppColors.blue.withOpacity(0.12),
-                                borderRadius: BorderRadius.circular(AppRadius.pill),
+                                borderRadius:
+                                    BorderRadius.circular(AppRadius.pill),
                               ),
                               child: Text('内置',
                                   style: TextStyle(
@@ -2584,8 +2587,7 @@ class _AiAssistantSettingsPageState extends State<AiAssistantSettingsPage> {
                 padding: const EdgeInsets.fromLTRB(16, 2, 16, 12),
                 child: Row(children: [
                   Text('最多张数',
-                      style:
-                          TextStyle(fontSize: 13, color: AppColors.ink2)),
+                      style: TextStyle(fontSize: 13, color: AppColors.ink2)),
                   Expanded(
                     child: Slider(
                       value: _settings.aiMaxImages.toDouble(),
@@ -2781,6 +2783,11 @@ class AiAssistantPage extends StatefulWidget {
   /// 参考图时生成会沿用主页的，审核页明示并按此校验余额。
   final String homeCostlyReason;
   final int homeCostPerImage;
+
+  /// 「填入提示词」后自动定位到主页提示词面板（P1-7）。
+  /// 主页配合方式：_openAiAssistant 里传 onLocatePrompt: _openPromptSheet；
+  /// 未传时只填入返回主页，不定位（旧行为）。
+  final VoidCallback? onLocatePrompt;
   const AiAssistantPage(
       {super.key,
       required this.onApply,
@@ -2792,7 +2799,8 @@ class AiAssistantPage extends StatefulWidget {
       this.quotaAvailable = true,
       this.anlasBalance = -1,
       this.homeCostlyReason = '',
-      this.homeCostPerImage = 0});
+      this.homeCostPerImage = 0,
+      this.onLocatePrompt});
   @override
   State<AiAssistantPage> createState() => _AiAssistantPageState();
 }
@@ -2896,8 +2904,7 @@ class _AiAssistantPageState extends State<AiAssistantPage> {
     }
     final conv = _store.active;
     setState(() {
-      conv.messages
-          .add(AiMessage(role: 'user', text: text, images: images));
+      conv.messages.add(AiMessage(role: 'user', text: text, images: images));
       if (conv.title == '新对话') {
         final seed = text.isEmpty ? '看图写提示词' : text;
         conv.title = seed.length > 18 ? '${seed.substring(0, 18)}…' : seed;
@@ -2925,10 +2932,10 @@ class _AiAssistantPageState extends State<AiAssistantPage> {
         lastUserMessage: text,
         useNl: _settings.aiUseNl,
       );
-      final refMessage = await buildAiReferenceMessage(conv,
-          vision: _settings.aiVision);
-      final history = await buildAiHistoryApiMessages(conv,
-          vision: _settings.aiVision);
+      final refMessage =
+          await buildAiReferenceMessage(conv, vision: _settings.aiVision);
+      final history =
+          await buildAiHistoryApiMessages(conv, vision: _settings.aiVision);
       final messages = <Map<String, dynamic>>[
         {
           'role': 'system',
@@ -3047,6 +3054,48 @@ class _AiAssistantPageState extends State<AiAssistantPage> {
     _jumpBottom();
   }
 
+  /// 填入并定位提示词面板：填入→关助手页→下一帧回调主页打开
+  /// 提示词面板（等返回转场起步，避免面板被助手页盖住）。
+  void _fillAndLocate(AiPromptCard card) {
+    _prepareCard(card);
+    widget.onApply(card, false);
+    final locate = widget.onLocatePrompt;
+    Navigator.pop(context);
+    if (locate != null) {
+      WidgetsBinding.instance.addPostFrameCallback((_) => locate());
+    }
+  }
+
+  /// 失败卡片重试（任意位置，不只最后一条）：去掉这条错误提示，
+  /// 把它前面最近一条用户消息作为新一轮重发（原消息保留在历史里）。
+  Future<void> _retryError(AiMessage m) async {
+    if (_busy) return;
+    final conv = _store.active;
+    final idx = conv.messages.indexOf(m);
+    if (idx < 0) return;
+    AiMessage? lastUser;
+    for (var i = idx - 1; i >= 0; i--) {
+      if (conv.messages[i].role == 'user') {
+        lastUser = conv.messages[i];
+        break;
+      }
+    }
+    if (lastUser == null ||
+        (lastUser.text.trim().isEmpty && lastUser.images.isEmpty)) {
+      return;
+    }
+    // 错误在末尾时走原重试（不重复添加用户消息）；中间位置则
+    // 移除错误气泡后把上一句作为新消息重发，历史顺序不乱。
+    final isTail = idx == conv.messages.length - 1;
+    if (isTail) {
+      await _retryLast();
+      return;
+    }
+    setState(() => conv.messages.remove(m));
+    _store.save();
+    await _send(lastUser.text, lastUser.images);
+  }
+
   /// 填入前注入参考图计划：卡片/对话开关决定用不用本对话参考图，
   /// 用则把参考图快照挂到卡片上，主页据此走精确参考/图生图。
   void _prepareCard(AiPromptCard card, {bool? forceUseReference}) {
@@ -3083,7 +3132,8 @@ class _AiAssistantPageState extends State<AiAssistantPage> {
       isScrollControlled: true,
       backgroundColor: AppColors.cardSolid,
       shape: const RoundedRectangleBorder(
-          borderRadius: BorderRadius.vertical(top: Radius.circular(AppRadius.sheet))),
+          borderRadius:
+              BorderRadius.vertical(top: Radius.circular(AppRadius.sheet))),
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setSheet) {
           final chosen = [
@@ -3091,13 +3141,12 @@ class _AiAssistantPageState extends State<AiAssistantPage> {
               if (selected[i]) plan[i]
           ];
           final total = aiPlanTotal(chosen);
-          final overCap = _settings.aiMaxImagesEnabled &&
-              total > _settings.aiMaxImages;
+          final overCap =
+              _settings.aiMaxImagesEnabled && total > _settings.aiMaxImages;
           // 参考图计划与费用：用参考图按对话模式算，不用则沿用
           // 主页已开的收费功能（图生图/精确参考）一并明示。
           final refPlan = useRefs ? conv.referencePlan() : null;
-          final perImageCost =
-              refPlan?.costPerImage ?? widget.homeCostPerImage;
+          final perImageCost = refPlan?.costPerImage ?? widget.homeCostPerImage;
           final totalCost = perImageCost * total;
           final usesImg2Img = refPlan?.isImg2Img ?? false;
           final blockReason = widget.baseBlockReason.isNotEmpty
@@ -3112,10 +3161,10 @@ class _AiAssistantPageState extends State<AiAssistantPage> {
                           : '';
           return SafeArea(
             child: ConstrainedBox(
-              constraints:
-                  BoxConstraints(maxHeight: MediaQuery.of(ctx).size.height * 0.85),
+              constraints: BoxConstraints(
+                  maxHeight: MediaQuery.of(ctx).size.height * 0.92),
               child: Padding(
-                padding: const EdgeInsets.fromLTRB(20, 16, 20, 16),
+                padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
                 child: Column(
                   mainAxisSize: MainAxisSize.min,
                   crossAxisAlignment: CrossAxisAlignment.start,
@@ -3125,11 +3174,11 @@ class _AiAssistantPageState extends State<AiAssistantPage> {
                             fontSize: 18,
                             fontWeight: FontWeight.w700,
                             color: AppColors.ink)),
-                    const SizedBox(height: 6),
+                    const SizedBox(height: 3),
                     Text(
-                      '确认后单张顺序生成（不并发）。分辨率只用免费额度内尺寸，'
-                      '超免费的保持当前 ${widget.currentWidth}×${widget.currentHeight} 不改。',
-                      style: TextStyle(fontSize: 12.5, color: AppColors.ink2),
+                      '单张顺序生成（不并发）· 只用免费尺寸，超免费保持 '
+                      '${widget.currentWidth}×${widget.currentHeight}',
+                      style: TextStyle(fontSize: 12, color: AppColors.ink2),
                     ),
                     if (capped.dropped > 0)
                       Padding(
@@ -3153,24 +3202,35 @@ class _AiAssistantPageState extends State<AiAssistantPage> {
                         ),
                       ),
                     if (hasRefs)
-                      SwitchListTile(
-                        contentPadding: EdgeInsets.zero,
-                        title: Text(
-                            '用参考图固定外貌（${conv.referenceMode == 'img2img' ? '图生图' : '精确参考 ${conv.enabledReferences.length} 张'}）',
-                            style: TextStyle(
-                                fontSize: 13.5, color: AppColors.ink)),
-                        subtitle: Text(
-                          conv.referenceMode == 'img2img'
-                              ? '图生图不走免费额度，每张约扣 '
-                                  '${aiReferenceCostPerImage(mode: 'img2img', enabledCount: 1, img2imgStrength: conv.img2imgStrength)} Anlas。'
-                              : '基础生成走免费额度，精确参考每张另扣 '
-                                  '${conv.enabledReferences.length * 5} Anlas。',
-                          style: TextStyle(
-                              fontSize: 12, color: AppColors.ink2),
-                        ),
-                        value: useRefs,
-                        activeThumbColor: AppColors.blue,
-                        onChanged: (v) => setSheet(() => useRefs = v),
+                      Padding(
+                        padding: const EdgeInsets.only(top: 4),
+                        child: Row(children: [
+                          Expanded(
+                            child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
+                                      '用参考图固定外貌（${conv.referenceMode == 'img2img' ? '图生图' : '精确参考 ${conv.enabledReferences.length} 张'}）',
+                                      style: TextStyle(
+                                          fontSize: 13.5,
+                                          color: AppColors.ink)),
+                                  Text(
+                                    conv.referenceMode == 'img2img'
+                                        ? '图生图不走免费额度，每张约扣 '
+                                            '${aiReferenceCostPerImage(mode: 'img2img', enabledCount: 1, img2imgStrength: conv.img2imgStrength)} Anlas'
+                                        : '精确参考每张另扣 '
+                                            '${conv.enabledReferences.length * 5} Anlas',
+                                    style: TextStyle(
+                                        fontSize: 12, color: AppColors.ink2),
+                                  ),
+                                ]),
+                          ),
+                          Switch(
+                            value: useRefs,
+                            activeThumbColor: AppColors.blue,
+                            onChanged: (v) => setSheet(() => useRefs = v),
+                          ),
+                        ]),
                       )
                     else if (widget.homeCostlyReason.isNotEmpty)
                       Padding(
@@ -3182,7 +3242,7 @@ class _AiAssistantPageState extends State<AiAssistantPage> {
                               fontSize: 12.5, color: AppColors.orange),
                         ),
                       ),
-                    const SizedBox(height: 10),
+                    const SizedBox(height: 8),
                     Flexible(
                       child: ListView.builder(
                         shrinkWrap: true,
@@ -3196,8 +3256,8 @@ class _AiAssistantPageState extends State<AiAssistantPage> {
                             currentHeight: widget.currentHeight,
                           );
                           return Container(
-                            margin: const EdgeInsets.only(bottom: 10),
-                            padding: const EdgeInsets.fromLTRB(8, 8, 12, 8),
+                            margin: const EdgeInsets.only(bottom: 8),
+                            padding: const EdgeInsets.fromLTRB(4, 6, 8, 6),
                             decoration: BoxDecoration(
                               color: AppColors.fill,
                               borderRadius: BorderRadius.circular(AppRadius.lg),
@@ -3239,13 +3299,8 @@ class _AiAssistantPageState extends State<AiAssistantPage> {
                                             style: TextStyle(
                                                 fontSize: 12,
                                                 color: AppColors.orange)),
-                                      if (refPlan != null)
-                                        Text(refPlan.summary,
-                                            style: TextStyle(
-                                                fontSize: 12,
-                                                color: AppColors.blue)),
                                       Text(c.fillPromptFor(_settings.aiUseNl),
-                                          maxLines: 2,
+                                          maxLines: 1,
                                           overflow: TextOverflow.ellipsis,
                                           style: TextStyle(
                                               fontSize: 12,
@@ -3258,6 +3313,9 @@ class _AiAssistantPageState extends State<AiAssistantPage> {
                                     tooltip: '减少张数',
                                     icon: const Icon(Icons.remove, size: 18),
                                     visualDensity: VisualDensity.compact,
+                                    padding: EdgeInsets.zero,
+                                    constraints: const BoxConstraints(
+                                        minWidth: 32, minHeight: 32),
                                     onPressed: c.count <= 1
                                         ? null
                                         : () => setSheet(() => c.count--),
@@ -3271,6 +3329,9 @@ class _AiAssistantPageState extends State<AiAssistantPage> {
                                     tooltip: '增加张数',
                                     icon: const Icon(Icons.add, size: 18),
                                     visualDensity: VisualDensity.compact,
+                                    padding: EdgeInsets.zero,
+                                    constraints: const BoxConstraints(
+                                        minWidth: 32, minHeight: 32),
                                     onPressed: c.count >= 50
                                         ? null
                                         : () => setSheet(() => c.count++),
@@ -3282,7 +3343,7 @@ class _AiAssistantPageState extends State<AiAssistantPage> {
                         },
                       ),
                     ),
-                    const SizedBox(height: 6),
+                    const SizedBox(height: 2),
                     Text(
                       '合计 $total 张'
                       '${_settings.aiMaxImagesEnabled ? ' / 一次上限 ${_settings.aiMaxImages} 张' : '（无上限）'}'
@@ -3293,10 +3354,12 @@ class _AiAssistantPageState extends State<AiAssistantPage> {
                           fontWeight: FontWeight.w600,
                           color: overCap ? AppColors.red : AppColors.ink),
                     ),
-                    const SizedBox(height: 12),
+                    const SizedBox(height: 8),
                     Row(children: [
                       Expanded(
                         child: OutlinedButton(
+                          style: OutlinedButton.styleFrom(
+                              minimumSize: const Size.fromHeight(44)),
                           onPressed: () => Navigator.pop(ctx, false),
                           child: const Text('取消，只留卡片'),
                         ),
@@ -3305,21 +3368,21 @@ class _AiAssistantPageState extends State<AiAssistantPage> {
                       Expanded(
                         child: FilledButton(
                           style: FilledButton.styleFrom(
-                              backgroundColor: AppColors.blue),
-                          onPressed: (total == 0 ||
-                                  overCap ||
-                                  blockReason.isNotEmpty)
-                              ? null
-                              : () {
-                                  // 把审核后的勾选/张数/参考图写回 plan。
-                                  for (var i = 0; i < plan.length; i++) {
-                                    if (!selected[i]) plan[i].count = 0;
-                                    _prepareCard(plan[i],
-                                        forceUseReference:
-                                            hasRefs ? useRefs : null);
-                                  }
-                                  Navigator.pop(ctx, true);
-                                },
+                              backgroundColor: AppColors.blue,
+                              minimumSize: const Size.fromHeight(44)),
+                          onPressed:
+                              (total == 0 || overCap || blockReason.isNotEmpty)
+                                  ? null
+                                  : () {
+                                      // 把审核后的勾选/张数/参考图写回 plan。
+                                      for (var i = 0; i < plan.length; i++) {
+                                        if (!selected[i]) plan[i].count = 0;
+                                        _prepareCard(plan[i],
+                                            forceUseReference:
+                                                hasRefs ? useRefs : null);
+                                      }
+                                      Navigator.pop(ctx, true);
+                                    },
                           child: Text(totalCost > 0
                               ? '审核通过，扣 $totalCost Anlas 生成 $total 张'
                               : '审核通过，顺序生成 $total 张'),
@@ -3335,7 +3398,10 @@ class _AiAssistantPageState extends State<AiAssistantPage> {
       ),
     );
     if (approved != true || !mounted) return;
-    final chosen = [for (final c in plan) if (c.count > 0) c];
+    final chosen = [
+      for (final c in plan)
+        if (c.count > 0) c
+    ];
     if (chosen.isEmpty) return;
     if (widget.onApplyBatch != null) {
       widget.onApplyBatch!(chosen);
@@ -3487,7 +3553,8 @@ class _AiAssistantPageState extends State<AiAssistantPage> {
       context: context,
       backgroundColor: AppColors.cardSolid,
       shape: const RoundedRectangleBorder(
-          borderRadius: BorderRadius.vertical(top: Radius.circular(AppRadius.sheet))),
+          borderRadius:
+              BorderRadius.vertical(top: Radius.circular(AppRadius.sheet))),
       builder: (ctx) => SafeArea(
         child: Padding(
           padding: const EdgeInsets.fromLTRB(20, 16, 20, 20),
@@ -3525,7 +3592,8 @@ class _AiAssistantPageState extends State<AiAssistantPage> {
       isScrollControlled: true,
       backgroundColor: AppColors.cardSolid,
       shape: const RoundedRectangleBorder(
-          borderRadius: BorderRadius.vertical(top: Radius.circular(AppRadius.sheet))),
+          borderRadius:
+              BorderRadius.vertical(top: Radius.circular(AppRadius.sheet))),
       builder: (ctx) => SafeArea(
         child: ConstrainedBox(
           constraints:
@@ -3604,9 +3672,7 @@ class _AiAssistantPageState extends State<AiAssistantPage> {
                           ]),
                           onTap: () {
                             Navigator.pop(ctx);
-                            _prepareCard(c);
-                            widget.onApply(c, false);
-                            Navigator.pop(context);
+                            _fillAndLocate(c);
                           },
                         );
                       },
@@ -3665,7 +3731,8 @@ class _AiAssistantPageState extends State<AiAssistantPage> {
       isScrollControlled: true,
       backgroundColor: AppColors.cardSolid,
       shape: const RoundedRectangleBorder(
-          borderRadius: BorderRadius.vertical(top: Radius.circular(AppRadius.sheet))),
+          borderRadius:
+              BorderRadius.vertical(top: Radius.circular(AppRadius.sheet))),
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setSheet) {
           final shown = models
@@ -3981,7 +4048,8 @@ class _AiAssistantPageState extends State<AiAssistantPage> {
       isScrollControlled: true,
       backgroundColor: AppColors.cardSolid,
       shape: const RoundedRectangleBorder(
-          borderRadius: BorderRadius.vertical(top: Radius.circular(AppRadius.sheet))),
+          borderRadius:
+              BorderRadius.vertical(top: Radius.circular(AppRadius.sheet))),
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setSheet) {
           final q = searchC.text.trim();
@@ -4283,7 +4351,8 @@ class _AiAssistantPageState extends State<AiAssistantPage> {
       context: context,
       backgroundColor: AppColors.cardSolid,
       shape: const RoundedRectangleBorder(
-          borderRadius: BorderRadius.vertical(top: Radius.circular(AppRadius.sheet))),
+          borderRadius:
+              BorderRadius.vertical(top: Radius.circular(AppRadius.sheet))),
       builder: (ctx) => SafeArea(
         child: Column(mainAxisSize: MainAxisSize.min, children: [
           ListTile(
@@ -4331,8 +4400,8 @@ class _AiAssistantPageState extends State<AiAssistantPage> {
     final conv = _store.active;
     final room = 8 - conv.references.length;
     if (room <= 0) {
-      ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('参考图最多 8 张，先删掉不用的')));
+      ScaffoldMessenger.of(context)
+          .showSnackBar(const SnackBar(content: Text('参考图最多 8 张，先删掉不用的')));
       return;
     }
     final paths = await _pickAndCopyImages('ai_refs', limit: room);
@@ -4357,8 +4426,8 @@ class _AiAssistantPageState extends State<AiAssistantPage> {
   Future<void> _promoteToReference(String path) async {
     final conv = _store.active;
     if (conv.references.length >= 8) {
-      ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('参考图最多 8 张，先删掉不用的')));
+      ScaffoldMessenger.of(context)
+          .showSnackBar(const SnackBar(content: Text('参考图最多 8 张，先删掉不用的')));
       return;
     }
     try {
@@ -4398,7 +4467,8 @@ class _AiAssistantPageState extends State<AiAssistantPage> {
       isScrollControlled: true,
       backgroundColor: AppColors.cardSolid,
       shape: const RoundedRectangleBorder(
-          borderRadius: BorderRadius.vertical(top: Radius.circular(AppRadius.sheet))),
+          borderRadius:
+              BorderRadius.vertical(top: Radius.circular(AppRadius.sheet))),
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setSheet) {
           void changed() {
@@ -4411,8 +4481,8 @@ class _AiAssistantPageState extends State<AiAssistantPage> {
           final plan = conv.referencePlan();
           return SafeArea(
             child: ConstrainedBox(
-              constraints:
-                  BoxConstraints(maxHeight: MediaQuery.of(ctx).size.height * 0.88),
+              constraints: BoxConstraints(
+                  maxHeight: MediaQuery.of(ctx).size.height * 0.88),
               child: Padding(
                 padding: const EdgeInsets.fromLTRB(20, 16, 20, 16),
                 child: Column(
@@ -4461,8 +4531,8 @@ class _AiAssistantPageState extends State<AiAssistantPage> {
                     if (conv.referenceMode == 'img2img')
                       Row(children: [
                         Text('图生图强度',
-                            style: TextStyle(
-                                fontSize: 13, color: AppColors.ink2)),
+                            style:
+                                TextStyle(fontSize: 13, color: AppColors.ink2)),
                         Expanded(
                           child: Slider(
                             value: conv.img2imgStrength,
@@ -4486,8 +4556,7 @@ class _AiAssistantPageState extends State<AiAssistantPage> {
                     SwitchListTile(
                       contentPadding: EdgeInsets.zero,
                       title: Text('生成时默认用参考图',
-                          style:
-                              TextStyle(fontSize: 14, color: AppColors.ink)),
+                          style: TextStyle(fontSize: 14, color: AppColors.ink)),
                       subtitle: Text('关掉则卡片默认不用（AI 明说用时仍用，审核页也可改）',
                           style:
                               TextStyle(fontSize: 12, color: AppColors.ink2)),
@@ -4502,7 +4571,8 @@ class _AiAssistantPageState extends State<AiAssistantPage> {
                       child: conv.references.isEmpty
                           ? Padding(
                               padding: const EdgeInsets.symmetric(vertical: 18),
-                              child: Text('还没有参考图，点下面添加人物图，'
+                              child: Text(
+                                  '还没有参考图，点下面添加人物图，'
                                   '之后每组连续图都按这张脸固定外貌。',
                                   style: TextStyle(
                                       fontSize: 13, color: AppColors.ink2)),
@@ -4611,8 +4681,8 @@ class _AiAssistantPageState extends State<AiAssistantPage> {
                     content: TextField(
                         controller: c,
                         autofocus: true,
-                        decoration: const InputDecoration(
-                            hintText: '如 凌霜正脸 / 服装参考')),
+                        decoration:
+                            const InputDecoration(hintText: '如 凌霜正脸 / 服装参考')),
                     actions: [
                       TextButton(
                           onPressed: () => Navigator.pop(dctx, false),
@@ -4663,9 +4733,8 @@ class _AiAssistantPageState extends State<AiAssistantPage> {
           Expanded(
             child: Slider(
               // 非线性：滑杆中点对应强度 1（与主页精确参考一致）。
-              value: r.strength <= 1
-                  ? r.strength / 2
-                  : 0.5 + (r.strength - 1) / 8,
+              value:
+                  r.strength <= 1 ? r.strength / 2 : 0.5 + (r.strength - 1) / 8,
               min: 0,
               max: 1,
               label: r.strength.toStringAsFixed(2),
@@ -4753,106 +4822,107 @@ class _AiAssistantPageState extends State<AiAssistantPage> {
       isScrollControlled: true,
       backgroundColor: AppColors.cardSolid,
       shape: const RoundedRectangleBorder(
-          borderRadius: BorderRadius.vertical(top: Radius.circular(AppRadius.sheet))),
+          borderRadius:
+              BorderRadius.vertical(top: Radius.circular(AppRadius.sheet))),
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setSheet) => SafeArea(
-        child: Padding(
-          padding: EdgeInsets.fromLTRB(
-              20, 16, 20, 20 + MediaQuery.of(ctx).viewInsets.bottom),
-          child: SingleChildScrollView(
-            child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text('编辑提示词卡片',
-                      style: TextStyle(
-                          fontSize: 17,
-                          fontWeight: FontWeight.w700,
-                          color: AppColors.ink)),
-                  const SizedBox(height: 12),
-                  field(titleC, '标题', lines: 1),
-                  field(baseC, 'Base 正面 tag'),
-                  if (_settings.aiUseNl) field(baseNlC, 'Base 自然语言'),
-                  field(negC, '负面'),
-                  Row(children: [
-                    Expanded(child: field(widthC, '宽（空=不改）', lines: 1)),
-                    const SizedBox(width: 10),
-                    Expanded(child: field(heightC, '高（空=不改）', lines: 1)),
-                    const SizedBox(width: 10),
-                    Expanded(child: field(countC, '张数', lines: 1)),
-                  ]),
-                  Text('分辨率只接受免费额度内尺寸（如 832×1216），超免费填入时不改并提示。',
-                      style: TextStyle(fontSize: 12, color: AppColors.ink3)),
-                  if (_store.active.enabledReferences.isNotEmpty)
-                    SwitchListTile(
-                      contentPadding: EdgeInsets.zero,
-                      title: Text('用参考图固定外貌',
-                          style: TextStyle(fontSize: 14, color: AppColors.ink)),
-                      subtitle: Text(
-                          _store.active.referenceMode == 'img2img'
-                              ? '图生图模式，每张约扣 ${aiReferenceCostPerImage(mode: 'img2img', enabledCount: 1, img2imgStrength: _store.active.img2imgStrength)} Anlas'
-                              : '精确参考 ${_store.active.enabledReferences.length} 张，每张另扣 ${_store.active.enabledReferences.length * 5} Anlas',
-                          style:
-                              TextStyle(fontSize: 12, color: AppColors.ink2)),
-                      value: useRef,
-                      activeThumbColor: AppColors.blue,
-                      onChanged: (v) => setSheet(() => useRef = v),
-                    ),
-                  const SizedBox(height: 10),
-                  for (var i = 0; i < charCs.length; i++) ...[
-                    Text('角色 ${i + 1}',
+          child: Padding(
+            padding: EdgeInsets.fromLTRB(
+                20, 16, 20, 20 + MediaQuery.of(ctx).viewInsets.bottom),
+            child: SingleChildScrollView(
+              child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text('编辑提示词卡片',
                         style: TextStyle(
-                            fontWeight: FontWeight.w600,
-                            color: AppColors.blue)),
-                    const SizedBox(height: 8),
-                    field(charCs[i].name, '角色名', lines: 1),
-                    field(charCs[i].tag, '角色 tag'),
-                    if (_settings.aiUseNl) field(charCs[i].nl, '角色自然语言'),
-                    field(charCs[i].uc, '角色负面', lines: 2),
-                  ],
-                  SizedBox(
-                    width: double.infinity,
-                    child: FilledButton(
-                      style: FilledButton.styleFrom(
-                          backgroundColor: AppColors.blue),
-                      onPressed: () {
-                        setState(() {
-                          card.title = titleC.text.trim();
-                          card.baseTag = baseC.text.trim();
-                          card.baseNl = baseNlC.text.trim();
-                          card.negative = negC.text.trim();
-                          card.width = int.tryParse(widthC.text.trim()) ?? 0;
-                          card.height =
-                              int.tryParse(heightC.text.trim()) ?? 0;
-                          if (card.width <= 0 || card.height <= 0) {
-                            card.width = 0;
-                            card.height = 0;
-                          }
-                          card.count =
-                              (int.tryParse(countC.text.trim()) ?? 1)
-                                  .clamp(1, 50);
-                          card.useReference = useRef;
-                          card.characters = [
-                            for (final c in charCs)
-                              (
-                                name: c.name.text.trim(),
-                                tag: c.tag.text.trim(),
-                                nl: c.nl.text.trim(),
-                                uc: c.uc.text.trim(),
-                                x: c.x,
-                                y: c.y,
-                              )
-                          ];
-                        });
-                        _store.save();
-                        Navigator.pop(ctx);
-                      },
-                      child: const Text('保存修改'),
+                            fontSize: 17,
+                            fontWeight: FontWeight.w700,
+                            color: AppColors.ink)),
+                    const SizedBox(height: 12),
+                    field(titleC, '标题', lines: 1),
+                    field(baseC, 'Base 正面 tag'),
+                    if (_settings.aiUseNl) field(baseNlC, 'Base 自然语言'),
+                    field(negC, '负面'),
+                    Row(children: [
+                      Expanded(child: field(widthC, '宽（空=不改）', lines: 1)),
+                      const SizedBox(width: 10),
+                      Expanded(child: field(heightC, '高（空=不改）', lines: 1)),
+                      const SizedBox(width: 10),
+                      Expanded(child: field(countC, '张数', lines: 1)),
+                    ]),
+                    Text('分辨率只接受免费额度内尺寸（如 832×1216），超免费填入时不改并提示。',
+                        style: TextStyle(fontSize: 12, color: AppColors.ink3)),
+                    if (_store.active.enabledReferences.isNotEmpty)
+                      SwitchListTile(
+                        contentPadding: EdgeInsets.zero,
+                        title: Text('用参考图固定外貌',
+                            style:
+                                TextStyle(fontSize: 14, color: AppColors.ink)),
+                        subtitle: Text(
+                            _store.active.referenceMode == 'img2img'
+                                ? '图生图模式，每张约扣 ${aiReferenceCostPerImage(mode: 'img2img', enabledCount: 1, img2imgStrength: _store.active.img2imgStrength)} Anlas'
+                                : '精确参考 ${_store.active.enabledReferences.length} 张，每张另扣 ${_store.active.enabledReferences.length * 5} Anlas',
+                            style:
+                                TextStyle(fontSize: 12, color: AppColors.ink2)),
+                        value: useRef,
+                        activeThumbColor: AppColors.blue,
+                        onChanged: (v) => setSheet(() => useRef = v),
+                      ),
+                    const SizedBox(height: 10),
+                    for (var i = 0; i < charCs.length; i++) ...[
+                      Text('角色 ${i + 1}',
+                          style: TextStyle(
+                              fontWeight: FontWeight.w600,
+                              color: AppColors.blue)),
+                      const SizedBox(height: 8),
+                      field(charCs[i].name, '角色名', lines: 1),
+                      field(charCs[i].tag, '角色 tag'),
+                      if (_settings.aiUseNl) field(charCs[i].nl, '角色自然语言'),
+                      field(charCs[i].uc, '角色负面', lines: 2),
+                    ],
+                    SizedBox(
+                      width: double.infinity,
+                      child: FilledButton(
+                        style: FilledButton.styleFrom(
+                            backgroundColor: AppColors.blue),
+                        onPressed: () {
+                          setState(() {
+                            card.title = titleC.text.trim();
+                            card.baseTag = baseC.text.trim();
+                            card.baseNl = baseNlC.text.trim();
+                            card.negative = negC.text.trim();
+                            card.width = int.tryParse(widthC.text.trim()) ?? 0;
+                            card.height =
+                                int.tryParse(heightC.text.trim()) ?? 0;
+                            if (card.width <= 0 || card.height <= 0) {
+                              card.width = 0;
+                              card.height = 0;
+                            }
+                            card.count = (int.tryParse(countC.text.trim()) ?? 1)
+                                .clamp(1, 50);
+                            card.useReference = useRef;
+                            card.characters = [
+                              for (final c in charCs)
+                                (
+                                  name: c.name.text.trim(),
+                                  tag: c.tag.text.trim(),
+                                  nl: c.nl.text.trim(),
+                                  uc: c.uc.text.trim(),
+                                  x: c.x,
+                                  y: c.y,
+                                )
+                            ];
+                          });
+                          _store.save();
+                          Navigator.pop(ctx);
+                        },
+                        child: const Text('保存修改'),
+                      ),
                     ),
-                  ),
-                ]),
+                  ]),
+            ),
           ),
-        ),
         ),
       ),
     );
@@ -4916,8 +4986,7 @@ class _AiAssistantPageState extends State<AiAssistantPage> {
                   resolveAiUseReference(
                           cardUse: card.useReference,
                           conversationUse: _store.active.useReferences,
-                          enabledCount:
-                              _store.active.enabledReferences.length)
+                          enabledCount: _store.active.enabledReferences.length)
                       ? '参考图 · 固定外貌'
                       : '不用参考图',
                   _openReferenceManager),
@@ -4938,11 +5007,7 @@ class _AiAssistantPageState extends State<AiAssistantPage> {
         Row(children: [
           Expanded(
             child: OutlinedButton(
-              onPressed: () {
-                _prepareCard(card);
-                widget.onApply(card, false);
-                Navigator.pop(context);
-              },
+              onPressed: () => _fillAndLocate(card),
               child: const Text('填入提示词'),
             ),
           ),
@@ -4974,7 +5039,8 @@ class _AiAssistantPageState extends State<AiAssistantPage> {
       context: context,
       backgroundColor: AppColors.cardSolid,
       shape: const RoundedRectangleBorder(
-          borderRadius: BorderRadius.vertical(top: Radius.circular(AppRadius.sheet))),
+          borderRadius:
+              BorderRadius.vertical(top: Radius.circular(AppRadius.sheet))),
       builder: (ctx) => SafeArea(
         child: Column(mainAxisSize: MainAxisSize.min, children: [
           ListTile(
@@ -5177,8 +5243,8 @@ class _AiAssistantPageState extends State<AiAssistantPage> {
                           '，点按管理',
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
-                          style: TextStyle(
-                              fontSize: 12.5, color: AppColors.ink2),
+                          style:
+                              TextStyle(fontSize: 12.5, color: AppColors.ink2),
                         ),
                       ),
                       Icon(Icons.chevron_right,
@@ -5236,7 +5302,8 @@ class _AiAssistantPageState extends State<AiAssistantPage> {
                                 height: 52,
                                 decoration: BoxDecoration(
                                   color: AppColors.blue.withOpacity(0.10),
-                                  borderRadius: BorderRadius.circular(AppRadius.xl),
+                                  borderRadius:
+                                      BorderRadius.circular(AppRadius.xl),
                                 ),
                                 child: Icon(Icons.auto_awesome_outlined,
                                     size: 26, color: AppColors.blue),
@@ -5285,7 +5352,8 @@ class _AiAssistantPageState extends State<AiAssistantPage> {
                                     const EdgeInsets.fromLTRB(14, 10, 14, 10),
                                 decoration: BoxDecoration(
                                   color: AppColors.cardSolid,
-                                  borderRadius: BorderRadius.circular(AppRadius.cardXl),
+                                  borderRadius:
+                                      BorderRadius.circular(AppRadius.cardXl),
                                   border: Border.all(color: AppColors.line),
                                 ),
                                 child: Column(
@@ -5343,7 +5411,8 @@ class _AiAssistantPageState extends State<AiAssistantPage> {
                                   color: mine
                                       ? AppColors.blue.withOpacity(0.12)
                                       : AppColors.cardSolid,
-                                  borderRadius: BorderRadius.circular(AppRadius.cardXl),
+                                  borderRadius:
+                                      BorderRadius.circular(AppRadius.cardXl),
                                   border: Border.all(
                                       color: m.error
                                           ? AppColors.red.withOpacity(0.45)
@@ -5356,8 +5425,7 @@ class _AiAssistantPageState extends State<AiAssistantPage> {
                                       if (m.images.isNotEmpty)
                                         Padding(
                                           padding: EdgeInsets.only(
-                                              bottom:
-                                                  m.text.isEmpty ? 0 : 8),
+                                              bottom: m.text.isEmpty ? 0 : 8),
                                           child: Wrap(
                                               spacing: 8,
                                               runSpacing: 8,
@@ -5376,20 +5444,19 @@ class _AiAssistantPageState extends State<AiAssistantPage> {
                                                           height: 140,
                                                           fit: BoxFit.cover,
                                                           cacheWidth: 330,
-                                                          errorBuilder:
-                                                              (_, __, ___) =>
-                                                                  Container(
-                                                                      width:
-                                                                          110,
-                                                                      height:
-                                                                          140,
-                                                                      color: AppColors
+                                                          errorBuilder: (_, __,
+                                                                  ___) =>
+                                                              Container(
+                                                                  width: 110,
+                                                                  height: 140,
+                                                                  color:
+                                                                      AppColors
                                                                           .fill2,
-                                                                      child: Icon(
-                                                                          Icons
-                                                                              .broken_image_outlined,
-                                                                          color: AppColors
-                                                                              .ink3))),
+                                                                  child: Icon(
+                                                                      Icons
+                                                                          .broken_image_outlined,
+                                                                      color: AppColors
+                                                                          .ink3))),
                                                     ),
                                                   ),
                                               ]),
@@ -5435,16 +5502,21 @@ class _AiAssistantPageState extends State<AiAssistantPage> {
                                                   color: AppColors.orange)),
                                         ),
                                       for (final card in m.cards) _card(card),
-                                      if (isLast &&
-                                          !_busy &&
-                                          (m.error || m.role == 'assistant') &&
+                                      // 失败卡片任意位置可重试（P1-7）；
+                                      // 重新生成只给最后一条助手回复。
+                                      if (!_busy &&
+                                          (m.error ||
+                                              (isLast &&
+                                                  m.role == 'assistant')) &&
                                           conv.messages
                                               .any((e) => e.role == 'user'))
                                         Padding(
                                           padding:
                                               const EdgeInsets.only(top: 6),
                                           child: TextButton.icon(
-                                            onPressed: _retryLast,
+                                            onPressed: m.error
+                                                ? () => _retryError(m)
+                                                : _retryLast,
                                             icon: const Icon(Icons.refresh,
                                                 size: 16),
                                             label: Text(
@@ -5558,8 +5630,8 @@ class _AiAssistantPageState extends State<AiAssistantPage> {
                               top: 2,
                               right: 2,
                               child: GestureDetector(
-                                onTap: () => setState(
-                                    () => _pendingImages.removeAt(i)),
+                                onTap: () =>
+                                    setState(() => _pendingImages.removeAt(i)),
                                 child: Container(
                                   decoration: BoxDecoration(
                                     color: Colors.black.withOpacity(0.55),
@@ -5576,11 +5648,9 @@ class _AiAssistantPageState extends State<AiAssistantPage> {
                       Padding(
                         padding: const EdgeInsets.only(top: 22),
                         child: Text(
-                            _settings.aiVision
-                                ? '随这条消息发给 AI 看'
-                                : '视觉已关闭，不发给模型',
-                            style: TextStyle(
-                                fontSize: 12, color: AppColors.ink3)),
+                            _settings.aiVision ? '随这条消息发给 AI 看' : '视觉已关闭，不发给模型',
+                            style:
+                                TextStyle(fontSize: 12, color: AppColors.ink3)),
                       ),
                     ],
                   ),
@@ -5606,12 +5676,14 @@ class _AiAssistantPageState extends State<AiAssistantPage> {
                             maxLines: 5,
                             textInputAction: TextInputAction.newline,
                             decoration: InputDecoration(
-                              hintText:
-                                  _configured ? '描述画面、上传图片，或让它改上一组…' : '先配置接口再开始',
+                              hintText: _configured
+                                  ? '描述画面、上传图片，或让它改上一组…'
+                                  : '先配置接口再开始',
                               filled: true,
                               fillColor: AppColors.fill,
                               border: OutlineInputBorder(
-                                borderRadius: BorderRadius.circular(AppRadius.float),
+                                borderRadius:
+                                    BorderRadius.circular(AppRadius.float),
                                 borderSide: BorderSide.none,
                               ),
                               contentPadding: const EdgeInsets.symmetric(

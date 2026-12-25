@@ -32,8 +32,8 @@ class CompletionHistory {
         final j = jsonDecode(await f.readAsString()) as Map<String, dynamic>;
         (j['use'] as Map?)?.forEach((k, v) => _use['$k'] = (v as num).toInt());
         (j['pair'] as Map?)?.forEach((k, v) {
-          _pair['$k'] = (v as Map)
-              .map((a, b) => MapEntry('$a', (b as num).toInt()));
+          _pair['$k'] =
+              (v as Map).map((a, b) => MapEntry('$a', (b as num).toInt()));
         });
       }
     } catch (_) {}
@@ -344,14 +344,37 @@ class CompletionCache<V> {
 
 /// 小鹤双拼解码：两键一音节 → 全拼前缀（用于拼音索引搜索）。
 const Map<String, String> _shuangpinFinal = {
-  'q': 'iu', 'w': 'ia', 'e': 'e', 'r': 'uan', 't': 'ue', 'y': 'un',
-  'u': 'u', 'i': 'i', 'o': 'uo', 'p': 'ie', 'a': 'a', 's': 'ong',
-  'd': 'ai', 'f': 'en', 'g': 'eng', 'h': 'ang', 'j': 'an', 'k': 'ao',
-  'l': 'iang', 'z': 'ei', 'x': 'ie', 'c': 'iao', 'v': 'ui', 'b': 'ou',
-  'n': 'in', 'm': 'ian',
+  'q': 'iu',
+  'w': 'ia',
+  'e': 'e',
+  'r': 'uan',
+  't': 'ue',
+  'y': 'un',
+  'u': 'u',
+  'i': 'i',
+  'o': 'uo',
+  'p': 'ie',
+  'a': 'a',
+  's': 'ong',
+  'd': 'ai',
+  'f': 'en',
+  'g': 'eng',
+  'h': 'ang',
+  'j': 'an',
+  'k': 'ao',
+  'l': 'iang',
+  'z': 'ei',
+  'x': 'ie',
+  'c': 'iao',
+  'v': 'ui',
+  'b': 'ou',
+  'n': 'in',
+  'm': 'ian',
 };
 const Map<String, String> _shuangpinInitial = {
-  'v': 'zh', 'i': 'ch', 'u': 'sh',
+  'v': 'zh',
+  'i': 'ch',
+  'u': 'sh',
 };
 
 String? decodeShuangpin(String q) {
@@ -467,10 +490,46 @@ List<TagItem> fuzzyLiteSearch(String query) {
             (q.length - t.cn.length).abs() <= 1 &&
             editDistance(q, t.cn) <= 1);
     if (hit) {
-      out.add(TagItem(t.en, t.cn, t.pinyin, t.category, t.count,
-          source: '容错'));
+      out.add(TagItem(t.en, t.cn, t.pinyin, t.category, t.count, source: '容错'));
     }
   }
   out.sort((a, b) => b.count.compareTo(a.count));
   return out.take(8).toList();
+}
+
+/// 光标所在当前段的内层查询词（P1-2 抽取，逐行镜像 main.dart
+/// 提示词面板的段提取：取光标前文本、最后一个逗号之后为当前段，
+/// 再剥权重外壳与分类前缀。main.dart 尚未接线，见交付报告）。
+/// 光标刚打完逗号 / 段为空 / 只剩外壳（如 `1.2::`、`artist:`）时
+/// 返回空串，补全据此抑制——补全只由实际输入字符触发。
+String completionSegmentAt(String text, int cursor) {
+  final before = text.substring(0, cursor.clamp(0, text.length));
+  final segStart = before.lastIndexOf(',') + 1;
+  final rawSegment = before.substring(segStart).trim();
+  return parseCompletionSegment(rawSegment).$1;
+}
+
+/// 是否显示补全（P1-2 抽取，逐行镜像 main.dart 的 showCompletion
+/// 条件；main.dart 尚未接线）。抑制情形：总开关关、非提示词页签
+/// （tab>=3 或角色位置页）、固定标签模式、画师测试模式、尚未实际
+/// 输入（armed 为假，如刚打开面板）、已点 × 关闭、当前段为空
+/// （刚打逗号 / 空段）。
+bool shouldShowCompletion({
+  required bool completionEnabled,
+  required int tab,
+  required int charSub,
+  required bool fixedMode,
+  required bool artistTestMode,
+  required bool armed,
+  required bool dismissed,
+  required String segment,
+}) {
+  final modeSuppress = fixedMode || artistTestMode;
+  return completionEnabled &&
+      tab < 3 &&
+      !(tab == 2 && charSub == 2) &&
+      !modeSuppress &&
+      armed &&
+      !dismissed &&
+      segment.isNotEmpty;
 }

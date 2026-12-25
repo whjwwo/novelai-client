@@ -4,9 +4,9 @@ import 'package:novelai_client/explore_logic.dart';
 import 'package:novelai_client/update_check.dart';
 
 void main() {
-  group('灵感图库审计 P0+P1（v0.9.1-beta.18）', () {
+  group('灵感图库审计 P0+P1（v0.10.0）', () {
     test('版本单源同步', () {
-      expect(kAppVersion, '0.9.1-beta.18');
+      expect(kAppVersion, '0.10.0');
     });
 
     test('审查标签识别：censored/*_censoring/*_censor/马赛克，uncensored 不删', () {
@@ -19,11 +19,32 @@ void main() {
         'steam_censor',
         'hair_censor',
         'censored_nipples',
+        // beta.19 完整修法：正规名（非别名）应删
+        'convenient_hair',
+        'convenient_leg',
+        'convenient_tail',
+        'has_censored_revision',
+        'removable_censorship',
       ]) {
         expect(isCensorTag(t), isTrue, reason: t);
       }
       expect(isCensorTag('uncensored'), isFalse);
       expect(isCensorTag('1girl'), isFalse);
+      // 正规名不删：去码、角色名、内容词、背景纹理
+      for (final t in [
+        'decensored',
+        'censored_(project_moon)',
+        'inconvenient_breasts',
+        'inconvenient_tail',
+        'mosaic_background',
+        'mosaic_pattern',
+        'kin-iro_mosaic',
+        'pussy_steam',
+        'steam',
+        'blurry',
+      ]) {
+        expect(isCensorTag(t), isFalse, reason: t);
+      }
     });
 
     test('去除审查：rating 必删，审查按开关，计数正确', () {
@@ -31,6 +52,12 @@ void main() {
       final (kept, removed) = stripCensorTags(tags, stripCensor: true);
       expect(kept, ['1girl']);
       expect(removed, 3);
+      final (kept3, removed3) = stripCensorTags(
+        ['censored_(project_moon)', 'convenient_hair', 'inconvenient_breasts'],
+        stripCensor: true,
+      );
+      expect(kept3, ['censored_(project_moon)', 'inconvenient_breasts']);
+      expect(removed3, 1);
       final (kept2, removed2) = stripCensorTags(tags, stripCensor: false);
       expect(kept2, ['1girl', 'censored', 'mosaic_censoring']);
       expect(removed2, 1);
@@ -68,7 +95,8 @@ void main() {
     });
 
     test('旧文件迁移：只有 exploreRating 时双站沿用，不回默认', () {
-      final legacy = AppSettings.fromJson({'exploreRating': 'q', 'themeMode': 2});
+      final legacy =
+          AppSettings.fromJson({'exploreRating': 'q', 'themeMode': 2});
       expect(legacy.exploreRatingDan, 'q');
       expect(legacy.exploreRatingGel, 'q');
       expect(legacy.exploreSortDan, 'new');
