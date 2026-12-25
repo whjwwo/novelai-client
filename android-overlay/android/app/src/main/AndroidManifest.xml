@@ -10,6 +10,9 @@
          REQUEST_IGNORE_BATTERY_OPTIMIZATIONS 仅用于设置页跳转电池白名单申请。 -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE"/>
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC"/>
+    <uses-permission android:name="android.permission.WAKE_LOCK"/>
+    <uses-permission android:name="android.permission.ACCESS_WIFI_STATE"/>
+    <uses-permission android:name="android.permission.CHANGE_WIFI_STATE"/>
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
     <!-- 相册图片：图生图/精确参考选图与保存到相册；首次启动一次请求齐全，
          拒绝不反复弹，设置里可补开。旧系统用 READ_EXTERNAL_STORAGE。 -->

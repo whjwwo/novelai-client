@@ -370,8 +370,14 @@ class RealsrEngine(private val context: Context) {
     private fun runEngineChecked(
         input: File, tmpOutput: File, modelDir: File, scale: Int, outPixels: Long
     ) {
-        val attempts: List<Int?> =
-            if (outPixels > 6_000_000L) listOf(128, null) else listOf(null, 128)
+        // x4plus（23 块 RRDB）tile128 切太碎、极慢：256 优先，
+        // 产出不完整再退 128、自动 tile，完整性校验兜底不存空白图。
+        val heavy = modelDir.name.contains("x4plus", ignoreCase = true)
+        val attempts: List<Int?> = when {
+            heavy && outPixels > 6_000_000L -> listOf(256, 128, null)
+            outPixels > 6_000_000L -> listOf(128, null)
+            else -> listOf(null, 128)
+        }
         var lastError: EngineException? = null
         for ((i, tile) in attempts.withIndex()) {
             if (i > 0) {

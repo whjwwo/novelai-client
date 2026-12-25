@@ -818,7 +818,7 @@ class HighlightController extends TextEditingController {
       // 的深蓝底区分，一眼分清「权重」与「选中」。
       TextStyle segStyle({bool badge = false}) => TextStyle(
             color: accent,
-            fontWeight: badge ? FontWeight.w800 : FontWeight.w600,
+            fontWeight: FontWeight.w400, // beta.1: 不加粗，字宽不变防折行重排
             backgroundColor: tint.withValues(alpha: badge ? 0.22 : 0.07),
             decoration: TextDecoration.underline,
             decorationColor: tint.withValues(alpha: 0.55),
@@ -1781,7 +1781,6 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     }
     _batchCancel = true;
     _streamFrameN.value = null;
-    BackgroundGen.stop();
     _api.cancel();
     _genTimer?.cancel();
     if (mounted) {
@@ -2485,6 +2484,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                       builder: (c, _, __) => _dots(),
                     ),
                   if (!_immersive && _genError != null) _genErrorBar(),
+                  if (!_immersive) _upscaleCapsule(),
                   if (!_immersive)
                     RepaintBoundary(
                       child: ValueListenableBuilder<Color>(
@@ -3231,7 +3231,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
               final box = context.findRenderObject() as RenderBox?;
               if (box == null) return;
               final count = end - start;
-              final rowWidth = count * 16.0 + 66; // 圆点组 + 12 间距 + 54 计数
+              final rowWidth = count * 16.0 + 92; // 圆点组 + 12 间距 + 80 计数（四位数不换行）
               final left = (box.size.width - rowWidth) / 2;
               final idx = start +
                   ((d.localPosition.dx - left) / 16)
@@ -3317,8 +3317,10 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                   // 计数与圆点组留足间距（当前胶囊 18 宽会溢出 16 槽位），固定宽度防跳动
                   const SizedBox(width: 12),
                   SizedBox(
-                    width: 54,
+                    width: 80,
                     child: Text('${_current + 1} / ${_images.length}',
+                        maxLines: 1,
+                        softWrap: false,
                         style: TextStyle(
                             fontSize: 10.5,
                             fontWeight:
@@ -3375,6 +3377,70 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
   /// 生成失败常驻错误条（P1-1）：操作台上方浅色警示卡，
   /// 原因 + 是否扣费 + 一键同参数重试（只补失败那张、单张顺序）+ 关闭。
   /// 提示词/种子/参考图状态不丢，假进度条逻辑不动。
+  /// 超分后台进度胶囊：关面板后常驻操作台上方，点开回超分面板。
+  Widget _upscaleCapsule() {
+    return ValueListenableBuilder<
+        ({String stage, double percent, String inputPath, int elapsed})?>(
+      valueListenable: UpscaleSheet.taskN,
+      builder: (c, task, _) {
+        if (task == null) return const SizedBox.shrink();
+        final pct = task.percent;
+        return Padding(
+          padding: const EdgeInsets.fromLTRB(14, 0, 14, 8),
+          child: Pressable(
+            semanticLabel: '超分进行中，点按查看',
+            onTap: () {
+              GenImage? img;
+              for (final e in _images) {
+                if (e.path == task.inputPath) img = e;
+              }
+              _openUpscale(img ?? _currentImage);
+            },
+            child: Frosted(
+              blur: 8,
+              color: AppColors.cardSolid.withValues(alpha: 0.92),
+              borderRadius: BorderRadius.circular(AppRadius.pill),
+              shadows: AppShadow.sm,
+              child: Padding(
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 14, vertical: 9),
+                child: Row(children: [
+                  const SizedBox(
+                    width: 16,
+                    height: 16,
+                    child: CircularProgressIndicator(strokeWidth: 2),
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Text(
+                            '超分中 · ${task.stage}${pct >= 0 ? ' ${(pct * 100).round()}%' : ''} · ${task.elapsed}秒',
+                            style: const TextStyle(
+                                fontSize: 12.5, fontWeight: FontWeight.w600)),
+                        const SizedBox(height: 4),
+                        LinearProgressIndicator(
+                          value: pct >= 0 ? pct.clamp(0.0, 1.0) : null,
+                          minHeight: 3,
+                          borderRadius:
+                              BorderRadius.circular(AppRadius.pill),
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  const Icon(Icons.chevron_right, size: 18),
+                ]),
+              ),
+            ),
+          ),
+        );
+      },
+    );
+  }
+
   Widget _genErrorBar() {
     final err = _genError!;
     return Padding(
@@ -3600,7 +3666,6 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
   Widget _bottomBar(Color tone) {
     // A 方案两行操作台：第一行高频功能平铺直达 + 更多菜单，
     // 第二行提示词/生成/灵感图库/画廊；旧左下角展开按钮退场。
-    final trayCount = ArtistTrayStore.instance.items.value.length;
     return Padding(
       padding: const EdgeInsets.fromLTRB(14, 2, 14, 10),
       child: Frosted(
@@ -3626,10 +3691,12 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                   const SizedBox(width: 5),
                   Expanded(
                       child: _toolButton(
-                          Icons.palette_outlined,
-                          trayCount == 0 ? '画师托盘' : '托盘×$trayCount',
-                          _openArtistTray,
-                          active: trayCount > 0)),
+                          Icons.person_search_outlined,
+                          _activeRefCount > 0
+                              ? '精确参考 ×$_activeRefCount'
+                              : '精确参考',
+                          _openPrecisePanel,
+                          active: _activeRefCount > 0)),
                   const SizedBox(width: 5),
                   Expanded(
                       child: _toolButton(
@@ -3724,12 +3791,13 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     // 按使用频次排序：越常用越靠下（近「更多」钮与拇指），
     // 同频次保持原顺序；上次用过的标小蓝点。计数持久化在设置里。
     final counts = _settings.funcMenuCounts;
+    final trayCount = ArtistTrayStore.instance.items.value.length;
     final raw = <(String, IconData, String, VoidCallback)>[
       (
-        'precise',
-        Icons.person_search_outlined,
-        _activeRefCount > 0 ? '精确参考 ×$_activeRefCount' : '精确参考',
-        _openPrecisePanel
+        'tray',
+        Icons.palette_outlined,
+        trayCount == 0 ? '画师托盘' : '托盘×$trayCount',
+        _openArtistTray
       ),
       (
         'inpaint',
@@ -4117,9 +4185,10 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
               const Text('从画廊选择',
                   style: TextStyle(fontSize: 16, fontWeight: FontWeight.w600)),
               const SizedBox(height: 12),
-              GridView.builder(
-                shrinkWrap: true,
-                physics: const NeverScrollableScrollPhysics(),
+              SizedBox(
+                height: MediaQuery.of(context).size.height * 0.62,
+                child: GridView.builder(
+                physics: const ClampingScrollPhysics(),
                 gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
                   crossAxisCount: 4,
                   mainAxisSpacing: 8,
@@ -4134,10 +4203,11 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                     child: ClipRRect(
                       borderRadius: BorderRadius.circular(AppRadius.chip),
                       child: Image.file(File(img.path),
-                          fit: BoxFit.cover, cacheWidth: 480),
+                          fit: BoxFit.cover, cacheWidth: 240),
                     ),
                   );
                 },
+                ),
               ),
             ]),
           ),
@@ -7598,6 +7668,11 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     final editorScroll = ScrollController();
     var paramsMoreExpanded = false;
     final openFingerprint = _currentSnapshot('').fingerprint;
+    // beta.1: 面板打开时按正面内容定高，编辑中不再随内容变（防视觉重排）
+    final _openLines = '\n'.allMatches(_prompt.text).length +
+        (_prompt.text.length / 34).ceil();
+    final fixedFactor =
+        (0.55 + max(0, _openLines - 4) * 0.018).clamp(0.55, 0.85);
     PromptUndoStack stackFor(HighlightController c) =>
         undoStacks.putIfAbsent(c, PromptUndoStack.new);
 
@@ -7626,11 +7701,8 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
             ]) {
               lastTexts[c] = c.text;
             }
-            // 自适应抬高：按内容行数估算，封顶 85%
-            final lines = '\n'.allMatches(controller.text).length +
-                (controller.text.length / 34).ceil();
-            var factor = 0.55 + max(0, lines - 4) * 0.018;
-            factor = factor.clamp(0.55, 0.85);
+            // beta.1: 定高（打开时算好），编辑中不随内容变
+            final factor = fixedFactor;
             // beta.8：键盘弹出时面板只占键盘上方空间，不再按整屏定高
             // 被顶出屏幕（补全遮满、编辑标签看不见的根因）
             final sheetHeight = promptSheetHeight(
@@ -7881,13 +7953,16 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
               final insert = built.$1;
               final after = built.$2;
               final head = before.substring(0, segStart);
-              final newText = '$head $insert, $after'.replaceAll('  ', ' ');
+              // beta.1: 只处理插入点附近空格，不全文压缩（防折行重排）
+              final headTrim = head.endsWith(' ') ? head : '$head ';
+              final afterTrim = after.startsWith(' ') ? after.substring(1) : after;
+              final newText = '$headTrim$insert, $afterTrim';
               stackFor(controller).record(controller.text,
                   nowMs: DateTime.now().millisecondsSinceEpoch, force: true);
               controller.value = TextEditingValue(
                 text: newText,
                 selection: TextSelection.collapsed(
-                    offset: head.length + insert.length + 3),
+                    offset: headTrim.length + insert.length + 2),
               );
               CompletionHistory.instance.record(t.en, writtenTags);
               setSheet(() => category = null);
@@ -7913,13 +7988,16 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
               final insert = built.$1;
               final after = built.$2;
               final head = before.substring(0, segStart);
-              final newText = '$head $insert, $after'.replaceAll('  ', ' ');
+              // beta.1: 只处理插入点附近空格，不全文压缩（防折行重排）
+              final headTrim = head.endsWith(' ') ? head : '$head ';
+              final afterTrim = after.startsWith(' ') ? after.substring(1) : after;
+              final newText = '$headTrim$insert, $afterTrim';
               stackFor(controller).record(controller.text,
                   nowMs: DateTime.now().millisecondsSinceEpoch, force: true);
               controller.value = TextEditingValue(
                 text: newText,
                 selection: TextSelection.collapsed(
-                    offset: head.length + insert.length + 3),
+                    offset: headTrim.length + insert.length + 2),
               );
               for (final t in picked) {
                 CompletionHistory.instance.record(t.en, writtenTags);

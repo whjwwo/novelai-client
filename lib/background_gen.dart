@@ -43,10 +43,18 @@ class BackgroundGen {
   static bool _running = false;
   static bool get running => _running;
 
+  /// 引用计数：生成与超分可重叠，先结束的一方不能停掉另一方的保活。
+  static int _refs = 0;
+
   static DateTime? _lastUpdate;
 
   /// 启动前台服务（常驻进度通知）。失败只记日志，生成照常进行。
   static Future<void> start(String title, String text) async {
+    _refs++;
+    if (_running) {
+      update(title, text);
+      return;
+    }
     try {
       final ok = await _channel.invokeMethod<bool>('startService', {
         'title': title,
@@ -54,10 +62,12 @@ class BackgroundGen {
         'progress': -1,
       });
       _running = ok ?? false;
+      if (!_running) _refs = 0;
       _lastUpdate = DateTime.now();
       AppLog.instance.info('后台生成', '前台服务启动=${_running} $title');
     } catch (e) {
       _running = false;
+      _refs = 0;
       AppLog.instance.warn('后台生成', '前台服务启动失败（生成继续，无保活）：$e');
     }
   }
@@ -84,7 +94,8 @@ class BackgroundGen {
 
   /// 停止前台服务（生成结束/取消/失败都调）。
   static Future<void> stop() async {
-    if (!_running) return;
+    if (_refs > 0) _refs--;
+    if (_refs > 0 || !_running) return;
     _running = false;
     try {
       await _channel.invokeMethod<bool>('stopService');

@@ -6,7 +6,7 @@ import 'package:novelai_client/update_check.dart';
 void main() {
   group('灵感图库审计 P0+P1（v0.10.0）', () {
     test('版本单源同步', () {
-      expect(kAppVersion, '0.10.0');
+      expect(kAppVersion, '0.10.1-beta.1');
     });
 
     test('审查标签识别：censored/*_censoring/*_censor/马赛克，uncensored 不删', () {

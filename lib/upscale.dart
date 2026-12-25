@@ -9,6 +9,7 @@ import 'package:flutter/services.dart';
 import 'package:path_provider/path_provider.dart';
 
 import 'app_settings.dart';
+import 'background_gen.dart';
 import 'compare.dart';
 import 'metadata_guard.dart';
 import 'save_export.dart';
@@ -392,6 +393,9 @@ class UpscaleSheet extends StatefulWidget {
   final void Function(
           UpscaleResult result, UpscaleModel model, int scale, bool stripped)
       onDone;
+  /// 主页进度胶囊数据源（转发任务状态）。
+  static final taskN = _UpscaleSheetState.taskN;
+
   const UpscaleSheet({
     super.key,
     required this.inputPath,
@@ -444,6 +448,83 @@ class _UpscaleSheetState extends State<UpscaleSheet> {
 
   bool get _busy => _running || _downloading;
 
+  // ---- 全局超分任务（与面板解耦）：关面板不取消，重开恢复进度 ----
+  static bool _taskActive = false;
+  static bool _taskDownloading = false;
+  static bool _taskCancelling = false;
+  static String _taskStage = '';
+  static double _taskPercent = -1;
+  static double _taskDownloadPct = 0;
+  static int _taskElapsed = 0;
+  static UpscaleResult? _taskResult;
+  static String? _taskError;
+  static int _sheetOpen = 0;
+
+  /// 主页常驻进度胶囊数据源：null=无任务。关面板后靠它显示进度。
+  static final ValueNotifier<
+      ({String stage, double percent, String inputPath, int elapsed})?>
+      taskN = ValueNotifier(null);
+  static String _taskInputPath = '';
+  static DateTime? _taskPublishAt;
+  Timer? _syncTimer;
+
+  void _publishTask() {
+    // 节流 250ms：进度事件再密也不拖 UI 线程
+    final now = DateTime.now();
+    final last = _taskPublishAt;
+    if (_taskActive &&
+        last != null &&
+        now.difference(last).inMilliseconds < 250) {
+      _taskDownloading = _downloading;
+      _taskStage = _stage;
+      _taskPercent = _percent;
+      _taskElapsed = _elapsedSec;
+      return;
+    }
+    _taskPublishAt = now;
+    _taskDownloading = _downloading;
+    _taskCancelling = _cancelling;
+    _taskStage = _stage;
+    _taskPercent = _percent;
+    _taskDownloadPct = _downloadPct;
+    _taskElapsed = _elapsedSec;
+    taskN.value = _taskActive
+        ? (
+            stage: _downloading ? '下载模型' : _stage,
+            percent: _downloading ? _downloadPct : _percent,
+            inputPath: _taskInputPath,
+            elapsed: _elapsedSec,
+          )
+        : null;
+  }
+
+  void _syncFromTask() {
+    if (!mounted) return;
+    setState(() {
+      _downloading = _taskDownloading;
+      _running = _taskActive && !_taskDownloading;
+      _cancelling = _taskCancelling;
+      _stage = _taskStage;
+      _percent = _taskPercent;
+      _downloadPct = _taskDownloadPct;
+      _elapsedSec = _taskElapsed;
+      if (!_taskActive) {
+        _running = false;
+        _downloading = false;
+        if (_taskResult != null && _result == null) {
+          _result = _taskResult;
+          _check = _taskResult!.check;
+          _stage = '完成';
+          _percent = 1;
+          _resultElapsedSec = _taskElapsed;
+        } else if (_taskError != null && _error == null) {
+          _error = _taskError;
+        }
+      }
+    });
+    if (!_taskActive) _syncTimer?.cancel();
+  }
+
   void _applySavedChoice() {
     final st = SettingsStore.instance.settings;
     _model = kUpscaleModels.firstWhere((m) => m.dirName == st.upscaleModel,
@@ -478,6 +559,13 @@ class _UpscaleSheetState extends State<UpscaleSheet> {
     });
     _readSize();
     _refreshDownloaded();
+    _sheetOpen++;
+    if (_taskActive) {
+      // 有任务在后台跑：恢复进度显示，取消按钮仍可主动取消
+      _syncFromTask();
+      _syncTimer = Timer.periodic(
+          const Duration(milliseconds: 500), (_) => _syncFromTask());
+    }
   }
 
   Future<void> _refreshDownloaded() async {
@@ -516,8 +604,10 @@ class _UpscaleSheetState extends State<UpscaleSheet> {
 
   @override
   void dispose() {
-    if (_running) RealsrEngine.cancel();
-    _downloadClient?.close(force: true);
+    // 关面板不取消任务：超分在后台继续，完成通知+入画廊照常
+    _sheetOpen--;
+    _syncTimer?.cancel();
+    if (!_taskActive) _downloadClient?.close(force: true);
     _elapsedTimer?.cancel();
     _sub?.cancel();
     _customPos.dispose();
@@ -585,7 +675,7 @@ class _UpscaleSheetState extends State<UpscaleSheet> {
     _elapsedSec = 0;
     _elapsedTimer?.cancel();
     _elapsedTimer = Timer.periodic(const Duration(seconds: 1), (_) {
-      if (mounted && _busy) setState(() => _elapsedSec++);
+      if (_busy) { _elapsedSec++; _publishTask(); if (mounted) setState(() {}); }
     });
   }
 
@@ -602,7 +692,7 @@ class _UpscaleSheetState extends State<UpscaleSheet> {
     try {
       await UpscaleModelStore.ensureDownloaded(m, m.scales.first,
           client: _downloadClient, onProgress: (p) {
-        if (mounted) setState(() => _downloadPct = p);
+        _downloadPct = p; _publishTask(); if (mounted) setState(() {});
       });
       if (mounted) {
         setState(() => _downloaded[m.dirName] = true);
@@ -632,7 +722,7 @@ class _UpscaleSheetState extends State<UpscaleSheet> {
   }
 
   Future<void> _run() async {
-    if (_busy) return;
+    if (_busy || _taskActive) return;
     final model = _model;
     final scale = _scale;
     final strip = _strip;
@@ -665,7 +755,17 @@ class _UpscaleSheetState extends State<UpscaleSheet> {
       _stage = '准备';
       _percent = -1;
     });
+    _taskActive = true;
+    _taskInputPath = widget.inputPath;
+    _taskResult = null;
+    _taskError = null;
+    _taskElapsed = 0;
+    _publishTask();
     _startElapsed();
+    // 前台服务保活：关面板/切后台超分不被系统冻结
+    if (SettingsStore.instance.settings.backgroundGenerate) {
+      await BackgroundGen.start('正在超分', '${model.label} x$scale，可切到后台等待');
+    }
     String? modelDirPath;
     try {
       if (model.downloadable) {
@@ -679,7 +779,7 @@ class _UpscaleSheetState extends State<UpscaleSheet> {
           _downloadClient = HttpClient();
           modelDirPath = await UpscaleModelStore.ensureDownloaded(model, scale,
               client: _downloadClient, onProgress: (p) {
-            if (mounted) setState(() => _downloadPct = p);
+            _downloadPct = p; _publishTask(); if (mounted) setState(() {});
           });
           _downloadClient = null;
           if (mounted) {
@@ -695,6 +795,10 @@ class _UpscaleSheetState extends State<UpscaleSheet> {
     } catch (e) {
       _downloadClient = null;
       _elapsedTimer?.cancel();
+      _taskActive = false;
+      _taskError = _cancelling ? null : '模型下载失败：$e';
+      _publishTask();
+      await BackgroundGen.stop();
       if (mounted) {
         final wasCancelling = _cancelling;
         setState(() {
@@ -709,24 +813,30 @@ class _UpscaleSheetState extends State<UpscaleSheet> {
       }
       return;
     }
-    if (!mounted) return;
-    setState(() {
+    _downloading = false;
+    _running = true;
+    _stage = '准备';
+    _percent = -1;
+    _publishTask();
+    if (mounted) setState(() {
       _running = true;
       _stage = '准备';
       _percent = -1;
     });
     _sub = RealsrEngine.progressStream().listen((e) {
-      if (!mounted) return;
       final raw = (e['percent'] as num?)?.toDouble() ?? -1;
       final stage = upscaleStageLabel(e['stage'] as String? ?? _stage);
       final pct = normalizePercent(raw);
       if (stage == _stage && (pct - _percent).abs() < 0.01 && pct < 1) {
         return;
       }
-      setState(() {
-        _stage = stage;
-        _percent = pct;
-      });
+      _stage = stage;
+      _percent = pct;
+      _publishTask();
+      BackgroundGen.update('正在超分',
+          '$stage${pct >= 0 ? ' ${(pct * 100).round()}%' : ''}',
+          progress: pct >= 0 ? (pct * 100).round() : -1);
+      if (mounted) setState(() {});
     }, onError: (_) {});
     try {
       final result = await RealsrEngine.upscale(
@@ -747,6 +857,19 @@ class _UpscaleSheetState extends State<UpscaleSheet> {
       if (!_doneNotified) {
         _doneNotified = true;
         widget.onDone(result, model, scale, result.stripped);
+      }
+      _taskActive = false;
+      _taskResult = result;
+      _running = false;
+      _cancelling = false;
+      _stage = '完成';
+      _percent = 1;
+      _publishTask();
+      await BackgroundGen.stop();
+      if (_sheetOpen == 0) {
+        await BackgroundGen.notifyResult(
+            '超分完成', '${model.label} x$scale，点按回到应用看图',
+            imagePath: result.outputPath);
       }
       if (!mounted) return;
       var bytes = 0;
@@ -769,6 +892,15 @@ class _UpscaleSheetState extends State<UpscaleSheet> {
     } on PlatformException catch (e) {
       await _sub?.cancel();
       _elapsedTimer?.cancel();
+      _taskActive = false;
+      _taskError = e.code == 'CANCELLED' ? null : '超分失败：${e.message ?? e.code}';
+      _running = false;
+      _cancelling = false;
+      _publishTask();
+      await BackgroundGen.stop();
+      if (_sheetOpen == 0 && e.code != 'CANCELLED') {
+        await BackgroundGen.notifyResult('超分失败', _taskError ?? '');
+      }
       if (!mounted) return;
       setState(() {
         _running = false;
@@ -786,6 +918,15 @@ class _UpscaleSheetState extends State<UpscaleSheet> {
     } catch (e) {
       await _sub?.cancel();
       _elapsedTimer?.cancel();
+      _taskActive = false;
+      _taskError = '超分失败：$e';
+      _running = false;
+      _cancelling = false;
+      _publishTask();
+      await BackgroundGen.stop();
+      if (_sheetOpen == 0) {
+        await BackgroundGen.notifyResult('超分失败', _taskError ?? '');
+      }
       if (!mounted) return;
       setState(() {
         _running = false;
@@ -798,11 +939,11 @@ class _UpscaleSheetState extends State<UpscaleSheet> {
   }
 
   Future<void> _cancelBusy() async {
-    if (_cancelling) return;
-    setState(() {
-      _cancelling = true;
-      _stage = '取消中';
-    });
+    if (_cancelling || _taskCancelling) return;
+    _cancelling = true;
+    _stage = '取消中';
+    _publishTask();
+    if (mounted) setState(() {});
     if (_downloading) {
       _downloadClient?.close(force: true);
     } else {
@@ -811,29 +952,11 @@ class _UpscaleSheetState extends State<UpscaleSheet> {
   }
 
   Future<void> _tryClose() async {
-    if (!_busy) {
-      Navigator.pop(context);
-      return;
+    // 关面板不中断：任务后台继续，完成通知+入画廊；取消走底栏取消按钮
+    if (_busy || _taskActive) {
+      showTopToast(context, '超分继续在后台进行，完成后会通知你');
     }
-    final ok = await showDialog<bool>(
-      context: context,
-      builder: (c) => AlertDialog(
-        title: const Text('正在超分'),
-        content: const Text('关闭面板将取消当前任务，原图保留。'),
-        actions: [
-          TextButton(
-              onPressed: () => Navigator.pop(c, false),
-              child: const Text('继续等待')),
-          FilledButton(
-              onPressed: () => Navigator.pop(c, true),
-              child: const Text('取消并关闭')),
-        ],
-      ),
-    );
-    if (ok == true && mounted) {
-      await _cancelBusy();
-      if (mounted) Navigator.pop(context);
-    }
+    Navigator.pop(context);
   }
 
   void _again() {
@@ -842,6 +965,8 @@ class _UpscaleSheetState extends State<UpscaleSheet> {
     setState(() {
       _result = null;
       _check = null;
+      _taskResult = null;
+      _taskError = null;
       _doneNotified = false;
       _error = null;
       _outputPath =
@@ -873,10 +998,7 @@ class _UpscaleSheetState extends State<UpscaleSheet> {
     final sizeCheck =
         (_inW > 0 && _inH > 0) ? checkUpscaleSize(_inW, _inH, _scale) : null;
     return PopScope(
-      canPop: !_busy,
-      onPopInvokedWithResult: (didPop, _) {
-        if (!didPop) _tryClose();
-      },
+      canPop: true,
       child: Padding(
         padding: const EdgeInsets.fromLTRB(18, 8, 18, 14),
         child: Column(mainAxisSize: MainAxisSize.min, children: [
@@ -959,7 +1081,8 @@ class _UpscaleSheetState extends State<UpscaleSheet> {
                   const TextStyle(fontSize: 14.5, fontWeight: FontWeight.w600),
             ),
             const SizedBox(height: 2),
-            Text('${_model.label} · $_estimateText',
+            Text(
+                '${_model.label} · $_estimateText${_model.speedFactor >= 6 ? ' · 重模型，慢且吃性能，可关面板后台等' : ''}',
                 style: TextStyle(fontSize: 12.5, color: _gray)),
             if (widget.alreadyUpscaledLabel != null) ...[
               const SizedBox(height: 2),
