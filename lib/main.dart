@@ -939,6 +939,14 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
   bool _batchCancel = false;
   int _batchTotal = 1;
   int _batchIndex = 0;
+  // 生成会话序号：取消/新一轮生成都递增。旧请求在取消后才返回时
+  // 靠序号识别为过期，绝不写状态/存图/弹错——旧实现只看 _batchCancel，
+  // 取消后立刻再生成会把该标记重置，旧请求随后把新一轮的
+  // _generating 清掉甚至并发第二张，是「卡生成中/状态错乱」一源。
+  int _genSession = 0;
+  bool _inpainting = false;
+  DateTime? _genProgressAt; // 最近一次真实进展（开始/流式帧）时刻
+  bool _genRealFrame = false;
   bool _loadingSub = false;
   String? _subError;
   DateTime? _subUpdatedAt;
@@ -1789,6 +1797,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
       return;
     }
     _batchCancel = true;
+    _genSession++; // 旧请求返回即过期，不再污染状态
     _streamFrameN.value = null;
     _api.cancel();
     _genTimer?.cancel();
@@ -1809,6 +1818,10 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
   Future<void> _generate(
       {int batch = 1, BuildContext? sheetContext, int? retrySeed}) async {
     if (_generating) return;
+    if (_inpainting) {
+      _toast('局部重绘进行中，完成后再生成');
+      return;
+    }
     if (_token == null || _token!.isEmpty) {
       _toast('先在设置里录入 NovelAI Token');
       _openSettings();
@@ -1866,6 +1879,8 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
             ? '批量生成 $batch 张（顺序单图）'
             : '点生成');
     _batchCancel = false;
+    final session = ++_genSession;
+    bool stale() => session != _genSession;
     _batchTotal = batch;
     var completed = 0;
     var autoUpDone = 0;
@@ -1878,11 +1893,11 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
           batch > 1 ? '批量生成中（共 $batch 张）' : '正在生成', '生成进行中，可切到后台或锁屏等待');
     }
     for (var i = 1; i <= batch; i++) {
-      if (_batchCancel) break;
+      if (_batchCancel || stale()) break;
       if (i > 1) {
         // 顺序间隔：上一张完成后再等至少 2 秒才发下一张
         await Future<void>.delayed(const Duration(seconds: 2));
-        if (_batchCancel) break;
+        if (_batchCancel || stale()) break;
       }
       final seed =
           retrySeed ?? (_seedLocked ? _seed : _random.nextInt(4294967295));
@@ -1893,13 +1908,34 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
         _batchIndex = i;
         _seed = seed;
       });
+      _genProgressAt = DateTime.now();
+      _genRealFrame = false;
+      final imageStartedAt = DateTime.now();
       _genTimer?.cancel();
       _genTimer = Timer.periodic(const Duration(milliseconds: 500), (t) {
-        if (!mounted || !_generating) {
+        if (!mounted || !_generating || stale()) {
           t.cancel();
           return;
         }
-        if (_genStep < _steps - 1) _genStep++; // 局部通知，不重建整页
+        // 看门狗：长时间无任何进展（流式 100s 无帧 / 非流式整图 200s）
+        // 主动断开连接走失败错误条，绝不无限「生成中」。
+        // 断开后是否扣费由错误条说明，先查余额再重试防双扣。
+        final now = DateTime.now();
+        final idleLimit = _settings.streamPreview
+            ? const Duration(seconds: 100)
+            : const Duration(seconds: 200);
+        final idleFor = now.difference(_genProgressAt ?? imageStartedAt);
+        if (idleFor > idleLimit) {
+          t.cancel();
+          AppLog.instance.error('生成',
+              '看门狗触发：第$i/$batch张 ${idleFor.inSeconds}s 无进展，主动断开');
+          AppLog.instance.breadcrumb('生成无进展超时断开 ${idleFor.inSeconds}s');
+          _api.cancel();
+          return;
+        }
+        if (!_genRealFrame && _genStep < _steps - 1) {
+          _genStep++; // 模拟进度（首帧前），局部通知不重建整页
+        }
         BackgroundGen.update(
             batch > 1 ? '批量生成中 $i/$batch' : '正在生成', '第 $_genStep/$_steps 步',
             progress: _steps == 0 ? -1 : (_genStep * 100 ~/ _steps));
@@ -1924,7 +1960,9 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
           preciseRefs: _preciseRefs,
           streamPreview: _settings.streamPreview,
           onStreamFrame: (frame, stepIx) {
-            _genTimer?.cancel(); // 有真实帧后步数以帧为准
+            if (stale()) return; // 取消后旧帧不回写界面
+            _genRealFrame = true; // 步数以真实帧为准，计时器留作看门狗
+            _genProgressAt = DateTime.now();
             final prevFrame = _streamFrameN.value;
             _streamFrameN.value = frame;
             // 流式中间帧每帧都是新 MemoryImage，不逐帧驱逐会在图片缓存里
@@ -1943,8 +1981,8 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                 progress: _steps == 0 ? -1 : (_genStep * 100 ~/ _steps));
           },
         );
-        _genTimer?.cancel();
-        if (_batchCancel) break;
+        if (!stale()) _genTimer?.cancel();
+        if (_batchCancel || stale()) break; // 取消后返回的图不存、不写状态
         final dir = Directory('${_docsDir!.path}/images');
         await dir.create(recursive: true);
         final file =
@@ -2005,9 +2043,9 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
           lastImagePath = _currentImage?.path ?? lastImagePath;
         }
       } catch (e) {
-        _genTimer?.cancel();
+        if (!stale()) _genTimer?.cancel();
         genFailure = '$e';
-        if (!_batchCancel) {
+        if (!_batchCancel && !stale()) {
           _mascotFlash(done: false);
           HapticFeedback.heavyImpact();
           AppLog.instance.breadcrumb('生成失败 第$i/$batch张 ${friendlyError(e)}');
@@ -2030,8 +2068,8 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
         break;
       }
     }
-    _genTimer?.cancel();
-    if (mounted) {
+    if (!stale()) _genTimer?.cancel();
+    if (mounted && !stale()) {
       setState(() {
         _generating = false;
         _genStep = 0;
@@ -2060,10 +2098,13 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
         }
       }
     }
-    _batchTotal = 1;
-    await BackgroundGen.stop();
+    if (!stale()) _batchTotal = 1;
+    await BackgroundGen.stop(); // 与本轮 start 配平，过期轮次也要还引用
     // 后台完成通知：仅 App 不在前台时发，前台沿用应用内 Toast 不重复打扰
-    if (_settings.notifyOnComplete && !_appForeground && !_batchCancel) {
+    if (_settings.notifyOnComplete &&
+        !_appForeground &&
+        !_batchCancel &&
+        !stale()) {
       if (completed > 0) {
         await BackgroundGen.notifyResult(
           batch > 1 ? '批量生成完成 $completed/$batch 张' : '生成完成',
@@ -2074,7 +2115,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
         await BackgroundGen.notifyResult('生成失败', genFailure);
       }
     }
-    _refreshSub();
+    if (!stale()) _refreshSub();
   }
 
   /// 生图后自动超分：沿用超分面板模型/倍率/深度设置；
@@ -4020,6 +4061,10 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
   }
 
   void _openInpaint(GenImage? img) {
+    if (_generating || _inpainting) {
+      _toast('生成进行中，完成后再局部重绘');
+      return;
+    }
     if (img == null) {
       _toast('先生成或选择一张图片');
       return;
@@ -4064,6 +4109,19 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
   }
 
   Future<void> _generateInpaint(
+      GenImage img, Uint8List maskPng, String prompt) async {
+    if (_generating || _inpainting) {
+      throw Exception('已有生成进行中，请等它完成（顺序单图，防并发扣费）');
+    }
+    _inpainting = true;
+    try {
+      await _generateInpaintGuarded(img, maskPng, prompt);
+    } finally {
+      _inpainting = false;
+    }
+  }
+
+  Future<void> _generateInpaintGuarded(
       GenImage img, Uint8List maskPng, String prompt) async {
     await _ensureNotifyPermission();
     if (_settings.backgroundGenerate) {

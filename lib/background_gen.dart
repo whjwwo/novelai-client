@@ -60,7 +60,7 @@ class BackgroundGen {
         'title': title,
         'text': text,
         'progress': -1,
-      });
+      }).timeout(const Duration(seconds: 5));
       _running = ok ?? false;
       if (!_running) _refs = 0;
       _lastUpdate = DateTime.now();
@@ -69,6 +69,12 @@ class BackgroundGen {
       _running = false;
       _refs = 0;
       AppLog.instance.warn('后台生成', '前台服务启动失败（生成继续，无保活）：$e');
+      // 超时时原生侧可能已启动：补停一次防常驻通知残留（失败忽略）
+      try {
+        await _channel
+            .invokeMethod<bool>('stopService')
+            .timeout(const Duration(seconds: 3));
+      } catch (_) {}
     }
   }
 
@@ -98,7 +104,9 @@ class BackgroundGen {
     if (_refs > 0 || !_running) return;
     _running = false;
     try {
-      await _channel.invokeMethod<bool>('stopService');
+      await _channel
+          .invokeMethod<bool>('stopService')
+          .timeout(const Duration(seconds: 5));
       AppLog.instance.info('后台生成', '前台服务已停止');
     } catch (_) {}
   }
@@ -111,7 +119,7 @@ class BackgroundGen {
         'title': title,
         'text': text,
         'imagePath': imagePath,
-      });
+      }).timeout(const Duration(seconds: 5));
       AppLog.instance.info('后台生成', '已发通知：$title');
     } catch (e) {
       AppLog.instance.warn('后台生成', '通知发送失败：$e');

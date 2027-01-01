@@ -151,18 +151,25 @@ class NovelAiApi {
   }
 
   Future<Subscription> subscription(String token) async {
-    final client = HttpClient();
+    final client = HttpClient()
+      ..connectionTimeout = const Duration(seconds: 15)
+      ..idleTimeout = const Duration(seconds: 15);
     final sw = Stopwatch()..start();
     final tail = token.length > 4 ? token.substring(token.length - 4) : '••••';
     AppLog.instance.info('账户', '查询订阅状态 Token ••••$tail');
     try {
-      final req = await client.getUrl(ApiSite.uri('/user/subscription'));
+      final req = await client
+          .getUrl(ApiSite.uri('/user/subscription'))
+          .timeout(const Duration(seconds: 20));
       req.headers.set('Authorization', 'Bearer $token');
       req.headers.set('Accept', 'application/json');
       req.headers.set('User-Agent',
           'NovelAI-Client-Flutter/${AppLog.appVersion.isEmpty ? 'unknown' : AppLog.appVersion}');
       final resp = await req.close().timeout(const Duration(seconds: 30));
-      final body = await resp.transform(utf8.decoder).join();
+      final body = await resp
+          .timeout(const Duration(seconds: 20))
+          .transform(utf8.decoder)
+          .join();
       if (resp.statusCode != 200) {
         AppLog.instance.error('账户',
             '订阅查询失败 HTTP ${resp.statusCode} 站点=${ApiSite.label} 耗时 ${sw.elapsedMilliseconds}ms body=${body.length > 160 ? body.substring(0, 160) : body}');
@@ -401,10 +408,16 @@ class NovelAiApi {
 
   Future<Uint8List> _postZip(String token, Map<String, dynamic> body,
       String kind, Stopwatch sw) async {
-    final client = HttpClient();
+    final client = HttpClient()
+      ..connectionTimeout = const Duration(seconds: 20)
+      ..idleTimeout = const Duration(seconds: 30);
     _client = client;
     try {
-      final req = await client.postUrl(ApiSite.uri('/ai/generate-image'));
+      // 连接/发送阶段必须有界：半开连接（切网/VPN/后台冻结后）下
+      // postUrl 无超时会永远挂着，界面一直「生成中」且取消后状态错乱。
+      final req = await client
+          .postUrl(ApiSite.uri('/ai/generate-image'))
+          .timeout(const Duration(seconds: 25));
       req.headers.set('Authorization', 'Bearer $token');
       req.headers.set('Content-Type', 'application/json');
       req.headers.set('Accept', 'application/zip');
@@ -412,7 +425,10 @@ class NovelAiApi {
           'NovelAI-Client-Flutter/${AppLog.appVersion.isEmpty ? 'unknown' : AppLog.appVersion}');
       req.add(utf8.encode(jsonEncode(body)));
       final resp = await req.close().timeout(const Duration(seconds: 180));
+      // 响应体同样要有空闲超时：只给响应头设超时时，服务端发完头
+      // 中途停流会让 fold 永远等下去（一直卡生成中的主因之一）。
       final bytes = await resp
+          .timeout(const Duration(seconds: 60))
           .fold<BytesBuilder>(BytesBuilder(), (b, chunk) => b..add(chunk))
           .then((b) => b.takeBytes());
       if (resp.statusCode != 200) {
@@ -444,11 +460,14 @@ class NovelAiApi {
       String kind,
       Stopwatch sw,
       void Function(Uint8List frame, int? stepIx) onFrame) async {
-    final client = HttpClient();
+    final client = HttpClient()
+      ..connectionTimeout = const Duration(seconds: 20)
+      ..idleTimeout = const Duration(seconds: 30);
     _client = client;
     try {
-      final req =
-          await client.postUrl(ApiSite.uri('/ai/generate-image-stream'));
+      final req = await client
+          .postUrl(ApiSite.uri('/ai/generate-image-stream'))
+          .timeout(const Duration(seconds: 25));
       req.headers.set('Authorization', 'Bearer $token');
       req.headers.set('Content-Type', 'application/json');
       req.headers.set('Accept', 'application/x-msgpack');
@@ -458,6 +477,7 @@ class NovelAiApi {
       final resp = await req.close().timeout(const Duration(seconds: 180));
       if (resp.statusCode != 200) {
         final bytes = await resp
+            .timeout(const Duration(seconds: 30))
             .fold<BytesBuilder>(BytesBuilder(), (b, chunk) => b..add(chunk))
             .then((b) => b.takeBytes());
         final detail = utf8.decode(bytes, allowMalformed: true);
@@ -466,22 +486,18 @@ class NovelAiApi {
         throw ApiException('生成失败 HTTP ${resp.statusCode}',
             statusCode: resp.statusCode);
       }
-      final buf = BytesBuilder();
+      final frames = GenFrameBuffer();
       Uint8List? finalImage;
       var frameCount = 0;
-      await for (final chunk in resp.timeout(const Duration(seconds: 180))) {
-        buf.add(chunk);
-        while (true) {
-          final data = buf.toBytes();
-          if (data.length < 4) break;
-          final len = ByteData.sublistView(data).getUint32(0, Endian.big);
-          if (len <= 0 || len > 64 * 1024 * 1024) {
-            throw Exception('流式帧长度异常 $len');
-          }
-          if (data.length < 4 + len) break;
-          final frameBytes = Uint8List.sublistView(data, 4, 4 + len);
-          buf.clear();
-          if (data.length > 4 + len) buf.add(data.sublist(4 + len));
+      var sawFinal = false;
+      // 空闲超时 75s（旧版 180s 且终帧后还要等服务端关连接，
+      // 代理/服务端不关连接时图已出完仍卡生成中数分钟）；
+      // 另设整请求 300s 上限防细流滴漏无限拖延。
+      await for (final chunk in resp.timeout(const Duration(seconds: 75))) {
+        if (sw.elapsedMilliseconds > 300000) {
+          throw TimeoutException('流式生成超过 300 秒未完成');
+        }
+        for (final frameBytes in frames.add(chunk)) {
           final obj = MsgpackDecoder(frameBytes).decode();
           if (obj is! Map) continue;
           final eventType = '${obj['event_type'] ?? obj['event'] ?? ''}';
@@ -502,7 +518,12 @@ class NovelAiApi {
             onFrame(image, stepIx);
             finalImage = image;
           }
+          if (eventType == 'final' || eventType == 'newImage') {
+            sawFinal = true;
+          }
         }
+        // 收到终帧立即结束，不等连接关闭
+        if (sawFinal && finalImage != null) break;
       }
       if (finalImage == null) {
         throw Exception('流式生成未收到图片帧');
@@ -520,6 +541,84 @@ class NovelAiApi {
       client.close();
       if (identical(_client, client)) _client = null;
     }
+  }
+}
+
+
+/// 流式帧重组缓冲：4 字节大端长度 + msgpack 帧体。
+/// 按 chunk 队列保存，只在帧完整时拼装该帧；旧实现每到一个 chunk
+/// 就把全部已收字节 toBytes() 复制一遍再 sublist，大帧多 chunk 时
+/// 是 O(n²) 复制，生图久了主线程被复制占满、界面发卡。
+class GenFrameBuffer {
+  final List<Uint8List> _chunks = [];
+  int _headOffset = 0; // 首 chunk 已消费字节数
+  int _total = 0; // 未消费总字节数
+
+  int get pendingBytes => _total;
+
+  /// 喂入一个 chunk，返回本次凑齐的完整帧体列表（不含长度头）。
+  List<Uint8List> add(List<int> chunk) {
+    if (chunk.isNotEmpty) {
+      final c = chunk is Uint8List ? chunk : Uint8List.fromList(chunk);
+      _chunks.add(c);
+      _total += c.length;
+    }
+    final out = <Uint8List>[];
+    while (_total >= 4) {
+      final len = _peekUint32();
+      if (len <= 0 || len > 64 * 1024 * 1024) {
+        throw Exception('流式帧长度异常 $len');
+      }
+      if (_total < 4 + len) break;
+      _consume(4);
+      out.add(_take(len));
+    }
+    return out;
+  }
+
+  int _peekUint32() {
+    var v = 0;
+    var need = 4;
+    var first = true;
+    for (final c in _chunks) {
+      var i = first ? _headOffset : 0;
+      first = false;
+      while (i < c.length && need > 0) {
+        v = (v << 8) | c[i++];
+        need--;
+      }
+      if (need == 0) break;
+    }
+    return v;
+  }
+
+  void _consume(int n) {
+    _total -= n;
+    while (n > 0) {
+      final avail = _chunks.first.length - _headOffset;
+      if (avail <= n) {
+        n -= avail;
+        _chunks.removeAt(0);
+        _headOffset = 0;
+      } else {
+        _headOffset += n;
+        n = 0;
+      }
+    }
+  }
+
+  Uint8List _take(int n) {
+    final out = Uint8List(n);
+    var written = 0;
+    while (written < n) {
+      final c = _chunks.first;
+      final avail = c.length - _headOffset;
+      final take = avail < n - written ? avail : n - written;
+      out.setRange(written, written + take, c, _headOffset);
+      written += take;
+      _consume(take);
+    }
+    return out;
   }
 }
 
