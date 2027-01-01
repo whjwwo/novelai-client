@@ -148,6 +148,9 @@ class NovelAiApi {
   // 与真断连无法区分；靠代次识别「用户取消」，绝不触发断连降级重试
   // （日志实证：取消后 0.9s 零帧断连被当真断连，自动非流式又生了一张）。
   int _genEpoch = 0;
+  // 流式熔断：连续 2 次响应头前零帧断连后，本次运行内直接走非流式，
+  // 不再每张先白等 30s 断连再降级；流式成功一次即清零。
+  int _streamPreHeaderDrops = 0;
   final Map<String, Future<Subscription>> _subInFlight = {};
 
   void cancel() {
@@ -226,7 +229,7 @@ class NovelAiApi {
       }
       rethrow;
     } finally {
-      client.close();
+      client.close(force: true); // 强制回收 socket，不留半开连接进池
     }
   }
 
@@ -389,7 +392,10 @@ class NovelAiApi {
     final sw = Stopwatch()..start();
     final epoch = _genEpoch;
     bool cancelled() => epoch != _genEpoch;
-    if (streamPreview) {
+    if (streamPreview && _streamPreHeaderDrops >= 2) {
+      AppLog.instance.warn('生成', '流式已连续 $_streamPreHeaderDrops 次响应头前断连，本次直接非流式生成（重启应用或流式恢复后自动重试流式）');
+    }
+    if (streamPreview && _streamPreHeaderDrops < 2) {
       // 流式生成：POST /ai/generate-image-stream，parameters.stream='msgpack'。
       // 社区 SDK 实证帧格式：4 字节大端长度 + msgpack map
       // {event_type: intermediate/final, samp_ix, step_ix, image: bytes}；
@@ -398,11 +404,14 @@ class NovelAiApi {
       // 已收到帧后失败不重试，避免重复扣费。
       parameters['stream'] = 'msgpack';
       var frames = 0;
+      var headersReceived = false;
       try {
-        return await _postStream(token, body, kind, sw, (frame, stepIx) {
+        final img = await _postStream(token, body, kind, sw, (frame, stepIx) {
           frames++;
           onStreamFrame?.call(frame, stepIx);
-        });
+        }, onHeaders: () => headersReceived = true);
+        _streamPreHeaderDrops = 0;
+        return img;
       } catch (e) {
         if (cancelled()) throw ApiException('已取消生成');
         final code = e is ApiException ? e.statusCode : null;
@@ -414,13 +423,16 @@ class NovelAiApi {
         if (frames == 0 && const [400, 404, 405, 415, 422].contains(code)) {
           AppLog.instance.warn('生成', '流式接口拒绝 HTTP $code，自动降级非流式生成');
           parameters.remove('stream');
-        } else if (frames == 0 &&
-            connDropped &&
-            sw.elapsedMilliseconds < 6000) {
-          AppLog.instance.warn(
-              '生成', '流式连接中断（零帧，${sw.elapsedMilliseconds}ms），1.5s 后自动降级非流式重试一次');
+        } else if (frames == 0 && connDropped && !headersReceived) {
+          // 响应头前零帧断连（典型：排队约 30s 连接被中间层/服务端回收，
+          // 日志 30133ms）：旧版只降级 <6s 的早断，30s 断连直接报错，
+          // 用户每张都卡。此时服务端尚未回任何响应，自动降级非流式
+          // 同参数重试一次；已收到响应头说明服务端已受理，绝不重试防双扣。
+          _streamPreHeaderDrops++;
+          AppLog.instance.warn('生成',
+              '流式响应头前断连（零帧，${sw.elapsedMilliseconds}ms，连续第 $_streamPreHeaderDrops 次），3s 后自动降级非流式重试一次');
           parameters.remove('stream');
-          await Future<void>.delayed(const Duration(milliseconds: 1500));
+          await Future<void>.delayed(const Duration(seconds: 3));
           if (cancelled()) throw ApiException('已取消生成');
         } else {
           rethrow;
@@ -450,7 +462,12 @@ class NovelAiApi {
       String kind, Stopwatch sw) async {
     final client = HttpClient()
       ..connectionTimeout = const Duration(seconds: 20)
-      ..idleTimeout = const Duration(seconds: 30);
+      // idleTimeout 绝不能设 30s：日志实证流式请求恰在 30133ms 被
+      // 「Connection closed before full header」断开，与 30s 空闲上限
+      // 完全吻合（排队等响应头期间连接被判空闲回收）。生成排队可达
+      // 数十秒，空闲上限须远大于排队+生成时长，防卡死靠看门狗/空闲
+      // 响应超时，不靠连接池回收。
+      ..idleTimeout = const Duration(seconds: 300);
     _client = client;
     try {
       // 连接/发送阶段必须有界：半开连接（切网/VPN/后台冻结后）下
@@ -461,6 +478,10 @@ class NovelAiApi {
       req.headers.set('Authorization', 'Bearer $token');
       req.headers.set('Content-Type', 'application/json');
       req.headers.set('Accept', 'application/zip');
+      // 单请求连接不复用：keepalive 池里的半开坏连接（代理/VPN/服务端
+      // 静默回收后）会被下一张图复用，表现为偶尔响应头前断连、重进
+      // 客户端好一阵又复发。明确关连接，每张图全新连接。
+      req.headers.set('Connection', 'close');
       req.headers.set('User-Agent',
           'NovelAI-Client-Flutter/${AppLog.appVersion.isEmpty ? 'unknown' : AppLog.appVersion}');
       req.add(utf8.encode(jsonEncode(body)));
@@ -488,7 +509,7 @@ class NovelAiApi {
       }
       rethrow;
     } finally {
-      client.close();
+      client.close(force: true); // 强制回收 socket，不留半开连接进池
       if (identical(_client, client)) _client = null;
     }
   }
@@ -498,10 +519,16 @@ class NovelAiApi {
       Map<String, dynamic> body,
       String kind,
       Stopwatch sw,
-      void Function(Uint8List frame, int? stepIx) onFrame) async {
+      void Function(Uint8List frame, int? stepIx) onFrame,
+      {void Function()? onHeaders}) async {
     final client = HttpClient()
       ..connectionTimeout = const Duration(seconds: 20)
-      ..idleTimeout = const Duration(seconds: 30);
+      // idleTimeout 绝不能设 30s：日志实证流式请求恰在 30133ms 被
+      // 「Connection closed before full header」断开，与 30s 空闲上限
+      // 完全吻合（排队等响应头期间连接被判空闲回收）。生成排队可达
+      // 数十秒，空闲上限须远大于排队+生成时长，防卡死靠看门狗/空闲
+      // 响应超时，不靠连接池回收。
+      ..idleTimeout = const Duration(seconds: 300);
     _client = client;
     try {
       final req = await client
@@ -510,10 +537,14 @@ class NovelAiApi {
       req.headers.set('Authorization', 'Bearer $token');
       req.headers.set('Content-Type', 'application/json');
       req.headers.set('Accept', 'application/x-msgpack');
+      req.headers.set('Connection', 'close'); // 同上，不复用 keepalive 坏连接
       req.headers.set('User-Agent',
           'NovelAI-Client-Flutter/${AppLog.appVersion.isEmpty ? 'unknown' : AppLog.appVersion}');
       req.add(utf8.encode(jsonEncode(body)));
       final resp = await req.close().timeout(const Duration(seconds: 180));
+      onHeaders?.call();
+      AppLog.instance.info('生成',
+          '$kind 流式响应头到达 HTTP ${resp.statusCode} 耗时 ${sw.elapsedMilliseconds}ms');
       if (resp.statusCode != 200) {
         final bytes = await resp
             .timeout(const Duration(seconds: 30))
@@ -577,7 +608,7 @@ class NovelAiApi {
       }
       rethrow;
     } finally {
-      client.close();
+      client.close(force: true); // 强制回收 socket，不留半开连接进池
       if (identical(_client, client)) _client = null;
     }
   }
