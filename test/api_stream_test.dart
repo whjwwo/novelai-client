@@ -99,6 +99,19 @@ void main() {
       expect(main, contains('if (_batchCancel || stale()) break;'));
     });
 
+    test('用户取消不触发断连降级重试（日志 01:24 取消后又生一张）', () {
+      expect(api, contains('_genEpoch++'));
+      expect(api, contains("if (cancelled()) throw ApiException('已取消生成');"));
+    });
+
+    test('订阅并发查询合并、Toast 双删有 mounted 守卫、504 不漏 HTML', () {
+      expect(api, contains('_subInFlight'));
+      expect(api, contains('NovelAI 服务暂时不可用'));
+      expect(api, contains('HTML 错误页'));
+      final theme = File('lib/theme.dart').readAsStringSync();
+      expect(theme, contains('if (entry.mounted) entry.remove();'));
+    });
+
     test('看门狗无进展主动断开', () {
       expect(main, contains('看门狗触发'));
       expect(main, contains('const Duration(seconds: 100)'));

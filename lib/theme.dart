@@ -536,8 +536,9 @@ void showTopToast(BuildContext context, String message,
     bool isError = false}) {
   final overlay = Overlay.maybeOf(context, rootOverlay: true);
   if (overlay == null) return;
-  _topToastEntry?.remove();
+  final prev = _topToastEntry;
   _topToastEntry = null;
+  if (prev != null && prev.mounted) prev.remove();
   late OverlayEntry entry;
   entry = OverlayEntry(
     builder: (context) => _TopToast(
@@ -547,8 +548,10 @@ void showTopToast(BuildContext context, String message,
       onAction: onAction,
       isError: isError,
       onDone: () {
+        // 新 Toast 已顶掉本条时 entry 已不在 Overlay 里，
+        // 再 remove 会抛 Null check（日志实证 theme.dart 双删）。
         if (_topToastEntry == entry) _topToastEntry = null;
-        entry.remove();
+        if (entry.mounted) entry.remove();
       },
     ),
   );

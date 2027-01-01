@@ -144,13 +144,33 @@ class NovelAiApi {
   // 只跟踪生成请求的 client：订阅查询用独立 client，
   // 避免取消生成误杀订阅查询、或订阅查询覆盖生成 client。
   HttpClient? _client;
+  // 取消代次：cancel() 关连接会让流式请求以 HttpException 结束，
+  // 与真断连无法区分；靠代次识别「用户取消」，绝不触发断连降级重试
+  // （日志实证：取消后 0.9s 零帧断连被当真断连，自动非流式又生了一张）。
+  int _genEpoch = 0;
+  final Map<String, Future<Subscription>> _subInFlight = {};
 
   void cancel() {
+    _genEpoch++;
     _client?.close(force: true);
     _client = null;
   }
 
-  Future<Subscription> subscription(String token) async {
+  Future<Subscription> subscription(String token) {
+    // 同账号同站点并发查询合并为一个请求（生成完成/取消/开面板常同秒触发，
+    // 日志里多次双查；慢网时还各自等 30s 超时）。
+    final key = '${ApiSite.base}|$token';
+    final running = _subInFlight[key];
+    if (running != null) return running;
+    late final Future<Subscription> fut;
+    fut = _subscriptionOnce(token).whenComplete(() {
+      if (identical(_subInFlight[key], fut)) _subInFlight.remove(key);
+    });
+    _subInFlight[key] = fut;
+    return fut;
+  }
+
+  Future<Subscription> _subscriptionOnce(String token) async {
     final client = HttpClient()
       ..connectionTimeout = const Duration(seconds: 15)
       ..idleTimeout = const Duration(seconds: 15);
@@ -160,14 +180,14 @@ class NovelAiApi {
     try {
       final req = await client
           .getUrl(ApiSite.uri('/user/subscription'))
-          .timeout(const Duration(seconds: 20));
+          .timeout(const Duration(seconds: 15));
       req.headers.set('Authorization', 'Bearer $token');
       req.headers.set('Accept', 'application/json');
       req.headers.set('User-Agent',
           'NovelAI-Client-Flutter/${AppLog.appVersion.isEmpty ? 'unknown' : AppLog.appVersion}');
-      final resp = await req.close().timeout(const Duration(seconds: 30));
+      final resp = await req.close().timeout(const Duration(seconds: 15));
       final body = await resp
-          .timeout(const Duration(seconds: 20))
+          .timeout(const Duration(seconds: 10))
           .transform(utf8.decoder)
           .join();
       if (resp.statusCode != 200) {
@@ -367,6 +387,8 @@ class NovelAiApi {
         '开始 $kind 站点=${ApiSite.label} model=$model ${width}x$height steps=$steps cfg=$scale seed=$seed');
     AppLog.instance.breadcrumb('发起$kind ${width}x$height $steps步 seed=$seed');
     final sw = Stopwatch()..start();
+    final epoch = _genEpoch;
+    bool cancelled() => epoch != _genEpoch;
     if (streamPreview) {
       // 流式生成：POST /ai/generate-image-stream，parameters.stream='msgpack'。
       // 社区 SDK 实证帧格式：4 字节大端长度 + msgpack map
@@ -382,6 +404,7 @@ class NovelAiApi {
           onStreamFrame?.call(frame, stepIx);
         });
       } catch (e) {
+        if (cancelled()) throw ApiException('已取消生成');
         final code = e is ApiException ? e.statusCode : null;
         // 断连降级：零帧到达且失败很早（<6s，服务端尚未开始出图）时
         // 自动降级非流式重试一次防丢图；已收到帧或耗时较长说明服务端
@@ -398,12 +421,29 @@ class NovelAiApi {
               '生成', '流式连接中断（零帧，${sw.elapsedMilliseconds}ms），1.5s 后自动降级非流式重试一次');
           parameters.remove('stream');
           await Future<void>.delayed(const Duration(milliseconds: 1500));
+          if (cancelled()) throw ApiException('已取消生成');
         } else {
           rethrow;
         }
       }
     }
+    if (cancelled()) throw ApiException('已取消生成');
     return _postZip(token, body, kind, sw);
+  }
+
+  static String _detailForLog(String detail) {
+    final t = detail.trimLeft();
+    if (t.startsWith('<')) return '(HTML 错误页 ${detail.length} 字节，已省略)';
+    return detail.length > 200 ? detail.substring(0, 200) : detail;
+  }
+
+  static String _httpGenMessage(int code, String detail) {
+    if (code == 502 || code == 503 || code == 504) {
+      return 'NovelAI 服务暂时不可用（HTTP $code），稍后重试；重试前先看 Anlas 有没有扣，避免重复扣费';
+    }
+    final t = detail.trimLeft();
+    if (t.startsWith('<') || t.isEmpty) return '生成失败 HTTP $code';
+    return '生成失败 HTTP $code ${detail.length > 200 ? detail.substring(0, 200) : detail}';
   }
 
   Future<Uint8List> _postZip(String token, Map<String, dynamic> body,
@@ -434,9 +474,8 @@ class NovelAiApi {
       if (resp.statusCode != 200) {
         final detail = utf8.decode(bytes, allowMalformed: true);
         AppLog.instance.error('生成',
-            '$kind 失败 HTTP ${resp.statusCode} 耗时 ${sw.elapsedMilliseconds}ms ${detail.length > 200 ? detail.substring(0, 200) : detail}');
-        throw ApiException(
-            '生成失败 HTTP ${resp.statusCode} ${detail.length > 200 ? detail.substring(0, 200) : detail}',
+            '$kind 失败 HTTP ${resp.statusCode} 耗时 ${sw.elapsedMilliseconds}ms ${_detailForLog(detail)}');
+        throw ApiException(_httpGenMessage(resp.statusCode, detail),
             statusCode: resp.statusCode);
       }
       AppLog.instance.info('生成',
@@ -482,8 +521,8 @@ class NovelAiApi {
             .then((b) => b.takeBytes());
         final detail = utf8.decode(bytes, allowMalformed: true);
         AppLog.instance.error('生成',
-            '$kind 流式失败 HTTP ${resp.statusCode} 耗时 ${sw.elapsedMilliseconds}ms ${detail.length > 200 ? detail.substring(0, 200) : detail}');
-        throw ApiException('生成失败 HTTP ${resp.statusCode}',
+            '$kind 流式失败 HTTP ${resp.statusCode} 耗时 ${sw.elapsedMilliseconds}ms ${_detailForLog(detail)}');
+        throw ApiException(_httpGenMessage(resp.statusCode, detail),
             statusCode: resp.statusCode);
       }
       final frames = GenFrameBuffer();
