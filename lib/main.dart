@@ -244,6 +244,12 @@ class GenImage {
   int steps; // 生成步数（详情参数行）
   double cfg; // 生成 CFG
   String title; // 作品名（导入元数据/生成时写入，可空）
+  String? _searchHay;
+  /// 画廊搜索 haystack 缓存：4931 张逐键全量 toLowerCase 是搜索卡顿源。
+  /// 提示词生成后不再改，拼一次常驻（单张约提示词大小，可接受）。
+  String get searchHay => _searchHay ??=
+      '$prompt\n$uc\n$charPrompt\n$title\n$modelLabel\n$kind\n$seed'
+          .toLowerCase();
   GenImage({
     required this.path,
     required this.prompt,
@@ -1005,7 +1011,11 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
   int _galleryCacheRev = -1;
   final GlobalKey _galleryKey = GlobalKey();
   final ValueNotifier<int> _galleryRev = ValueNotifier(0);
-  void _bumpGallery() => _galleryRev.value++;
+  void _bumpGallery() {
+    _galleryRev.value++;
+    // 新图缩略图后台预生成，进画廊直接命中，不等滚动时现生成
+    if (_images.isNotEmpty) ThumbCache.instance.request(_images.last.path);
+  }
   Widget? _explorePageCache;
   String? _lastTestedArtist;
   Map<String, int>? _testedCache;
@@ -1915,7 +1925,14 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
           streamPreview: _settings.streamPreview,
           onStreamFrame: (frame, stepIx) {
             _genTimer?.cancel(); // 有真实帧后步数以帧为准
+            final prevFrame = _streamFrameN.value;
             _streamFrameN.value = frame;
+            // 流式中间帧每帧都是新 MemoryImage，不逐帧驱逐会在图片缓存里
+            // 累积到 160MB 上限挤掉画廊/主页解码图，生图久了越用越卡
+            if (prevFrame != null && !identical(prevFrame, frame)) {
+              PaintingBinding.instance.imageCache
+                  .evict(MemoryImage(prevFrame));
+            }
             if (stepIx != null) {
               _genStep = (stepIx + 1).clamp(0, _steps);
             } else if (_genStep < _steps - 1) {

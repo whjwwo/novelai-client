@@ -124,6 +124,7 @@ class MainActivity : FlutterActivity() {
                     else -> result.notImplemented()
                 }
             }
+        registerThumbChannel(flutterEngine)
         registerBackgroundChannel(flutterEngine)
         registerUpdateChannel(flutterEngine)
         // 启动默认开启高刷新率；Dart 设置加载后会按用户开关再校准一次。
@@ -432,6 +433,65 @@ class MainActivity : FlutterActivity() {
 
     /** 按所选格式转码到缓存临时文件；format 为空或与原格式相同则原样返回。
      *  转码只重编码像素，不携带任何元数据（超分擦除效果保持）。 */
+    /**
+     * 画廊缩略图通道（v0.10.1-beta.3）：原生采样解码+缩放+JPEG 编码。
+     * Dart 侧 PNG 缩略图单张数百 KB，五千张远超缓存上限导致反复
+     * 清理重生、画廊永远在解码原图；JPEG 单张约 50–90KB。
+     */
+    private fun registerThumbChannel(flutterEngine: FlutterEngine) {
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "novelai_client/thumb")
+            .setMethodCallHandler { call, result ->
+                when (call.method) {
+                    "makeThumb" -> {
+                        val src = call.argument<String>("src") ?: ""
+                        val dst = call.argument<String>("dst") ?: ""
+                        val width = call.argument<Int>("width") ?: 540
+                        val quality = call.argument<Int>("quality") ?: 80
+                        Thread {
+                            val ok = try {
+                                makeThumb(src, dst, width, quality)
+                            } catch (e: Exception) {
+                                false
+                            }
+                            runOnUiThread { result.success(ok) }
+                        }.start()
+                    }
+                    else -> result.notImplemented()
+                }
+            }
+    }
+
+    private fun makeThumb(src: String, dst: String, targetWidth: Int, quality: Int): Boolean {
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeFile(src, bounds)
+        if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return false
+        var sample = 1
+        while (bounds.outWidth / (sample * 2) >= targetWidth) sample *= 2
+        val opts = BitmapFactory.Options().apply { inSampleSize = sample }
+        val decoded = BitmapFactory.decodeFile(src, opts) ?: return false
+        val scaled = if (decoded.width > targetWidth) {
+            val h = (decoded.height.toLong() * targetWidth / decoded.width)
+                .toInt().coerceAtLeast(1)
+            Bitmap.createScaledBitmap(decoded, targetWidth, h, true)
+        } else {
+            decoded
+        }
+        val outFile = File(dst)
+        outFile.parentFile?.mkdirs()
+        val tmp = File("$dst.tmp")
+        val ok = tmp.outputStream().use { os ->
+            scaled.compress(Bitmap.CompressFormat.JPEG, quality.coerceIn(50, 95), os)
+        }
+        if (scaled !== decoded) scaled.recycle()
+        decoded.recycle()
+        if (!ok) {
+            tmp.delete()
+            return false
+        }
+        if (outFile.exists()) outFile.delete()
+        return tmp.renameTo(outFile)
+    }
+
     private fun convertIfNeeded(path: String, format: String?, quality: Int): String {
         if (format.isNullOrEmpty()) return path
         val lower = path.lowercase()

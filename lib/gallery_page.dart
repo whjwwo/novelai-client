@@ -55,8 +55,19 @@ class _GalleryPageState extends State<GalleryPage> {
   bool get _headerCollapsed => _headerCollapsedN.value;
   set _headerCollapsed(bool v) => _headerCollapsedN.value = v;
   double _lastOffset = 0;
-  // 分页渲染：进页只构建首屏附近卡片，滚近底部再扩，避免全量解码长帧
-  int _renderCount = 36;
+  // 窗口化渲染（v0.10.1-beta.3）：旧实现 SingleChildScrollView+Column
+  // 把已渲染卡片全留在树里只增不减，4931 张滑深了几千个卡片/图层
+  // 常驻、每次扩页整表重建布局，越滑越卡直至加载不出。现在按
+  // aspect 预计算瀑布流坐标，只构建视口上下各 1400px 内的卡片，
+  // 其余用等高占位撑总高，滚动位置与总高不变、卡片数恒定约几十。
+  double _winOffset = 0;
+  // 当前窗口内可见原图路径（缩略图就绪时判断要不要刷新、修剪卡片 key）
+  final Set<String> _visiblePaths = {};
+  // 布局缓存：过滤列表实例+列数+宽度不变就不重算坐标/日期分组
+  List<GenImage>? _layoutList;
+  int _layoutCols = 0;
+  double _layoutWidth = 0;
+  List<_GallerySection> _layoutSections = const [];
   List<GenImage>? _filteredCache;
   String _filteredKey = '';
   int _lastImageCount = -1;
@@ -84,7 +95,7 @@ class _GalleryPageState extends State<GalleryPage> {
   int get _srCount => widget.images.where((e) => e.kind == '超分').length;
   // 画师分页：画师测试期间收藏的画师作品（提示词含 artist: 且已收藏）
   bool _isArtistWork(GenImage e) =>
-      e.favorite && e.prompt.toLowerCase().contains('artist:');
+      e.favorite && e.searchHay.contains('artist:');
   int get _artistCount => widget.images.where(_isArtistWork).length;
 
   static const _sortLabels = {
@@ -99,6 +110,9 @@ class _GalleryPageState extends State<GalleryPage> {
     super.initState();
     _lastImageCount = widget.images.length;
     _scroll.addListener(_onScroll);
+    ThumbCache.instance.readyNotifier.addListener(_onThumbReady);
+    // 重复/高频词后台算（isolate），不堵进画廊首帧
+    WidgetsBinding.instance.addPostFrameCallback((_) => _ensureMeta());
     _searchFocus.addListener(() {
       if (_searchFocus.hasFocus && _headerCollapsed) {
         _headerCollapsed = false;
@@ -119,10 +133,9 @@ class _GalleryPageState extends State<GalleryPage> {
         _scrollFractionN.value = f;
       }
     }
-    // 滚近底部扩一页渲染（提前 1200px 预扩，滚动不露白）
-    if (pos.maxScrollExtent - offset < 1200 &&
-        _renderCount < _filtered.length) {
-      setState(() => _renderCount += 36);
+    // 窗口跟随滚动：偏移跨过 500px 才重建窗口，避免逐帧 setState
+    if ((offset - _winOffset).abs() > 500) {
+      setState(() => _winOffset = offset);
     }
     final delta = offset - _lastOffset;
     _lastOffset = offset;
@@ -144,7 +157,7 @@ class _GalleryPageState extends State<GalleryPage> {
       _filteredKey = '';
       // 有新图进来：回到顶部让最新图可见，渲染页数重置
       if (_lastImageCount >= 0 && widget.images.length > _lastImageCount) {
-        _renderCount = 36;
+        _winOffset = 0;
         if (_scroll.hasClients) _scroll.jumpTo(0);
         _headerCollapsed = false;
       }
@@ -152,8 +165,24 @@ class _GalleryPageState extends State<GalleryPage> {
     _lastImageCount = widget.images.length;
   }
 
+  void _onThumbReady() {
+    final ready = ThumbCache.instance.lastReadyOriginal;
+    if (ready != null && _visiblePaths.contains(ready) && mounted) {
+      setState(() {});
+    }
+  }
+
+  /// 筛选/分页/搜索变化后回到顶部（窗口随 offset 走，不回顶会停在深处）
+  void _resetScroll() {
+    _winOffset = 0;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (_scroll.hasClients && _scroll.offset != 0) _scroll.jumpTo(0);
+    });
+  }
+
   @override
   void dispose() {
+    ThumbCache.instance.readyNotifier.removeListener(_onThumbReady);
     _scroll.dispose();
     _searchFocus.dispose();
     _searchCtl.dispose();
@@ -180,16 +209,8 @@ class _GalleryPageState extends State<GalleryPage> {
     var list = _tabBase;
     if (_query.isNotEmpty) {
       final q = _query.toLowerCase();
-      list = list
-          .where((e) =>
-              e.prompt.toLowerCase().contains(q) ||
-              e.uc.toLowerCase().contains(q) ||
-              e.charPrompt.toLowerCase().contains(q) ||
-              e.title.toLowerCase().contains(q) ||
-              e.modelLabel.toLowerCase().contains(q) ||
-              e.kind.contains(_query) ||
-              '${e.seed}'.contains(_query))
-          .toList();
+      // haystack 每图只拼一次并缓存：4931 张逐键全量 toLowerCase 是搜索卡顿源
+      list = list.where((e) => e.searchHay.contains(q)).toList();
     }
     if (_modelFilter != '全部模型') {
       list = list.where((e) => e.model == _modelFilter).toList();
@@ -222,44 +243,37 @@ class _GalleryPageState extends State<GalleryPage> {
     return list;
   }
 
-  /// 重复识别（seed+尺寸+正面提示词相同，保留最新一张，其余标重复）
-  /// 与高频标签词，同一缓存周期一起算。
+  /// 重复识别与高频标签：4931 张全量拆提示词在主线程要几十上百毫秒，
+  /// 改到 isolate 后台算，算完 setState 补徽章/计数；结果按
+  /// revision+张数+末图缓存，同一周期只算一次。
+  bool _metaRunning = false;
   void _ensureMeta() {
     final key =
         '${widget.revision}|${widget.images.length}|${widget.images.isEmpty ? '' : widget.images.last.path}';
-    if (_metaCacheKey == key) return;
-    _metaCacheKey = key;
-    final groups = <String, List<GenImage>>{};
-    for (final e in widget.images) {
-      if (e.seed == 0 || e.prompt.trim().isEmpty) continue;
-      final k =
-          '${e.seed}|${e.width}x${e.height}|${e.prompt.trim().toLowerCase()}';
-      groups.putIfAbsent(k, () => []).add(e);
-    }
-    final dups = <String>{};
-    for (final g in groups.values) {
-      if (g.length < 2) continue;
-      final sorted = [...g]..sort((a, b) => b.createdAt.compareTo(a.createdAt));
-      for (final e in sorted.skip(1)) {
-        dups.add(e.path);
+    if (_metaCacheKey == key || _metaRunning) return;
+    _metaRunning = true;
+    final rows = <(String, int, int, int, String, int)>[
+      for (final e in widget.images)
+        (e.path, e.seed, e.width, e.height, e.prompt, e.createdAt)
+    ];
+    compute(_computeGalleryMeta, rows).then((r) {
+      _metaRunning = false;
+      // 算期间图片又变了：丢弃旧结果，下一帧按新 key 重算
+      final nowKey =
+          '${widget.revision}|${widget.images.length}|${widget.images.isEmpty ? '' : widget.images.last.path}';
+      if (nowKey != key) {
+        _ensureMeta();
+        return;
       }
-    }
-    _duplicatePaths = dups;
-    // 高频标签：拆正面提示词，剥权重外壳，排除 artist: 与过短词
-    final freq = <String, int>{};
-    final weightRe = RegExp(r'^-?\d+(?:\.\d+)?::');
-    for (final e in widget.images) {
-      for (final raw in e.prompt.split(',')) {
-        var t = raw.trim().replaceFirst(weightRe, '');
-        if (t.endsWith('::')) t = t.substring(0, t.length - 2).trim();
-        t = t.toLowerCase();
-        if (t.length < 3 || t.startsWith('artist:')) continue;
-        freq[t] = (freq[t] ?? 0) + 1;
-      }
-    }
-    final entries = freq.entries.where((e) => e.value >= 3).toList()
-      ..sort((a, b) => b.value.compareTo(a.value));
-    _hotTags = entries.take(6).map((e) => e.key).toList();
+      _metaCacheKey = key;
+      _duplicatePaths = r.$1;
+      _hotTags = r.$2;
+      _filteredCache = null;
+      _filteredKey = '';
+      if (mounted) setState(() {});
+    }).catchError((_) {
+      _metaRunning = false;
+    });
   }
 
   String _dateLabel(int ms) {
@@ -283,8 +297,8 @@ class _GalleryPageState extends State<GalleryPage> {
       _ratioFilter = '全部比例';
       _sort = 'new';
       _dupOnly = false;
-      _renderCount = 36;
     });
+    _resetScroll();
   }
 
   void _saveSearchHistory(String q) {
@@ -309,111 +323,148 @@ class _GalleryPageState extends State<GalleryPage> {
     _searchCtl.text = v;
     _searchCtl.selection =
         TextSelection.collapsed(offset: _searchCtl.text.length);
-    setState(() {
-      _query = v.trim();
-      _renderCount = 36;
-    });
+    setState(() => _query = v.trim());
+    _resetScroll();
     _saveSearchHistory(v);
   }
 
   void _cycleColumns() {
     final next = _columns >= 4 ? 2 : _columns + 1;
-    setState(() {
-      _columns = next;
-      if (_renderCount < 36 * next ~/ 2) _renderCount = 36 * next ~/ 2;
-    });
+    setState(() => _columns = next);
     SettingsStore.instance.update((s) => s.galleryColumns = next);
     showTopToast(context, '画廊 $_columns 列');
   }
 
   // ---------- 瀑布流（日期分组 + 列数 + 快速滚动） ----------
 
-  Widget _galleryBody(List<GenImage> list) {
-    _ensureMeta();
-    final shown =
-        list.length > _renderCount ? list.sublist(0, _renderCount) : list;
-    final indexOf = <GenImage, int>{
-      for (var i = 0; i < list.length; i++) list[i]: i
-    };
-    // 日期分组只在按时间排序时成立；收藏/尺寸排序保持单组不打散
-    final grouped = _sort == 'new' || _sort == 'old';
-    final sections = <(String?, List<GenImage>)>[];
-    if (grouped) {
-      for (final img in shown) {
-        final label = _dateLabel(img.createdAt);
-        if (sections.isEmpty || sections.last.$1 != label) {
-          sections.add((label, [img]));
-        } else {
-          sections.last.$2.add(img);
-        }
-      }
-    } else {
-      sections.add((null, shown));
-    }
-    // 分组头计数用全量（非已渲染段），滑到哪都知道那天共几张
-    final sectionTotals = <String, int>{};
-    if (grouped) {
-      for (final img in list) {
-        final label = _dateLabel(img.createdAt);
-        sectionTotals[label] = (sectionTotals[label] ?? 0) + 1;
-      }
-    }
-    return Stack(children: [
-      SingleChildScrollView(
-        controller: _scroll,
-        physics: const AlwaysScrollableScrollPhysics(),
-        padding: const EdgeInsets.fromLTRB(16, 4, 16, 22),
-        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          for (final (label, imgs) in sections) ...[
-            if (label != null)
-              Padding(
-                padding: const EdgeInsets.fromLTRB(2, 12, 2, 8),
-                child: Row(children: [
-                  Text(label,
-                      style: TextStyle(
-                          fontSize: 15,
-                          fontWeight: FontWeight.w700,
-                          color: kInk)),
-                  const SizedBox(width: 6),
-                  Text('${sectionTotals[label] ?? imgs.length} 张',
-                      style: TextStyle(fontSize: 12.5, color: kGray)),
-                ]),
-              ),
-            _masonry(imgs, indexOf),
-          ],
-        ]),
-      ),
-      if (list.length > 24) _quickScrollbar(list),
-    ]);
-  }
-
-  Widget _masonry(List<GenImage> imgs, Map<GenImage, int> indexOf) {
-    final cols = List.generate(_columns, (_) => <(GenImage, int)>[]);
-    final heights = List.filled(_columns, 0.0);
-    for (final img in imgs) {
-      final aspect = img.height == 0 ? 0.75 : img.width / img.height;
-      var best = 0;
-      for (var i = 1; i < _columns; i++) {
-        if (heights[i] < heights[best]) best = i;
-      }
-      cols[best].add((img, indexOf[img] ?? 0));
-      heights[best] += 1 / aspect.clamp(0.45, 1.8);
+  /// 预计算瀑布流坐标：日期分组、每列卡片 y/高、分组总高。
+  /// 与旧 _masonry 完全相同的分配算法（最短列优先），只是先算坐标
+  /// 再按窗口挑卡片构建，视觉布局不变。
+  void _ensureLayout(List<GenImage> list, double width) {
+    if (identical(_layoutList, list) &&
+        _layoutCols == _columns &&
+        (_layoutWidth - width).abs() < 0.5) {
+      return;
     }
     final gap = _columns == 2 ? 10.0 : 8.0;
-    return Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-      for (var i = 0; i < _columns; i++) ...[
-        if (i > 0) SizedBox(width: gap),
-        Expanded(
-          child: Column(children: [
-            for (final (img, idx) in cols[i])
-              Padding(
-                padding: EdgeInsets.only(bottom: gap),
-                child: RepaintBoundary(child: _galleryCard(img, idx)),
-              ),
+    final colW = (width - 32 - gap * (_columns - 1)) / _columns;
+    final grouped = _sort == 'new' || _sort == 'old';
+    // 先分组（保留全量序号给 Hero/详情定位）
+    final raw = <(String?, List<(GenImage, int)>)>[];
+    for (var i = 0; i < list.length; i++) {
+      final img = list[i];
+      final label = grouped ? _dateLabel(img.createdAt) : null;
+      if (raw.isEmpty || raw.last.$1 != label) {
+        raw.add((label, [(img, i)]));
+      } else {
+        raw.last.$2.add((img, i));
+      }
+    }
+    final sections = <_GallerySection>[];
+    var y = 4.0; // SingleChildScrollView 上 padding
+    for (final (label, imgs) in raw) {
+      final headerH = label == null ? 0.0 : 40.0;
+      final cols = List.generate(_columns, (_) => <_GalleryEntry>[]);
+      final heights = List.filled(_columns, 0.0);
+      for (final (img, idx) in imgs) {
+        final aspect =
+            (img.height == 0 ? 0.75 : img.width / img.height).clamp(0.45, 1.8);
+        var best = 0;
+        for (var i = 1; i < _columns; i++) {
+          if (heights[i] < heights[best]) best = i;
+        }
+        final h = colW / aspect;
+        cols[best].add(_GalleryEntry(img, idx, heights[best], h));
+        heights[best] += h + gap;
+      }
+      final bodyH = heights.reduce((a, b) => a > b ? a : b);
+      sections.add(_GallerySection(
+          label, imgs.length, y, headerH, bodyH, cols, gap));
+      y += headerH + bodyH;
+    }
+    _layoutList = list;
+    _layoutCols = _columns;
+    _layoutWidth = width;
+    _layoutSections = sections;
+  }
+
+  Widget _galleryBody(List<GenImage> list) {
+    return LayoutBuilder(builder: (context, cons) {
+      _ensureLayout(list, cons.maxWidth);
+      final winTop = _winOffset - 1400;
+      final winBottom = _winOffset + cons.maxHeight + 1400;
+      final visible = <String>{};
+      final children = <Widget>[];
+      for (final sec in _layoutSections) {
+        final secBottom = sec.y + sec.headerH + sec.bodyH;
+        if (secBottom < winTop || sec.y > winBottom) {
+          children.add(SizedBox(height: sec.headerH + sec.bodyH));
+          continue;
+        }
+        if (sec.label != null) {
+          // 高度与布局预计算的 headerH=40 严格一致，否则窗口进出时跳动
+          children.add(SizedBox(
+            height: 40,
+            child: Padding(
+            padding: const EdgeInsets.fromLTRB(2, 12, 2, 8),
+            child: Row(children: [
+              Text(sec.label!,
+                  style: TextStyle(
+                      fontSize: 15, fontWeight: FontWeight.w700, color: kInk)),
+              const SizedBox(width: 6),
+              Text('${sec.total} 张',
+                  style: TextStyle(fontSize: 12.5, color: kGray)),
+            ]),
+            ),
+          ));
+        }
+        children.add(SizedBox(
+          height: sec.bodyH,
+          child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            for (var c = 0; c < _columns; c++) ...[
+              if (c > 0) SizedBox(width: sec.gap),
+              Expanded(child: _columnWindow(sec, c, winTop, winBottom, visible)),
+            ],
           ]),
+        ));
+      }
+      _visiblePaths
+        ..clear()
+        ..addAll(visible);
+      // 卡片 key 只留当前窗口的，旧实现只增不减是长会话内存增长源之一
+      _cardKeys.removeWhere((path, _) => !visible.contains(path));
+      return Stack(children: [
+        SingleChildScrollView(
+          controller: _scroll,
+          physics: const AlwaysScrollableScrollPhysics(),
+          padding: const EdgeInsets.fromLTRB(16, 4, 16, 22),
+          child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start, children: children),
         ),
-      ],
-    ]);
+        if (list.length > 24) _quickScrollbar(list),
+      ]);
+    });
+  }
+
+  /// 单列窗口：窗口外卡片用等高占位，只构建窗口内的卡片。
+  Widget _columnWindow(_GallerySection sec, int col, double winTop,
+      double winBottom, Set<String> visible) {
+    final entries = sec.cols[col];
+    final bodyY = sec.y + sec.headerH;
+    final children = <Widget>[];
+    var cursor = 0.0;
+    for (final e in entries) {
+      final top = bodyY + e.y;
+      if (top + e.h < winTop || top > winBottom) continue;
+      if (e.y > cursor) children.add(SizedBox(height: e.y - cursor));
+      visible.add(e.img.path);
+      children.add(Padding(
+        padding: EdgeInsets.only(bottom: sec.gap),
+        child: RepaintBoundary(child: _galleryCard(e.img, e.index)),
+      ));
+      cursor = e.y + e.h + sec.gap;
+    }
+    return Column(children: children);
   }
 
   /// 右侧快速滚动条：拖动按比例跳，气泡显示落点日期。
@@ -431,9 +482,9 @@ class _GalleryPageState extends State<GalleryPage> {
           setState(() {
             _scrubbing = true;
             _scrubLabel = _dateLabel(list[idx].createdAt);
-            final need = (f * list.length).ceil() + 72;
-            if (_renderCount < need) {
-              _renderCount = need.clamp(0, list.length);
+            // 窗口直接对准落点，jump 后首帧就有卡片不露白
+            if (_scroll.hasClients) {
+              _winOffset = f * _scroll.position.maxScrollExtent;
             }
           });
           WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -801,10 +852,8 @@ class _GalleryPageState extends State<GalleryPage> {
       ),
     );
     if (picked != null && mounted) {
-      setState(() {
-        onPick(picked);
-        _renderCount = 36;
-      });
+      setState(() => onPick(picked));
+      _resetScroll();
     }
   }
 
@@ -1181,10 +1230,10 @@ class _GalleryPageState extends State<GalleryPage> {
                     if (widget.artistTestMode) (3, '画师 $_artistCount'),
                   ],
                   selected: _tab,
-                  onChanged: (v) => setState(() {
-                    _tab = v;
-                    _renderCount = 36;
-                  }),
+                  onChanged: (v) {
+                    setState(() => _tab = v);
+                    _resetScroll();
+                  },
                 ),
               ),
               ValueListenableBuilder<bool>(
@@ -1238,11 +1287,13 @@ class _GalleryPageState extends State<GalleryPage> {
                                     tooltip: '清除搜索',
                                     icon: Icon(Icons.cancel,
                                         size: 18, color: kGray),
-                                    onPressed: () => setState(() {
-                                      _query = '';
-                                      _searchCtl.clear();
-                                      _renderCount = 36;
-                                    }),
+                                    onPressed: () {
+                                      setState(() {
+                                        _query = '';
+                                        _searchCtl.clear();
+                                      });
+                                      _resetScroll();
+                                    },
                                   ),
                             filled: true,
                             fillColor: AppColors.fill,
@@ -1256,10 +1307,10 @@ class _GalleryPageState extends State<GalleryPage> {
                             ),
                             isDense: true,
                           ),
-                          onChanged: (v) => setState(() {
-                            _query = v.trim();
-                            _renderCount = 36;
-                          }),
+                          onChanged: (v) {
+                            setState(() => _query = v.trim());
+                            _resetScroll();
+                          },
                           onSubmitted: _saveSearchHistory,
                         ),
                       ),
@@ -1421,4 +1472,61 @@ class _GalleryPageState extends State<GalleryPage> {
       ),
     );
   }
+}
+
+
+/// 窗口化瀑布流的预计算坐标（v0.10.1-beta.3）。
+class _GalleryEntry {
+  final GenImage img;
+  final int index;
+  final double y; // 分组 body 内 y
+  final double h;
+  const _GalleryEntry(this.img, this.index, this.y, this.h);
+}
+
+class _GallerySection {
+  final String? label;
+  final int total;
+  final double y; // 滚动内容坐标中的分组起点
+  final double headerH;
+  final double bodyH;
+  final List<List<_GalleryEntry>> cols;
+  final double gap;
+  const _GallerySection(this.label, this.total, this.y, this.headerH,
+      this.bodyH, this.cols, this.gap);
+}
+
+/// 重复识别（seed+尺寸+正面提示词相同，保留最新一张，其余标重复）
+/// 与高频标签词，在 isolate 里算。输入行：
+/// (path, seed, width, height, prompt, createdAt)。
+(Set<String>, List<String>) _computeGalleryMeta(
+    List<(String, int, int, int, String, int)> rows) {
+  final groups = <String, List<(String, int)>>{};
+  for (final (path, seed, w, h, prompt, createdAt) in rows) {
+    if (seed == 0 || prompt.trim().isEmpty) continue;
+    final k = '$seed|${w}x$h|${prompt.trim().toLowerCase()}';
+    groups.putIfAbsent(k, () => []).add((path, createdAt));
+  }
+  final dups = <String>{};
+  for (final g in groups.values) {
+    if (g.length < 2) continue;
+    final sorted = [...g]..sort((a, b) => b.$2.compareTo(a.$2));
+    for (final e in sorted.skip(1)) {
+      dups.add(e.$1);
+    }
+  }
+  final freq = <String, int>{};
+  final weightRe = RegExp(r'^-?\d+(?:\.\d+)?::');
+  for (final (_, _, _, _, prompt, _) in rows) {
+    for (final raw in prompt.split(',')) {
+      var t = raw.trim().replaceFirst(weightRe, '');
+      if (t.endsWith('::')) t = t.substring(0, t.length - 2).trim();
+      t = t.toLowerCase();
+      if (t.length < 3 || t.startsWith('artist:')) continue;
+      freq[t] = (freq[t] ?? 0) + 1;
+    }
+  }
+  final entries = freq.entries.where((e) => e.value >= 3).toList()
+    ..sort((a, b) => b.value.compareTo(a.value));
+  return (dups, entries.take(6).map((e) => e.key).toList());
 }
