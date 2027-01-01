@@ -111,8 +111,8 @@ class _GalleryPageState extends State<GalleryPage> {
     _lastImageCount = widget.images.length;
     _scroll.addListener(_onScroll);
     ThumbCache.instance.readyNotifier.addListener(_onThumbReady);
-    // 重复/高频词后台算（isolate），不堵进画廊首帧
-    WidgetsBinding.instance.addPostFrameCallback((_) => _ensureMeta());
+    // 重复/高频词：小图库同步算（徽章首帧就在），大图库 isolate 后台算
+    _ensureMeta();
     _searchFocus.addListener(() {
       if (_searchFocus.hasFocus && _headerCollapsed) {
         _headerCollapsed = false;
@@ -251,11 +251,18 @@ class _GalleryPageState extends State<GalleryPage> {
     final key =
         '${widget.revision}|${widget.images.length}|${widget.images.isEmpty ? '' : widget.images.last.path}';
     if (_metaCacheKey == key || _metaRunning) return;
-    _metaRunning = true;
     final rows = <(String, int, int, int, String, int)>[
       for (final e in widget.images)
         (e.path, e.seed, e.width, e.height, e.prompt, e.createdAt)
     ];
+    if (rows.length < 300) {
+      final r = _computeGalleryMeta(rows);
+      _metaCacheKey = key;
+      _duplicatePaths = r.$1;
+      _hotTags = r.$2;
+      return;
+    }
+    _metaRunning = true;
     compute(_computeGalleryMeta, rows).then((r) {
       _metaRunning = false;
       // 算期间图片又变了：丢弃旧结果，下一帧按新 key 重算
