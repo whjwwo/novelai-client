@@ -11,6 +11,8 @@ class ImageDetailPage extends StatefulWidget {
   final List<GenImage> images;
   final int initialIndex;
   final VoidCallback onChanged;
+  // 收藏小变更专用：防抖合并落盘（审计 P1-4），为空回退 onChanged
+  final VoidCallback? onFavoriteChanged;
   final void Function(GenImage img) onReuse;
   final void Function(GenImage img) onRegenerate;
   final void Function(GenImage img) onImg2Img;
@@ -22,6 +24,7 @@ class ImageDetailPage extends StatefulWidget {
     required this.images,
     required this.initialIndex,
     required this.onChanged,
+    this.onFavoriteChanged,
     required this.onReuse,
     required this.onRegenerate,
     required this.onImg2Img,
@@ -651,7 +654,7 @@ class _ImageDetailPageState extends State<ImageDetailPage> {
             _action(im.favorite ? Icons.favorite : Icons.favorite_border,
                 im.favorite ? '已收藏' : '收藏', () {
               setState(() => im.favorite = !im.favorite);
-              widget.onChanged();
+              (widget.onFavoriteChanged ?? widget.onChanged)();
             }, active: im.favorite),
             _action(Icons.edit_outlined, '复用',
                 im.kind == '超分' ? null : () => widget.onReuse(im),
@@ -781,7 +784,13 @@ class _ImageDetailPageState extends State<ImageDetailPage> {
                                 _fullscreen ? 0 : AppRadius.float),
                             child: Image.file(File(e.path),
                                 fit: BoxFit.cover,
-                                cacheWidth: 1200,
+                                // 解码宽按显示宽×DPR（审计 P1-9）：
+                                // 固定 1200 在 390pt@3x 已超显示所需，
+                                // 大图挤出画廊缩略图缓存
+                                cacheWidth:
+                                    (w * MediaQuery.devicePixelRatioOf(context))
+                                        .round()
+                                        .clamp(720, 1200),
                                 gaplessPlayback: true,
                                 errorBuilder: (c, err, s) => Container(
                                       color: AppColors.fillSolid,

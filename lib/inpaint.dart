@@ -3,8 +3,10 @@ import 'dart:math';
 import 'dart:typed_data';
 import 'dart:ui' as ui;
 
+import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:flutter/material.dart';
 
+import 'gen_logic.dart';
 import 'theme.dart';
 
 // 与 main.dart 顶部常量同值，但用下划线私有命名，避免 import 后冲突。
@@ -14,10 +16,11 @@ Color get _gray => AppColors.ink2; // getter：随深浅色板切换，不快照
 Color get _bg => AppColors.bg; // getter：随深浅色板切换，不快照
 Color get _card => AppColors.fillSolid; // getter：随深浅色板切换，不快照
 Color get _orange => AppColors.orange; // getter：随深浅色板切换，不快照
-/// [prompt] 为输入框当前文本。回调完成或抛错后页面恢复按钮状态；
+/// [prompt] 为输入框当前文本，[width]/[height] 为原图与蒙版统一的
+/// 发送尺寸（审计 P1-2）。回调完成或抛错后页面恢复按钮状态；
 /// 是否关闭页面由调用方决定。
 typedef InpaintGenerateCallback = Future<void> Function(
-    Uint8List maskPng, String prompt);
+    Uint8List maskPng, String prompt, int width, int height);
 
 /// 一笔蒙版笔画。坐标全部归一化，与显示尺寸/导出尺寸解耦：
 /// - [points]：原图归一化坐标（x、y 各 0~1）；
@@ -113,6 +116,12 @@ class InpaintPage extends StatefulWidget {
   final bool hasPreciseRefs;
   final InpaintGenerateCallback onGenerate;
 
+  /// 生成中取消（审计 P1-2）：走主页 api 代次取消，不再锁死页面。
+  final VoidCallback? onCancel;
+
+  /// 与主页共用的重试冷却倒计时（秒），>0 时生成按钮禁用。
+  final ValueListenable<int>? cooldownListenable;
+
   const InpaintPage({
     super.key,
     required this.imagePath,
@@ -121,6 +130,8 @@ class InpaintPage extends StatefulWidget {
     required this.isV5,
     required this.hasPreciseRefs,
     required this.onGenerate,
+    this.onCancel,
+    this.cooldownListenable,
   });
 
   @override
@@ -283,14 +294,13 @@ class _InpaintPageState extends State<InpaintPage> {
     });
   }
 
-  /// 按原图尺寸（长边上限 1536 等比缩放）导出黑底白蒙版 PNG。
-  Future<Uint8List> _exportMaskPng() async {
+  /// 按统一发送尺寸导出黑底白蒙版 PNG（审计 P1-2）：与原图缩放
+  /// 副本同尺寸（像素≤110万、长边≤1536、64 倍数），不再两套口径。
+  Future<(Uint8List, int, int)> _exportMaskPng() async {
     final natural = _imageSize;
     if (natural == null) throw StateError('图片尚未加载');
-    final longSide = max(natural.width, natural.height);
-    final scale = longSide > 1536 ? 1536 / longSide : 1.0;
-    final w = max(1, (natural.width * scale).round());
-    final h = max(1, (natural.height * scale).round());
+    final (w, h) =
+        inpaintTargetSize(natural.width.round(), natural.height.round());
     final size = Size(w.toDouble(), h.toDouble());
 
     final recorder = ui.PictureRecorder();
@@ -303,22 +313,40 @@ class _InpaintPageState extends State<InpaintPage> {
     final data = await image.toByteData(format: ui.ImageByteFormat.png);
     image.dispose();
     if (data == null) throw StateError('蒙版导出失败');
-    return data.buffer.asUint8List();
+    return (data.buffer.asUint8List(), w, h);
   }
+
+  bool _cancelRequested = false;
 
   Future<void> _generate() async {
     if (_generating || !_hasMask || _imageSize == null) return;
-    setState(() => _generating = true);
+    setState(() {
+      _generating = true;
+      _cancelRequested = false;
+    });
     try {
-      final maskPng = await _exportMaskPng();
-      await widget.onGenerate(maskPng, _promptController.text.trim());
+      final (maskPng, w, h) = await _exportMaskPng();
+      await widget.onGenerate(maskPng, _promptController.text.trim(), w, h);
     } catch (e) {
       if (mounted) {
-        showErrorToast(context, '生成失败：$e', next: '检查网络与额度后重试');
+        // 失败文案由主页组装（扣费说明+冷却），页面原样呈现，
+        // 不再只弹通用「生成失败」立刻可重发（审计 P1-2）。
+        final msg = '$e'.replaceFirst('Exception: ', '');
+        if (_cancelRequested || msg.contains('已取消')) {
+          showErrorToast(context, '已取消局部重绘', next: '原图保留，可重新涂抹生成');
+        } else {
+          showErrorToast(context, msg, next: '先看账户余额再决定是否重试');
+        }
       }
     } finally {
       if (mounted) setState(() => _generating = false);
     }
+  }
+
+  void _cancel() {
+    if (!_generating || _cancelRequested) return;
+    setState(() => _cancelRequested = true);
+    widget.onCancel?.call();
   }
 
   @override
@@ -585,39 +613,56 @@ class _InpaintPageState extends State<InpaintPage> {
               SizedBox(
                 width: 168,
                 height: 50,
-                child: FilledButton(
-                  onPressed: canGenerate ? _generate : null,
-                  style: FilledButton.styleFrom(
-                    backgroundColor: _blue,
-                    disabledBackgroundColor: _gray.withOpacity(0.35),
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(AppRadius.lg),
-                    ),
-                  ),
-                  child: _generating
-                      ? const Row(
+                child: _generating
+                    ? FilledButton(
+                        // 生成中可取消（审计 P1-2），不再锁死等超时。
+                        onPressed: _cancelRequested ? null : _cancel,
+                        style: FilledButton.styleFrom(
+                          backgroundColor: _orange,
+                          disabledBackgroundColor: _gray.withOpacity(0.35),
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(AppRadius.lg),
+                          ),
+                        ),
+                        child: Row(
                           mainAxisSize: MainAxisSize.min,
                           children: [
-                            SizedBox(
+                            const SizedBox(
                               width: 16,
                               height: 16,
                               child: CircularProgressIndicator(
                                   strokeWidth: 2, color: Colors.white),
                             ),
-                            SizedBox(width: 8),
-                            Text('生成中…',
-                                style: TextStyle(
+                            const SizedBox(width: 8),
+                            Text(_cancelRequested ? '取消中…' : '取消生成',
+                                style: const TextStyle(
                                     fontSize: 16,
                                     fontWeight: FontWeight.w600,
                                     color: Colors.white)),
                           ],
-                        )
-                      : const Text('生成',
-                          style: TextStyle(
-                              fontSize: 16,
-                              fontWeight: FontWeight.w600,
-                              color: Colors.white)),
-                ),
+                        ),
+                      )
+                    : ValueListenableBuilder<int>(
+                        valueListenable: widget.cooldownListenable ??
+                            const _ZeroCooldown(),
+                        builder: (context, cool, _) => FilledButton(
+                          onPressed:
+                              (canGenerate && cool <= 0) ? _generate : null,
+                          style: FilledButton.styleFrom(
+                            backgroundColor: _blue,
+                            disabledBackgroundColor: _gray.withOpacity(0.35),
+                            shape: RoundedRectangleBorder(
+                              borderRadius:
+                                  BorderRadius.circular(AppRadius.lg),
+                            ),
+                          ),
+                          child: Text(cool > 0 ? '冷却 ${cool}s' : '生成',
+                              style: const TextStyle(
+                                  fontSize: 16,
+                                  fontWeight: FontWeight.w600,
+                                  color: Colors.white)),
+                        ),
+                      ),
               ),
             ],
           ),
@@ -713,4 +758,16 @@ class _InpaintPageState extends State<InpaintPage> {
       ),
     );
   }
+}
+
+
+/// 无冷却源时的常零 listenable（页面独立使用时按钮不受冷却影响）。
+class _ZeroCooldown implements ValueListenable<int> {
+  const _ZeroCooldown();
+  @override
+  int get value => 0;
+  @override
+  void addListener(VoidCallback listener) {}
+  @override
+  void removeListener(VoidCallback listener) {}
 }
