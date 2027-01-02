@@ -1,4 +1,5 @@
-# NovelAI 客户端构建 workflow（docs 副本；实际 .github/workflows/build-novelai.yml 内容与本文件保持一致）
+# NovelAI 客户端构建 workflow（唯一一份；docs/build-workflow.yml 只是指针）
+# 签名固定 + analyze/test 真门禁 + 版本/签名断言，任一不符 fail。
 # 第三阶段：仓库新增 android-overlay/ 镜像 build_app 结构，脚手架后覆盖注入
 # RealSR 原生层 Kotlin 通道；二进制（jniLibs/*.so + assets 模型）不直接进仓库，
 # 以 native-blobs/ 的 xz+base64 分块存放，CI 里用 tools/decode_native_blobs.py 还原。
@@ -7,139 +8,154 @@ name: Build NovelAI Client APK
 on:
   push:
     branches: [novelai-client-build, main]
+    tags: ['v*']
   workflow_dispatch:
+permissions:
+  contents: read
 jobs:
   build:
-    runs-on: ubuntu-latest
-    env:
-      ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
-      ANDROID_KEY_ALIAS: novelai-client
+    runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
-      - uses: subosito/flutter-action@v2
+      - uses: actions/checkout@v4.2.2
+      - uses: subosito/flutter-action@v2.18.0
         with:
+          flutter-version: '3.50.3'
           channel: stable
           cache: true
+      - name: Tag 与 pubspec 版本断言（tag 触发时）
+        if: github.ref_type == 'tag'
+        run: |
+          V=$(grep -m1 '^version:' pubspec.yaml | sed 's/version: *//;s/+.*//')
+          echo "tag=${GITHUB_REF_NAME} pubspec=$V"
+          [ "$GITHUB_REF_NAME" = "v$V" ] || { echo "::error::tag $GITHUB_REF_NAME 与 pubspec 版本 v$V 不一致，停止构建"; exit 1; }
+      - name: 记录版本号（artifact 命名）
+        id: ver
+        run: |
+          echo "version=$(grep -m1 '^version:' pubspec.yaml | sed 's/version: *//;s/+.*//')" >> "$GITHUB_OUTPUT"
       - name: Scaffold Android app and inject source + android-overlay
         run: |
           flutter create --platforms=android --org com.xie --project-name novelai_client build_app
           cp pubspec.yaml build_app/pubspec.yaml
+          test -f pubspec.lock || { echo '::error::仓库缺 pubspec.lock'; exit 1; }
+          cp pubspec.lock build_app/pubspec.lock
+          test -f analysis_options.yaml || { echo '::error::仓库缺 analysis_options.yaml'; exit 1; }
+          cp analysis_options.yaml build_app/analysis_options.yaml
           rm -rf build_app/lib
           cp -r lib build_app/lib
           rm -rf build_app/test
           cp -r test build_app/test
           cp -r android-overlay/android/. build_app/android/
-          mkdir -p build_app/assets build_app/android/app/src/main/jniLibs/arm64-v8a
+          mkdir -p build_app/assets/realsr/models-Real-ESRGAN-anime build_app/assets/realsr/models-Real-ESRGANv3-anime build_app/assets/realsr/models-RealeSR-general-v3 build_app/assets/mascot build_app/android/app/src/main/jniLibs/arm64-v8a
           if [ -d android-overlay/assets ]; then cp -r android-overlay/assets/. build_app/assets/; fi
-          echo '--- overlay 注入结果 ---'
           ls -l build_app/android/app/src/main/kotlin/com/xie/novelai_client/
-          ls -l build_app/android/app/src/main/jniLibs/arm64-v8a/ || true
-          ls -l build_app/assets/ || true
-          grep -n "applicationId\|minSdk\|targetSdk" build_app/android/app/build.gradle.kts || true
-          grep -rn "realsr" build_app/android/app/src/main/AndroidManifest.xml || true
       - name: Restore native binaries from native-blobs
         run: |
           python3 tools/decode_native_blobs.py build_app
-          echo '--- 还原结果 ---'
-          ls -lh build_app/android/app/src/main/jniLibs/arm64-v8a/ || true
-          ls -lh build_app/assets/ || true
-          du -sh build_app/android/app/src/main/jniLibs build_app/assets || true
-      - name: Restore signing keystore (openssl enc -d signing/keystore.enc)
+          find build_app/android/app/src/main/jniLibs build_app/assets -type f -exec ls -l {} + | sort -k9
+      - name: Restore release signing keystore
+        env:
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
         run: |
-          echo '--- keystore.enc 头部 ---'
-          head -c 64 signing/keystore.enc | od -An -tx1
-          ls -l signing/keystore.enc
+          mkdir -p build_app/android/app
           base64 -d signing/keystore.enc | openssl enc -d -aes-256-cbc -pbkdf2 -iter 200000 -out build_app/android/app/release.keystore -pass env:ANDROID_KEYSTORE_PASSWORD
-          ls -l build_app/android/app/release.keystore
-          head -c 16 build_app/android/app/release.keystore | od -An -tx1
-          keytool -list -keystore build_app/android/app/release.keystore -storepass "$ANDROID_KEYSTORE_PASSWORD" -alias novelai-client | head -20
-      - name: Patch AndroidManifest / Gradle / pubspec (label, INTERNET, extractNativeLibs, useLegacyPackaging, signing, assets)
+          test -s build_app/android/app/release.keystore
+      - name: Patch AndroidManifest / Gradle / pubspec
         run: |
           python3 - <<'PY'
-          import re, pathlib
-          m = pathlib.Path('build_app/android/app/src/main/AndroidManifest.xml')
-          s = m.read_text()
-          print('--- patch 前 AndroidManifest.xml ---')
-          print(s)
+          import pathlib, re, sys
+          p = pathlib.Path('build_app/android/app/src/main/AndroidManifest.xml')
+          s = p.read_text()
           if 'android.permission.INTERNET' not in s:
               s = s.replace('<application', '<uses-permission android:name="android.permission.INTERNET"/>\n    <application', 1)
-          s = re.sub(r'\s*android:extractNativeLibs\s*=\s*"[^"]*"', '', s)
-          if 'android:label' not in s:
-              s = s.replace('<application', '<application android:label="NovelAI Client"', 1)
-          m.write_text(s)
-          print('--- patch 后 AndroidManifest.xml ---')
-          print(m.read_text())
-          assert 'android.permission.INTERNET' in m.read_text(), 'INTERNET permission missing after patch'
-          assert 'extractNativeLibs' not in m.read_text(), 'extractNativeLibs still present after patch'
-          g = pathlib.Path('build_app/android/app/build.gradle.kts')
-          t = g.read_text()
-          print('--- patch 前 build.gradle.kts ---')
-          print(t)
-          if 'useLegacyPackaging' not in t:
-              t = t.replace('    buildTypes {', '    packaging {\n        jniLibs {\n            useLegacyPackaging = true\n        }\n    }\n    buildTypes {', 1)
-          t = re.sub(r'minSdk\s*=\s*flutter\.minSdkVersion', 'minSdk = 26', t)
-          if 'create("release")' not in t:
-              signing = (
-                  '    signingConfigs {\n'
-                  '        create("release") {\n'
-                  '            storeFile = file("release.keystore")\n'
-                  '            storePassword = System.getenv("ANDROID_KEYSTORE_PASSWORD")\n'
-                  '            keyAlias = System.getenv("ANDROID_KEY_ALIAS") ?: "novelai-client"\n'
-                  '            keyPassword = System.getenv("ANDROID_KEYSTORE_PASSWORD")\n'
-                  '        }\n'
-                  '    }\n'
-              )
-              t = t.replace('    buildTypes {', signing + '    buildTypes {', 1)
-          t = t.replace('signingConfig = signingConfigs.getByName("debug")', 'signingConfig = signingConfigs.getByName("release")')
-          g.write_text(t)
-          print('--- patch 后 build.gradle.kts ---')
-          print(g.read_text())
-          assert 'useLegacyPackaging = true' in g.read_text(), 'useLegacyPackaging missing after patch'
-          assert 'create("release")' in g.read_text(), 'create(release) missing after patch'
-          assert 'keyAlias' in g.read_text() and 'novelai-client' in g.read_text()
-          assert 'getByName("release")' in g.read_text()
-          p = pathlib.Path('build_app/pubspec.yaml')
-          u = p.read_text()
-          if 'assets:' not in u:
-              u = u.replace('flutter:\n', 'flutter:\n  assets:\n    - assets/\n', 1)
-          p.write_text(u)
-          print('--- pubspec flutter 段 ---')
-          print('\n'.join([l for l in p.read_text().splitlines() if 'flutter' in l or 'assets' in l or 'uses-material' in l]))
+          if 'android.permission.ACCESS_NETWORK_STATE' not in s:
+              s = s.replace('<application', '<uses-permission android:name="android.permission.ACCESS_NETWORK_STATE"/>\n    <application', 1)
+          s = s.replace('android:label="novelai_client"', 'android:label="NovelAI 客户端"')
+          s = re.sub(r'\s*android:extractNativeLibs="(?:true|false)"', '', s)
+          p.write_text(s)
+          asset_entries = ['assets/realsr/','assets/mascot/','assets/realsr/models-Real-ESRGAN-anime/','assets/realsr/models-Real-ESRGANv3-anime/','assets/realsr/models-RealeSR-general-v3/']
+          pub = pathlib.Path('build_app/pubspec.yaml')
+          text = pub.read_text()
+          if 'assets/realsr/' not in text:
+              block = '  assets:\n' + ''.join(f'    - {e}\n' for e in asset_entries)
+              if re.search(r'(?m)^flutter:\s*$', text):
+                  text = re.sub(r'(?m)^(flutter:\s*)$', r'\1\n' + block.rstrip('\n'), text, count=1)
+              else:
+                  text = text.rstrip('\n') + '\n\nflutter:\n' + block
+              pub.write_text(text)
+          kts = pathlib.Path('build_app/android/app/build.gradle.kts')
+          groovy = pathlib.Path('build_app/android/app/build.gradle')
+          gradle = kts if kts.exists() else groovy
+          g = gradle.read_text()
+          is_kts = gradle.suffix == '.kts'
+          if 'useLegacyPackaging' not in g:
+              packaging = ('    packaging {\n        jniLibs {\n' + ('            useLegacyPackaging = true\n' if is_kts else '            useLegacyPackaging true\n') + '        }\n    }\n')
+              g, n = re.subn(r'(?m)^(android\s*\{\s*)$', r'\1\n' + packaging.rstrip('\n'), g, count=1)
+              if n == 0: sys.exit('no android block')
+          if 'abiFilters' not in g:
+              ndk = ('        ndk {\n' + ('            abiFilters += listOf("arm64-v8a")\n' if is_kts else "            abiFilters 'arm64-v8a'\n") + '        }\n')
+              g, n = re.subn(r'(?m)^(\s*defaultConfig\s*\{\s*)$', r'\1\n' + ndk.rstrip('\n'), g, count=1)
+              if n == 0: sys.exit('no defaultConfig')
+          if 'create("release")' not in g and 'keyAlias' not in g:
+              if is_kts:
+                  signing = ('    signingConfigs {\n        create("release") {\n            storeFile = file("release.keystore")\n            storePassword = System.getenv("ANDROID_KEYSTORE_PASSWORD")\n            keyAlias = "novelai-client"\n            keyPassword = System.getenv("ANDROID_KEYSTORE_PASSWORD")\n        }\n    }\n')
+              else:
+                  signing = ('    signingConfigs {\n        release {\n            storeFile file("release.keystore")\n            storePassword System.getenv("ANDROID_KEYSTORE_PASSWORD")\n            keyAlias "novelai-client"\n            keyPassword System.getenv("ANDROID_KEYSTORE_PASSWORD")\n        }\n    }\n')
+              g, n = re.subn(r'(?m)^(android\s*\{\s*)$', r'\1\n' + signing.rstrip('\n'), g, count=1)
+              if n == 0: sys.exit('no android block signing')
+          g = g.replace('signingConfig = signingConfigs.getByName("debug")', 'signingConfig = signingConfigs.getByName("release")')
+          g = g.replace('signingConfig signingConfigs.debug', 'signingConfig signingConfigs.release')
+          if 'getByName("release")' not in g and 'signingConfigs.release' not in g: sys.exit('signing not switched')
+          if 'keyAlias' not in g or 'novelai-client' not in g: sys.exit('signing block missing')
+          gradle.write_text(g)
           PY
-      - name: Generate launcher icons
-        continue-on-error: true
+      - name: Verify manifest permissions
+        run: |
+          grep -q 'android.permission.INTERNET' build_app/android/app/src/main/AndroidManifest.xml || { echo '::error::缺 INTERNET'; exit 1; }
+          grep -q 'android.permission.ACCESS_NETWORK_STATE' build_app/android/app/src/main/AndroidManifest.xml || { echo '::error::缺 ACCESS_NETWORK_STATE'; exit 1; }
+      - name: Version check + Analyze + Test (CI 门禁)
         working-directory: build_app
         run: |
           flutter pub get
-          dart run flutter_launcher_icons
-          ls -l android/app/src/main/res/mipmap-xxxhdpi/ || true
-      - name: Analyze and test
-        working-directory: build_app
-        run: |
           python3 ../tools/check_version.py
-          flutter analyze --no-fatal-infos
+          flutter analyze --fatal-infos
           flutter test
-          
-      - name: Build release APK
+      - name: Build APK
         working-directory: build_app
-        run: V=$(awk '/^version:/ {print $2}' pubspec.yaml | cut -d+ -f1) && echo "APP_VERSION=$V" && flutter build apk --release -v --dart-define=APP_VERSION=$V
-      - name: Verify APK (signature, INTERNET permission, native libs)
+        env:
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
         run: |
-          APK=$(find build_app/build/app/outputs -name '*.apk' | head -1)
-          echo "APK=$APK"
-          ls -lh "$APK"
-          BT=$(ls -d $ANDROID_HOME/build-tools/*/ | sort -V | tail -1)
-          echo "build-tools=$BT"
-          ${BT}apksigner verify --print-certs "$APK" | head -20
-          echo '--- permissions ---'
-          ${BT}aapt2 dump permissions "$APK" | tee /tmp/permissions.txt
-          grep -q 'android.permission.INTERNET' /tmp/permissions.txt || { echo 'ERROR: INTERNET permission missing in APK'; exit 1; }
-          echo 'INTERNET permission OK'
-          echo '--- native libs / assets in APK ---'
-          unzip -l "$APK" | grep -E 'lib/|assets/' | head -40
-      - name: Upload APK artifact
-        uses: actions/upload-artifact@v4
+          V=$(grep -m1 '^version:' pubspec.yaml | sed 's/version: *//;s/+.*//')
+          flutter build apk --release --target-platform android-arm64 --dart-define=APP_VERSION=$V
+      - name: Verify APK permissions
+        run: |
+          AAPT2=$(ls "$ANDROID_HOME"/build-tools/*/aapt2 | sort -V | tail -1)
+          "$AAPT2" dump permissions build_app/build/app/outputs/flutter-apk/app-release.apk | tee /tmp/perms.txt
+          grep -q 'android.permission.INTERNET' /tmp/perms.txt || { echo '::error::APK 缺 INTERNET'; exit 1; }
+      - name: Verify APK version + signing (断言)
+        run: |
+          APK=build_app/build/app/outputs/flutter-apk/app-release.apk
+          AAPT2=$(ls "$ANDROID_HOME"/build-tools/*/aapt2 | sort -V | tail -1)
+          APKSIGNER=$(ls "$ANDROID_HOME"/build-tools/*/apksigner | sort -V | tail -1)
+          PUB=$(grep -m1 '^version:' pubspec.yaml | sed 's/version: *//')
+          PUB_NAME=${PUB%%+*}
+          PUB_CODE=${PUB##*+}
+          BADGING=$("$AAPT2" dump badging "$APK" | head -1)
+          echo "$BADGING" | grep -q "versionName='$PUB_NAME'" || { echo "::error::versionName 不一致"; exit 1; }
+          echo "$BADGING" | grep -q "versionCode='$PUB_CODE'" || { echo "::error::versionCode 不一致"; exit 1; }
+          "$APKSIGNER" verify --print-certs "$APK" | tee /tmp/certs.txt
+          if grep -qi 'Android Debug' /tmp/certs.txt; then echo '::error::debug 签名'; exit 1; fi
+          grep -q 'SHA-256 digest' /tmp/certs.txt || { echo '::error::无签名指纹'; exit 1; }
+      - name: Verify APK arm64-only + sha256
+        run: |
+          APK=build_app/build/app/outputs/flutter-apk/app-release.apk
+          unzip -l "$APK" | grep -E 'lib/[^/]+/' | awk '{print $4}' | cut -d/ -f2 | sort -u | tee /tmp/abis.txt
+          grep -qx 'arm64-v8a' /tmp/abis.txt || { echo '::error::缺 arm64-v8a'; exit 1; }
+          if grep -qv '^arm64-v8a$' /tmp/abis.txt; then echo '::error::含非 arm64 ABI'; exit 1; fi
+          (cd "$(dirname "$APK")" && sha256sum app-release.apk > app-release.apk.sha256 && cat app-release.apk.sha256)
+      - uses: actions/upload-artifact@v4.6.0
         with:
-          name: novelai-client-release-apk
-          path: build_app/build/app/outputs/flutter-apk/*.apk
+          name: NovelAI-Client-v${{ steps.ver.outputs.version }}-apk
+          path: |
+            build_app/build/app/outputs/flutter-apk/app-release.apk
+            build_app/build/app/outputs/flutter-apk/app-release.apk.sha256
           if-no-files-found: error
