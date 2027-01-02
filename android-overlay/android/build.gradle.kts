@@ -25,9 +25,14 @@ subprojects {
     val newSubprojectBuildDir: Directory = newBuildDir.dir(project.name)
     project.layout.buildDirectory.value(newSubprojectBuildDir)
 }
-subprojects {
-    project.evaluationDependsOn(":app")
-}
+// 注意：此处故意不写 Flutter 模板默认的
+// subprojects { project.evaluationDependsOn(":app") }。
+// 它让每个插件子项目在评估前先强制评估 :app，:app 在根脚本执行完
+// 下方 plugins.withId excludes 注册之前就被评估，excludes 注册太晚、
+// 打包期不生效（CI run192 arm64-only 仍含非 arm64 .so）。
+// 删掉后 :app 按自然顺序评估，withId 回调在 AGP 应用时即时触发。
+// 上方 subprojects buildDir 重定向不受影响：subprojects{} 动作由
+// Gradle 在每个子项目评估前执行，与 evaluationDependsOn 无关。
 
 // 禁用全部子项目的 lintVital* 任务（Analyze/Report/Release），
 // 避免 lint 引擎崩溃阻断 assembleRelease。
