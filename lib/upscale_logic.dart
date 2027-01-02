@@ -1,6 +1,41 @@
 /// 超分纯逻辑（可单测）：尺寸上限、格式校验、进度归一化、耗时预估。
 library;
 
+/// 超分整体超时（审计 P1-7）：原生卡死时不能无限拖住整批生成，
+/// 超时取消自己持有的任务并报错，原图保留。
+const Duration kUpscaleTimeout = Duration(minutes: 20);
+
+/// 超分统一任务锁（审计 P1-7）：手动与自动超分共用一把，
+/// 后到者拿不到锁直接明示跳过/提示，不再撞原生 BUSY 误报失败；
+/// 取消只认自己持有的令牌，绝不误杀对方正在跑的任务。
+class UpscaleTaskLock {
+  UpscaleTaskLock._();
+  static final UpscaleTaskLock instance = UpscaleTaskLock._();
+
+  int _nextToken = 0;
+  int? _token;
+  String? _owner;
+
+  bool get busy => _token != null;
+  String? get owner => _owner;
+
+  /// 抢锁成功返回令牌，忙碌返回 null（[owner] 为当前持有者名）。
+  int? acquire(String owner) {
+    if (_token != null) return null;
+    _owner = owner;
+    return _token = ++_nextToken;
+  }
+
+  bool isOwner(int? token) => token != null && token == _token;
+
+  /// 只释放自己的令牌；别人的/已释放的令牌调用无副作用。
+  void release(int? token) {
+    if (!isOwner(token)) return;
+    _token = null;
+    _owner = null;
+  }
+}
+
 /// 输出像素上限（约 5000 万）：832×1216 x4 ≈ 1618 万，留足余量；
 /// 再超分已超分图 / 导入大图 x4 会在此被拦，避免 OOM 与磁盘爆。
 const int kMaxUpscaleOutputPixels = 50000000;

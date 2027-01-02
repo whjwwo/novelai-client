@@ -6,12 +6,13 @@ import 'package:flutter/services.dart';
 import 'package:path_provider/path_provider.dart';
 
 import 'app_log.dart';
+import 'update_logic.dart';
 
 /// 当前版本，单源：CI 构建时从 pubspec.yaml / git tag 注入
 /// `--dart-define=APP_VERSION=x.y.z[-beta.N]`，本地与未注入构建用下面的默认值。
 /// 改版本只改 pubspec.yaml 并同步这里的 defaultValue，不要在别处再写死版本号。
 const String kAppVersion =
-    String.fromEnvironment('APP_VERSION', defaultValue: '0.10.1-beta.7');
+    String.fromEnvironment('APP_VERSION', defaultValue: '0.10.1-beta.8');
 
 class ReleaseInfo {
   final String tag; // v0.8.52
@@ -23,7 +24,7 @@ class ReleaseInfo {
   final bool prerelease;
 
   /// GitHub asset 的 digest 字段，形如 `sha256:<64 位十六进制>`。
-  /// 老 Release 可能没有该字段，为 null 时跳过哈希校验（仅按大小复用）。
+  /// 审计 P1-11：强制校验，无可用 digest 的 Release 一律拒绝下载/安装。
   final String? apkDigest;
   const ReleaseInfo({
     required this.tag,
@@ -163,20 +164,26 @@ class UpdateChecker {
         AppLog.instance.warn('更新', '新版 $tag APK 附件尚未上传，稍后重试');
         return UpdateCheckResult(UpdateCheckStatus.noApkYet, remoteTag: tag);
       }
+      final info = ReleaseInfo(
+        tag: tag,
+        version: version,
+        notes: ((json['body'] ?? '') as String).trim(),
+        apkUrl: (apk['browser_download_url'] ?? '') as String,
+        apkName: (apk['name'] ?? 'app-release-$tag.apk') as String,
+        apkSize: (apk['size'] as num?)?.toInt() ?? 0,
+        prerelease: json['prerelease'] == true,
+        apkDigest: (apk['digest'] as String?)?.trim().isNotEmpty == true
+            ? (apk['digest'] as String).trim()
+            : null,
+      );
+      // 审计 P1-11：digest/host/文件名/大小任一不合规，整条更新拒绝。
+      final invalid = validateReleaseInfo(info);
+      if (invalid != null) {
+        AppLog.instance.warn('更新', '新版 $tag 附件校验不通过（$invalid），拒绝更新');
+        return UpdateCheckResult(UpdateCheckStatus.failed, remoteTag: tag);
+      }
       return UpdateCheckResult(UpdateCheckStatus.updateAvailable,
-          remoteTag: tag,
-          info: ReleaseInfo(
-            tag: tag,
-            version: version,
-            notes: ((json['body'] ?? '') as String).trim(),
-            apkUrl: (apk['browser_download_url'] ?? '') as String,
-            apkName: (apk['name'] ?? 'app-release-$tag.apk') as String,
-            apkSize: (apk['size'] as num?)?.toInt() ?? 0,
-            prerelease: json['prerelease'] == true,
-            apkDigest: (apk['digest'] as String?)?.trim().isNotEmpty == true
-                ? (apk['digest'] as String).trim()
-                : null,
-          ));
+          remoteTag: tag, info: info);
     } catch (e) {
       AppLog.instance.warn('更新', '检查异常：$e');
       return const UpdateCheckResult(UpdateCheckStatus.failed);
@@ -185,12 +192,14 @@ class UpdateChecker {
     }
   }
 
-  /// 从 apkDigest（`sha256:<hex>`）取出期望哈希；无字段/格式不对返回 null。
-  static String? _expectedSha256(ReleaseInfo info) {
-    final digest = info.apkDigest?.trim().toLowerCase();
-    if (digest == null || !digest.startsWith('sha256:')) return null;
-    final hex = digest.substring('sha256:'.length);
-    return RegExp(r'^[0-9a-f]{64}$').hasMatch(hex) ? hex : null;
+  /// 附件合规校验（审计 P1-11，单测入口）：合规返回 null，
+  /// 否则返回拒绝原因。强制 digest + host 白名单 + 安全文件名 + 大小可信。
+  static String? validateReleaseInfo(ReleaseInfo info) {
+    if (expectedSha256(info.apkDigest) == null) return '缺少 SHA-256 digest';
+    if (!isAllowedApkUrl(info.apkUrl)) return '下载地址 host 不在白名单';
+    if (!isSafeApkName(info.apkName)) return '附件文件名不安全';
+    if (!isPlausibleApkSize(info.apkSize)) return '附件大小异常';
+    return null;
   }
 
   /// 流式计算文件 SHA-256（不整包读进内存，APK 几十 MB 也没压力）。
@@ -198,13 +207,13 @@ class UpdateChecker {
       (await sha256.bind(file.openRead()).first).toString();
 
   /// 校验文件哈希与 Release digest 是否一致。
-  /// 无可用 digest 时返回 true（老 Release 无法校验，只靠大小判断）；
+  /// 审计 P1-11：无可用 digest 直接判不匹配（强制校验，不跳过）；
   /// 不匹配返回 false，由调用方删文件并决定抛错还是重下。
   static Future<bool> _digestMatches(File file, ReleaseInfo info) async {
-    final expected = _expectedSha256(info);
+    final expected = expectedSha256(info.apkDigest);
     if (expected == null) {
-      AppLog.instance.warn('更新', '${info.apkName} 无 SHA-256 digest，跳过哈希校验');
-      return true;
+      AppLog.instance.warn('更新', '${info.apkName} 无 SHA-256 digest，拒绝使用');
+      return false;
     }
     final actual = await _sha256OfFile(file);
     if (actual == expected) {
@@ -223,6 +232,11 @@ class UpdateChecker {
     ReleaseInfo info, {
     void Function(double progress)? onProgress,
   }) async {
+    // 下载入口再验一遍（防调用方绕过 check 直接构造 ReleaseInfo）。
+    final invalid = validateReleaseInfo(info);
+    if (invalid != null) {
+      throw StateError('更新附件校验不通过（$invalid），已拒绝下载');
+    }
     final base = await getExternalStorageDirectory() ??
         await getApplicationDocumentsDirectory();
     final dir = Directory('${base.path}/updates');
@@ -247,15 +261,36 @@ class UpdateChecker {
       if (resp.statusCode != 200) {
         throw HttpException('下载失败 HTTP ${resp.statusCode}');
       }
+      // 大小上限（审计 P1-11）：声明大小与 apkSize 不符、或流式接收
+      // 超过上限，立即中止删文件，防填盘/被替换成大文件。
+      final cap = downloadByteCap(info.apkSize);
+      if (resp.contentLength > cap) {
+        throw StateError('APK 大小异常（声明 ${resp.contentLength} 字节，'
+            '上限 $cap），已拒绝下载');
+      }
       final total = resp.contentLength > 0 ? resp.contentLength : info.apkSize;
       final sink = file.openWrite();
       var received = 0;
-      await for (final chunk in resp) {
-        sink.add(chunk);
-        received += chunk.length;
-        if (total > 0) onProgress?.call(received / total);
+      try {
+        await for (final chunk in resp) {
+          received += chunk.length;
+          if (received > cap) {
+            throw StateError('APK 下载超过大小上限 $cap 字节，已中止');
+          }
+          sink.add(chunk);
+          if (total > 0) onProgress?.call(received / total);
+        }
+      } catch (_) {
+        await sink.close().catchError((_) {});
+        await file.delete().catchError((_) => file);
+        rethrow;
       }
       await sink.close();
+      if (received != info.apkSize) {
+        await file.delete().catchError((_) => file);
+        throw StateError('APK 大小不符（收到 $received 字节，'
+            '应为 ${info.apkSize}），已删除，请重新下载');
+      }
       AppLog.instance.info('更新', 'APK 下载完成 ${info.apkName} $received 字节');
       if (!await _digestMatches(file, info)) {
         await file.delete().catchError((_) => file);

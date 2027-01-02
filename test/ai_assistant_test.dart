@@ -324,7 +324,8 @@ void main() {
       preset: preset,
       variables: vars,
     );
-    expect(out, '谢对凌霜：冷');
+    // P1-8：未知宏保留原文，不吃 NAI {{权重}} 语法
+    expect(out, '谢对凌霜：冷 {{unknown}}');
     expect(vars['mood'], '冷');
   });
 

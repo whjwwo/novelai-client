@@ -459,6 +459,18 @@ class _UpscaleSheetState extends State<UpscaleSheet> {
   static UpscaleResult? _taskResult;
   static String? _taskError;
   static int _sheetOpen = 0;
+  // 统一超分锁令牌 + 前台服务句柄（审计 P1-7/P1-8）：
+  // 与自动超分共用一把锁，取消/停止只认自己持有的。
+  static int? _taskToken;
+  static BackgroundGenHandle? _taskBgHandle;
+
+  static Future<void> _releaseTask() async {
+    UpscaleTaskLock.instance.release(_taskToken);
+    _taskToken = null;
+    final handle = _taskBgHandle;
+    _taskBgHandle = null;
+    await BackgroundGen.stop(handle);
+  }
 
   /// 主页常驻进度胶囊数据源：null=无任务。关面板后靠它显示进度。
   static final ValueNotifier<
@@ -722,7 +734,16 @@ class _UpscaleSheetState extends State<UpscaleSheet> {
   }
 
   Future<void> _run() async {
-    if (_busy || _taskActive) return;
+    if (_busy || _taskActive) {
+      showTopToast(context, '超分进行中，已忽略本次点击');
+      return;
+    }
+    // 统一锁（审计 P1-7）：自动超分在跑时明示，不撞原生 BUSY。
+    if (UpscaleTaskLock.instance.busy) {
+      showTopToast(context,
+          '${UpscaleTaskLock.instance.owner ?? '其他超分'}进行中，等它完成再手动超分');
+      return;
+    }
     final model = _model;
     final scale = _scale;
     final strip = _strip;
@@ -755,6 +776,13 @@ class _UpscaleSheetState extends State<UpscaleSheet> {
       _stage = '准备';
       _percent = -1;
     });
+    final token = UpscaleTaskLock.instance.acquire('手动超分');
+    if (token == null) {
+      showTopToast(context,
+          '${UpscaleTaskLock.instance.owner ?? '其他超分'}进行中，等它完成再手动超分');
+      return;
+    }
+    _taskToken = token;
     _taskActive = true;
     _taskInputPath = widget.inputPath;
     _taskResult = null;
@@ -764,7 +792,8 @@ class _UpscaleSheetState extends State<UpscaleSheet> {
     _startElapsed();
     // 前台服务保活：关面板/切后台超分不被系统冻结
     if (SettingsStore.instance.settings.backgroundGenerate) {
-      await BackgroundGen.start('正在超分', '${model.label} x$scale，可切到后台等待');
+      _taskBgHandle = await BackgroundGen.start(
+          '正在超分', '${model.label} x$scale，可切到后台等待');
     }
     String? modelDirPath;
     try {
@@ -798,7 +827,7 @@ class _UpscaleSheetState extends State<UpscaleSheet> {
       _taskActive = false;
       _taskError = _cancelling ? null : '模型下载失败：$e';
       _publishTask();
-      await BackgroundGen.stop();
+      await _releaseTask();
       if (mounted) {
         final wasCancelling = _cancelling;
         setState(() {
@@ -850,7 +879,14 @@ class _UpscaleSheetState extends State<UpscaleSheet> {
         customMetaEnabled: customMeta,
         customMetaPositive: customPos,
         customMetaNegative: customNeg,
-      );
+      ).timeout(kUpscaleTimeout, onTimeout: () {
+        // 整体超时只取消自己持有的任务（审计 P1-7）。
+        if (UpscaleTaskLock.instance.isOwner(token)) {
+          RealsrEngine.cancel();
+        }
+        throw TimeoutException(
+            '超分超过 ${kUpscaleTimeout.inMinutes} 分钟未完成，已终止（原图保留）');
+      });
       await _sub?.cancel();
       _elapsedTimer?.cancel();
       AppLog.instance.info('超分', '成功 ${model.label} x$scale 擦除元数据=$strip');
@@ -865,7 +901,7 @@ class _UpscaleSheetState extends State<UpscaleSheet> {
       _stage = '完成';
       _percent = 1;
       _publishTask();
-      await BackgroundGen.stop();
+      await _releaseTask();
       if (_sheetOpen == 0) {
         await BackgroundGen.notifyResult(
             '超分完成', '${model.label} x$scale，点按回到应用看图',
@@ -897,7 +933,7 @@ class _UpscaleSheetState extends State<UpscaleSheet> {
       _running = false;
       _cancelling = false;
       _publishTask();
-      await BackgroundGen.stop();
+      await _releaseTask();
       if (_sheetOpen == 0 && e.code != 'CANCELLED') {
         await BackgroundGen.notifyResult('超分失败', _taskError ?? '');
       }
@@ -923,7 +959,7 @@ class _UpscaleSheetState extends State<UpscaleSheet> {
       _running = false;
       _cancelling = false;
       _publishTask();
-      await BackgroundGen.stop();
+      await _releaseTask();
       if (_sheetOpen == 0) {
         await BackgroundGen.notifyResult('超分失败', _taskError ?? '');
       }
@@ -946,8 +982,11 @@ class _UpscaleSheetState extends State<UpscaleSheet> {
     if (mounted) setState(() {});
     if (_downloading) {
       _downloadClient?.close(force: true);
-    } else {
+    } else if (UpscaleTaskLock.instance.isOwner(_taskToken)) {
+      // 只取消自己持有的任务，自动超分在跑时绝不误杀（审计 P1-7）。
       await RealsrEngine.cancel();
+    } else if (mounted) {
+      showTopToast(context, '当前超分不是本面板的任务，未取消');
     }
   }
 

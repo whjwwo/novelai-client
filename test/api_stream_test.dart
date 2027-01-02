@@ -112,22 +112,24 @@ void main() {
       expect(theme, contains('if (entry.mounted) entry.remove();'));
     });
 
-    test('30s 响应头前断连自动降级 + 流式熔断（日志 30133ms）', () {
+    test('响应头前断连不自动重发 + 流式熔断（P0-1 防双扣）', () {
       // idleTimeout 不得再是 30s（与断连耗时吻合）
       expect(api, isNot(contains('idleTimeout = const Duration(seconds: 30)')));
       expect(api, contains('idleTimeout = const Duration(seconds: 300)'));
-      // 零帧且未收到响应头才降级，已受理不重试防双扣
-      expect(api, contains('frames == 0 && connDropped && !headersReceived'));
-      expect(api, contains('_streamPreHeaderDrops >= 2'));
+      // 断连绝不自动降级重发，只记熔断；降级只认 404/405/415
+      expect(api, contains('不自动重发防双扣'));
+      expect(api, contains('shouldDegradeStreamToZip('));
+      expect(api, contains('StreamCircuitBreaker'));
+      expect(api, contains('allowsStream(siteKey'));
       expect(api, contains('流式响应头到达'));
       expect(api, contains("'Connection', 'close'"));
       expect(api, contains('client.close(force: true)'));
     });
 
-    test('看门狗无进展主动断开', () {
+    test('看门狗按真实进展计时，阈值大于 api 超时', () {
       expect(main, contains('看门狗触发'));
-      expect(main, contains('const Duration(seconds: 150)'));
-      expect(main, contains('const Duration(seconds: 200)'));
+      expect(main, contains('const idleLimit = Duration(seconds: 210)'));
+      expect(api, contains('onProgress?.call()'));
     });
   });
 }
