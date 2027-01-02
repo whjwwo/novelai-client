@@ -1,6 +1,13 @@
 .dart_tool/
 .packages
 build/
+build_app/
+build-*/
+release-*/
+*.apk
+*.aab
+*.zip
+*.log
 *.iml
 .idea/
 local.properties
@@ -9,3 +16,8 @@ local.properties
 key.properties
 .env
 *.token
+# 本地大产物/二进制不入仓（二进制走 *-blobs 分块，见 docs/realsr-native.md）
+android-overlay/assets/
+android-overlay/android/app/src/main/jniLibs/
+assets/mascot/
+docs/mascot.jpg

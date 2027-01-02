@@ -1,0 +1,27 @@
+# 审计附录4 P1-5：自带 analysis_options 入仓，本地与 CI 同口径，
+# 不再靠脚手架当期模板漂移。
+include: package:flutter_lints/flutter.yaml
+
+analyzer:
+  errors:
+    # 存量 info 分批清（审计 P2），新增代码零 info 靠 review；
+    # error 级仍是 CI 真门禁。
+    deprecated_member_use: ignore
+    deprecated_member_use_from_same_package: ignore
+    unnecessary_import: ignore
+  exclude:
+    - build/**
+
+linter:
+  rules:
+    # 存量批量 info（prefer_const 等）暂关，避免 300 条噪音淹没真问题；
+    # 清理一类开一类。
+    prefer_const_constructors: false
+    prefer_const_literals_to_create_immutables: false
+    prefer_const_declarations: false
+    curly_braces_in_flow_control_structures: false
+    use_build_context_synchronously: false
+    dangling_library_doc_comments: false
+    library_private_types_in_public_api: false
+    no_leading_underscores_for_local_identifiers: false
+    prefer_null_aware_operators: false
