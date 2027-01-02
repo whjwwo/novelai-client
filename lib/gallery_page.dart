@@ -9,6 +9,9 @@ part of 'main.dart';
 class GalleryPage extends StatefulWidget {
   final List<GenImage> images;
   final VoidCallback onChanged;
+  // 收藏小变更专用回调：主页防抖合并 _saveIndex（审计 P1-4），
+  // 不与删除/复用等需立即落盘的 onChanged 混走；为空回退 onChanged。
+  final VoidCallback? onFavoriteChanged;
   final void Function(GenImage img) onReuse;
   final void Function(GenImage img) onRegenerate;
   final void Function(GenImage img) onImg2Img;
@@ -23,6 +26,7 @@ class GalleryPage extends StatefulWidget {
     super.key,
     required this.images,
     required this.onChanged,
+    this.onFavoriteChanged,
     required this.onReuse,
     required this.onRegenerate,
     required this.onImg2Img,
@@ -50,6 +54,9 @@ class _GalleryPageState extends State<GalleryPage> {
   final ScrollController _scroll = ScrollController();
   final FocusNode _searchFocus = FocusNode();
   final TextEditingController _searchCtl = TextEditingController();
+  // 搜索防抖（审计 P1-2）：每键全量扫描+排序+布局在 4931 张下掉帧，
+  // 停手 150ms 才真正过滤；拼音组合输入也不再逐键触发。
+  Timer? _searchDebounce;
   // 头部折叠走 ValueNotifier 局部刷新，滚动时不重建瀑布流
   final ValueNotifier<bool> _headerCollapsedN = ValueNotifier(false);
   bool get _headerCollapsed => _headerCollapsedN.value;
@@ -91,12 +98,47 @@ class _GalleryPageState extends State<GalleryPage> {
       _sort != 'new' ||
       _dupOnly;
 
-  int get _favCount => widget.images.where((e) => e.favorite).length;
-  int get _srCount => widget.images.where((e) => e.kind == '超分').length;
-  // 画师分页：画师测试期间收藏的画师作品（提示词含 artist: 且已收藏）
+  // 计数缓存（审计 P1-3）：旧实现每次 build 全量扫 4931 张算收藏/超分/
+  // 画师数，且 _filtered 的 key 里又算一遍。现在按
+  // revision+张数+收藏版本号+末图 一次单趟算齐三项，build 只读缓存；
+  // 收藏切换 bump _favVersion 失效，外部增删靠 revision 失效。
+  int _favVersion = 0;
+  String _countsKey = '';
+  (int, int, int) _counts = (0, 0, 0);
+  (int, int, int) get _cachedCounts {
+    final key =
+        '${widget.revision}|${widget.images.length}|$_favVersion|${widget.images.isEmpty ? '' : widget.images.last.path}';
+    if (_countsKey != key) {
+      var fav = 0, sr = 0, artist = 0;
+      for (final e in widget.images) {
+        if (e.favorite) {
+          fav++;
+          if (_isArtistWork(e)) artist++;
+        }
+        if (e.kind == '超分') sr++;
+      }
+      _counts = (fav, sr, artist);
+      _countsKey = key;
+    }
+    return _counts;
+  }
+
+  int get _favCount => _cachedCounts.$1;
+  int get _srCount => _cachedCounts.$2;
+  // 画师分页：画师测试期间收藏的画师作品（提示词含 artist: 且已收藏）。
+  // 只查 prompt 本身，不走全 haystack——旧实现没点画师分页也把全库
+  // searchHay 建出来常驻内存（审计 P1-3）。
   bool _isArtistWork(GenImage e) =>
-      e.favorite && e.searchHay.contains('artist:');
-  int get _artistCount => widget.images.where(_isArtistWork).length;
+      e.favorite && e.prompt.toLowerCase().contains('artist:');
+  int get _artistCount => _cachedCounts.$3;
+
+  /// 收藏变更统一入口：失效计数缓存 + 走防抖落盘回调。
+  void _notifyFavoriteChanged() {
+    _favVersion++;
+    _filteredCache = null;
+    _filteredKey = '';
+    (widget.onFavoriteChanged ?? widget.onChanged)();
+  }
 
   static const _sortLabels = {
     'new': '最新优先',
@@ -182,6 +224,7 @@ class _GalleryPageState extends State<GalleryPage> {
 
   @override
   void dispose() {
+    _searchDebounce?.cancel();
     ThumbCache.instance.readyNotifier.removeListener(_onThumbReady);
     _scroll.dispose();
     _searchFocus.dispose();
@@ -203,7 +246,7 @@ class _GalleryPageState extends State<GalleryPage> {
   List<GenImage> get _filtered {
     // 过滤+排序结果缓存：滚动/头部折叠等重建不再全量重算
     final key =
-        '$_tab|$_query|$_modelFilter|$_ratioFilter|$_sort|$_dupOnly|${widget.images.length}|$_favCount|$_srCount|${widget.images.isEmpty ? '' : widget.images.last.path}';
+        '$_tab|$_query|$_modelFilter|$_ratioFilter|$_sort|$_dupOnly|${widget.revision}|${widget.images.length}|$_favCount|$_srCount|${widget.images.isEmpty ? '' : widget.images.last.path}';
     final cached = _filteredCache;
     if (cached != null && _filteredKey == key) return cached;
     var list = _tabBase;
@@ -297,6 +340,7 @@ class _GalleryPageState extends State<GalleryPage> {
   }
 
   void _clearFilters() {
+    _searchDebounce?.cancel();
     setState(() {
       _query = '';
       _searchCtl.clear();
@@ -327,6 +371,7 @@ class _GalleryPageState extends State<GalleryPage> {
   }
 
   void _applySearch(String v) {
+    _searchDebounce?.cancel();
     _searchCtl.text = v;
     _searchCtl.selection =
         TextSelection.collapsed(offset: _searchCtl.text.length);
@@ -385,8 +430,8 @@ class _GalleryPageState extends State<GalleryPage> {
         heights[best] += h + gap;
       }
       final bodyH = heights.reduce((a, b) => a > b ? a : b);
-      sections.add(_GallerySection(
-          label, imgs.length, y, headerH, bodyH, cols, gap));
+      sections.add(
+          _GallerySection(label, imgs.length, y, headerH, bodyH, cols, gap));
       y += headerH + bodyH;
     }
     _layoutList = list;
@@ -413,15 +458,17 @@ class _GalleryPageState extends State<GalleryPage> {
           children.add(SizedBox(
             height: 40,
             child: Padding(
-            padding: const EdgeInsets.fromLTRB(2, 12, 2, 8),
-            child: Row(children: [
-              Text(sec.label!,
-                  style: TextStyle(
-                      fontSize: 15, fontWeight: FontWeight.w700, color: kInk)),
-              const SizedBox(width: 6),
-              Text('${sec.total} 张',
-                  style: TextStyle(fontSize: 12.5, color: kGray)),
-            ]),
+              padding: const EdgeInsets.fromLTRB(2, 12, 2, 8),
+              child: Row(children: [
+                Text(sec.label!,
+                    style: TextStyle(
+                        fontSize: 15,
+                        fontWeight: FontWeight.w700,
+                        color: kInk)),
+                const SizedBox(width: 6),
+                Text('${sec.total} 张',
+                    style: TextStyle(fontSize: 12.5, color: kGray)),
+              ]),
             ),
           ));
         }
@@ -430,7 +477,8 @@ class _GalleryPageState extends State<GalleryPage> {
           child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
             for (var c = 0; c < _columns; c++) ...[
               if (c > 0) SizedBox(width: sec.gap),
-              Expanded(child: _columnWindow(sec, c, winTop, winBottom, visible)),
+              Expanded(
+                  child: _columnWindow(sec, c, winTop, winBottom, visible)),
             ],
           ]),
         ));
@@ -586,6 +634,9 @@ class _GalleryPageState extends State<GalleryPage> {
     final colW = (mq.size.width - 32 - gapW * (_columns - 1)) / _columns;
     final thumbCacheWidth = (colW * mq.devicePixelRatio).ceil().clamp(160, 720);
     // 徽章收敛：尺寸不再常驻（详情页有），只留一枚功能徽章
+    // 每卡只取一次缩略图路径（旧实现 Hero 与 Image 各调一次，
+    // build 里双倍同步调用；审计附录2 P2-2 顺带）
+    final thumbPath = ThumbCache.instance.thumbPathSync(img.path) ?? img.path;
     final badgeText = [
       if (img.kind == '超分')
         '超分${img.scaleLabel.isEmpty ? '' : ' ${img.scaleLabel}'}'
@@ -635,14 +686,11 @@ class _GalleryPageState extends State<GalleryPage> {
                 child: Hero(
                   tag: 'gallery:$index:${img.path}',
                   createRectTween: galleryHeroRectTween,
-                  flightShuttleBuilder: galleryHeroShuttle(FileImage(File(
-                      ThumbCache.instance.thumbPathSync(img.path) ??
-                          img.path))),
+                  flightShuttleBuilder:
+                      galleryHeroShuttle(FileImage(File(thumbPath))),
                   placeholderBuilder: (c, size, child) =>
                       galleryHeroPlaceholder(AppRadius.lg),
-                  child: Image.file(
-                      File(ThumbCache.instance.thumbPathSync(img.path) ??
-                          img.path),
+                  child: Image.file(File(thumbPath),
                       fit: BoxFit.cover,
                       cacheWidth: thumbCacheWidth,
                       gaplessPlayback: true,
@@ -688,7 +736,7 @@ class _GalleryPageState extends State<GalleryPage> {
                   tooltip: img.favorite ? '取消收藏' : '收藏',
                   onTap: () {
                     setState(() => img.favorite = !img.favorite);
-                    widget.onChanged();
+                    _notifyFavoriteChanged();
                   },
                   child: Container(
                     width: 32,
@@ -990,6 +1038,63 @@ class _GalleryPageState extends State<GalleryPage> {
     );
   }
 
+  /// 批量任务进度对话框（审计 P1-8）：保存/删除异步分片执行时
+  /// 显示已处理/总数，可取消（任务在分片/张间检查取消标志）。
+  Future<T?> _runBatchWithProgress<T>({
+    required String title,
+    required int total,
+    required Future<T> Function(void Function(int done, int total) onProgress,
+            bool Function() isCancelled)
+        task,
+  }) async {
+    final progress = ValueNotifier<(int, int)>((0, total));
+    var cancelled = false;
+    var dialogOpen = true;
+    BuildContext? dialogContext;
+    showDialog<void>(
+      context: context,
+      barrierDismissible: false,
+      builder: (context) {
+        dialogContext = context;
+        return AlertDialog(
+          title: Text(title),
+          content: ValueListenableBuilder<(int, int)>(
+            valueListenable: progress,
+            builder: (_, v, __) => Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                LinearProgressIndicator(
+                  value: v.$2 == 0 ? null : v.$1 / v.$2,
+                  color: kBlue,
+                ),
+                const SizedBox(height: 12),
+                Text('已处理 ${v.$1} / ${v.$2} 张'),
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () {
+                cancelled = true;
+                Navigator.pop(context);
+              },
+              child: const Text('取消'),
+            ),
+          ],
+        );
+      },
+    ).whenComplete(() => dialogOpen = false);
+    try {
+      return await task(
+          (done, t) => progress.value = (done, t), () => cancelled);
+    } finally {
+      if (dialogOpen && dialogContext?.mounted == true) {
+        Navigator.pop(dialogContext!);
+      }
+      Future<void>.delayed(const Duration(milliseconds: 500), progress.dispose);
+    }
+  }
+
   Widget _batchBar(List<GenImage> list) {
     _ensureMeta();
     final dupInList =
@@ -1039,7 +1144,7 @@ class _GalleryPageState extends State<GalleryPage> {
                         for (final e in widget.images) {
                           if (_selected.contains(e.path)) e.favorite = true;
                         }
-                        widget.onChanged();
+                        _notifyFavoriteChanged();
                         setState(() {});
                       }),
             _batchAction(
@@ -1048,15 +1153,22 @@ class _GalleryPageState extends State<GalleryPage> {
                 _selected.isEmpty
                     ? null
                     : () async {
-                        final paths = _selected
-                            .where((path) => File(path).existsSync())
-                            .toList();
-                        final ok = await SaveExport.saveAllToGallery(paths,
-                            format:
-                                SettingsStore.instance.settings.exportFormat,
-                            quality:
-                                SettingsStore.instance.settings.exportQuality);
-                        if (mounted) {
+                        // 不做同步 existsSync 预扫：不存在的由原生层
+                        // 报错跳过；逐张保存带进度+可取消（审计 P1-8）
+                        final paths = _selected.toList();
+                        final ok = await _runBatchWithProgress<int>(
+                          title: '正在保存到相册',
+                          total: paths.length,
+                          task: (onProgress, isCancelled) =>
+                              SaveExport.saveAllToGallery(paths,
+                                  format: SettingsStore
+                                      .instance.settings.exportFormat,
+                                  quality: SettingsStore
+                                      .instance.settings.exportQuality,
+                                  onProgress: onProgress,
+                                  isCancelled: isCancelled),
+                        );
+                        if (mounted && ok != null) {
                           showTopToast(context, '已保存 $ok 张到相册');
                         }
                       }),
@@ -1066,24 +1178,79 @@ class _GalleryPageState extends State<GalleryPage> {
                 _selected.isEmpty
                     ? null
                     : () async {
-                        final paths = _selected
-                            .where((path) => File(path).existsSync())
-                            .toList();
+                        // 流式打包内部跳过不存在文件，不预扫 existsSync
+                        final paths = _selected.toList();
+                        // 流式打包进度 + 可取消：全选数千张不再全内存
+                        // 拼 ZIP，也不再无反馈假死。
+                        final progress =
+                            ValueNotifier<(int, int)>((0, paths.length));
+                        var cancelled = false;
+                        var dialogOpen = true;
+                        BuildContext? dialogContext;
+                        showDialog<void>(
+                          context: context,
+                          barrierDismissible: false,
+                          builder: (context) {
+                            dialogContext = context;
+                            return AlertDialog(
+                              title: const Text('正在导出 ZIP'),
+                              content: ValueListenableBuilder<(int, int)>(
+                                valueListenable: progress,
+                                builder: (_, v, __) => Column(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    LinearProgressIndicator(
+                                      value: v.$2 == 0 ? null : v.$1 / v.$2,
+                                      color: kBlue,
+                                    ),
+                                    const SizedBox(height: 12),
+                                    Text('已打包 ${v.$1} / ${v.$2} 张'),
+                                  ],
+                                ),
+                              ),
+                              actions: [
+                                TextButton(
+                                  onPressed: () {
+                                    cancelled = true;
+                                    Navigator.pop(context);
+                                  },
+                                  child: const Text('取消导出'),
+                                ),
+                              ],
+                            );
+                          },
+                        ).whenComplete(() => dialogOpen = false);
                         try {
                           final done = await SaveExport.exportZip(
                               paths, 'novelai_${paths.length}张.zip',
                               format:
                                   SettingsStore.instance.settings.exportFormat,
-                              quality: SettingsStore
-                                  .instance.settings.exportQuality);
+                              quality:
+                                  SettingsStore.instance.settings.exportQuality,
+                              onProgress: (done, total) =>
+                                  progress.value = (done, total),
+                              isCancelled: () => cancelled);
+                          if (dialogOpen && dialogContext?.mounted == true) {
+                            Navigator.pop(dialogContext!);
+                          }
                           if (mounted && done) {
                             showTopToast(context, '已导出 zip');
                           }
+                        } on ExportCancelledException {
+                          if (mounted) showTopToast(context, '已取消导出');
                         } catch (e) {
+                          if (dialogOpen && dialogContext?.mounted == true) {
+                            Navigator.pop(dialogContext!);
+                          }
                           if (mounted) {
                             showErrorToast(context, '导出失败：$e',
                                 next: '检查存储空间后重试');
                           }
+                        } finally {
+                          // 对话框退出动画期间仍可能重建，延迟释放。
+                          Future<void>.delayed(
+                              const Duration(milliseconds: 500),
+                              progress.dispose);
                         }
                       }),
             _batchAction(
@@ -1092,13 +1259,18 @@ class _GalleryPageState extends State<GalleryPage> {
                 _selected.isEmpty
                     ? null
                     : () async {
-                        final files = _selected
-                            .where((path) => File(path).existsSync())
-                            .map((path) => XFile(path))
-                            .toList();
+                        final files =
+                            _selected.map((path) => XFile(path)).toList();
                         if (files.isNotEmpty) {
-                          await SharePlus.instance
-                              .share(ShareParams(files: files, text: '水苍玉图片'));
+                          try {
+                            await SharePlus.instance.share(
+                                ShareParams(files: files, text: '水苍玉图片'));
+                          } catch (e) {
+                            if (mounted) {
+                              showErrorToast(context, '分享失败：$e',
+                                  next: '文件可能已被删除，刷新画廊后重试');
+                            }
+                          }
                         }
                       }),
             _batchAction(
@@ -1123,17 +1295,30 @@ class _GalleryPageState extends State<GalleryPage> {
                           ),
                         );
                         if (ok == true) {
-                          widget.images.removeWhere((e) {
-                            if (!_selected.contains(e.path)) return false;
-                            try {
-                              File(e.path).deleteSync();
-                            } catch (_) {}
-                            return true;
-                          });
-                          _selected.clear();
-                          _selecting = false;
-                          _metaCacheKey = '';
-                          widget.onChanged();
+                          // 异步分片删文件+进度（审计 P1-8）：旧实现
+                          // UI 线程同步 deleteSync 数千文件冻结数秒。
+                          // 索引移除在文件删完后一次完成，取消则不删索引
+                          // （文件可能已删一部分，下次加载会清掉缺失项）。
+                          final paths = _selected.toList();
+                          final processed =
+                              await _runBatchWithProgress<List<String>>(
+                            title: '正在删除',
+                            total: paths.length,
+                            task: (onProgress, isCancelled) =>
+                                deleteFilesChunked(paths,
+                                    onProgress: onProgress,
+                                    isCancelled: isCancelled),
+                          );
+                          // 只移除已处理项；取消后未删的保留在画廊
+                          if (processed != null && processed.isNotEmpty) {
+                            final doneSet = processed.toSet();
+                            widget.images
+                                .removeWhere((e) => doneSet.contains(e.path));
+                            _selected.removeAll(doneSet);
+                            if (_selected.isEmpty) _selecting = false;
+                            _metaCacheKey = '';
+                            widget.onChanged();
+                          }
                           if (mounted) setState(() {});
                         }
                       },
@@ -1295,6 +1480,7 @@ class _GalleryPageState extends State<GalleryPage> {
                                     icon: Icon(Icons.cancel,
                                         size: 18, color: kGray),
                                     onPressed: () {
+                                      _searchDebounce?.cancel();
                                       setState(() {
                                         _query = '';
                                         _searchCtl.clear();
@@ -1315,10 +1501,22 @@ class _GalleryPageState extends State<GalleryPage> {
                             isDense: true,
                           ),
                           onChanged: (v) {
+                            // 150ms 防抖（审计 P1-2）：停手才过滤，
+                            // 每键不再全量扫描+排序+布局
+                            _searchDebounce?.cancel();
+                            _searchDebounce =
+                                Timer(const Duration(milliseconds: 150), () {
+                              if (!mounted) return;
+                              setState(() => _query = v.trim());
+                              _resetScroll();
+                            });
+                          },
+                          onSubmitted: (v) {
+                            _searchDebounce?.cancel();
                             setState(() => _query = v.trim());
                             _resetScroll();
+                            _saveSearchHistory(v);
                           },
-                          onSubmitted: _saveSearchHistory,
                         ),
                       ),
                       if (_searchFocus.hasFocus && _query.isEmpty)
@@ -1446,6 +1644,10 @@ class _GalleryPageState extends State<GalleryPage> {
             widget.onChanged();
             if (mounted) setState(() {});
           },
+          onFavoriteChanged: () {
+            _notifyFavoriteChanged();
+            if (mounted) setState(() {});
+          },
           onReuse: (im) {
             Navigator.pop(context); // 关详情（画廊保活层由回调隐藏）
             widget.onReuse(im);
@@ -1480,7 +1682,6 @@ class _GalleryPageState extends State<GalleryPage> {
     );
   }
 }
-
 
 /// 窗口化瀑布流的预计算坐标（v0.10.1-beta.3）。
 class _GalleryEntry {

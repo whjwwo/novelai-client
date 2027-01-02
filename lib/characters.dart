@@ -27,8 +27,8 @@ class CharSlotData {
 
   factory CharSlotData.fromJson(Map<dynamic, dynamic> j) => CharSlotData(
         name: j['name'] is String ? j['name'] as String : '',
-        prompt: (j['prompt'] ?? '') as String,
-        uc: (j['uc'] ?? '') as String,
+        prompt: j['prompt'] is String ? j['prompt'] as String : '',
+        uc: j['uc'] is String ? j['uc'] as String : '',
         x: ((j['x'] as num?)?.toDouble() ?? 0.5).clamp(0.0, 1.0),
         y: ((j['y'] as num?)?.toDouble() ?? 0.5).clamp(0.0, 1.0),
         enabled: j['enabled'] != false,

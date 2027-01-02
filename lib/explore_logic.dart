@@ -3,6 +3,17 @@
 
 bool isRatingTag(String tag) => tag.trim().toLowerCase().startsWith('rating:');
 
+/// 双站排序选项（审计附录3 P1-9）：Gelbooru 无收藏数排序，
+/// 不再展示假「收藏数优先」（点了实际最新优先、界面还显示收藏数）。
+/// Danbooru 保留 fav（order:favcount）。
+List<String> exploreSortOptions(String source) => source == 'gelbooru'
+    ? const ['new', 'score', 'random']
+    : const ['new', 'score', 'fav', 'random'];
+
+/// 当前站实际生效排序：Gel 存量 fav 回落最新；未知值回落最新。
+String effectiveExploreSort(String source, String sort) =>
+    exploreSortOptions(source).contains(sort) ? sort : 'new';
+
 const _censorExact = <String>{
   'censored',
   'censor',

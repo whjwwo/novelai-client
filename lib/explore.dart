@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
@@ -17,6 +16,7 @@ import 'dict.dart';
 import 'amenorira.dart';
 import 'ecdict.dart';
 import 'explore_logic.dart';
+import 'json_file_store.dart';
 import 'save_export.dart';
 import 'tags.dart';
 
@@ -473,6 +473,9 @@ class _ExplorePageState extends State<ExplorePage> {
   List<BooruPost> _posts = [];
   bool _loading = false;
   bool _loadingMore = false;
+  // 请求代次守卫（P1-9）：切站/改搜索/改排序触发新 refresh 后，
+  // 旧请求返回不得把另一站帖子写进当前列表或清掉 loading。
+  int _fetchGen = 0;
   String? _error;
   bool _offlineCache = false; // 网络失败改看离线缓存
   bool _offlineEnd = false; // 离线缓存已翻完，不再触发加载
@@ -611,7 +614,7 @@ class _ExplorePageState extends State<ExplorePage> {
     final saved = SettingsStore.instance.settings;
     _source = saved.exploreSource;
     _ratingMax = saved.exploreRatingFor(_source);
-    _sort = saved.exploreSortFor(_source);
+    _sort = effectiveExploreSort(_source, saved.exploreSortFor(_source));
     _favOnly = saved.exploreFavOnly;
     _queryBySource['danbooru'] = saved.exploreQueryDan;
     _queryBySource['gelbooru'] = saved.exploreQueryGel;
@@ -620,7 +623,7 @@ class _ExplorePageState extends State<ExplorePage> {
     if (sess != null) {
       _source = sess.source;
       _ratingMax = sess.ratingMax;
-      _sort = sess.sort;
+      _sort = effectiveExploreSort(_source, sess.sort);
       _page = sess.page;
       _posts = List.of(sess.posts);
       _favOnly = sess.favOnly;
@@ -685,30 +688,39 @@ class _ExplorePageState extends State<ExplorePage> {
     super.dispose();
   }
 
-  Future<File> _favFile() async {
+  // P1-6：收藏走共用 JsonFileStore（串行+原子写+损坏留档回退 bak），
+  // 不再损坏即空收藏+下次保存覆盖。
+  late final JsonFileStore _favStore = JsonFileStore.provider(() async {
     final dir = await getApplicationDocumentsDirectory();
     return File('${dir.path}/booru_favorites.json');
-  }
+  });
 
   Future<void> _init() async {
     _danLogin = await _secure.read(key: 'danbooru_login');
     _danKey = await _secure.read(key: 'danbooru_api_key');
     _gelUserId = await _secure.read(key: 'gelbooru_user_id');
     _gelKey = await _secure.read(key: 'gelbooru_api_key');
-    try {
-      final f = await _favFile();
-      if (await f.exists()) {
-        final j = jsonDecode(await f.readAsString()) as Map<String, dynamic>;
-        _favorites = ((j['favorites'] as List?) ?? const [])
-            .map((e) => BooruPost.fromJson(e as Map<String, dynamic>))
+    // 分段容错：一段脏数据不连坐其它段。
+    final favData = (await _favStore.read()).data;
+    if (favData is Map) {
+      try {
+        _favorites = ((favData['favorites'] as List?) ?? const [])
+            .whereType<Map>()
+            .map((e) => BooruPost.fromJson(
+                e.map((k, v) => MapEntry('$k', v))))
             .toList();
-        _pendingSync = ((j['pending'] as List?) ?? const [])
-            .map((e) => e as Map<String, dynamic>)
+      } catch (_) {}
+      try {
+        _pendingSync = ((favData['pending'] as List?) ?? const [])
+            .whereType<Map>()
+            .map((e) => e.map((k, v) => MapEntry('$k', v)))
             .toList();
-        _lastSync = ((j['lastSync'] as Map?) ?? const {})
+      } catch (_) {}
+      try {
+        _lastSync = ((favData['lastSync'] as Map?) ?? const {})
             .map((k, v) => MapEntry('$k', '$v'));
-      }
-    } catch (_) {}
+      } catch (_) {}
+    }
     // 恢复会话时不整页 setState（避免瀑布流重建+图片重解码），只局部刷新爱心
     if (mounted) {
       if (widget.initialSession != null) {
@@ -785,12 +797,11 @@ class _ExplorePageState extends State<ExplorePage> {
   }
 
   Future<void> _saveFavorites() async {
-    final f = await _favFile();
-    await f.writeAsString(jsonEncode({
+    await _favStore.write({
       'favorites': _favorites.map((e) => e.toJson()).toList(),
       'pending': _pendingSync,
       'lastSync': _lastSync,
-    }));
+    });
   }
 
   bool _isFav(BooruPost p) =>
@@ -1343,7 +1354,9 @@ class _ExplorePageState extends State<ExplorePage> {
     // 捕获调用时参数：请求途中切站/改搜索，不能把帖子存进另一站缓存
     final source = _source;
     final query = _effectiveQuery;
-    final key = 'posts|$query|$_ratingMax|$_sort|$page';
+    final rating = _ratingMax;
+    final sort = effectiveExploreSort(source, _sort);
+    final key = 'posts|$query|$rating|$sort|$page';
     if (cacheOnly) {
       final cached = await BooruOfflineCache.loadPosts(source, key);
       if (cached == null) throw Exception('离线缓存已翻完');
@@ -1354,10 +1367,10 @@ class _ExplorePageState extends State<ExplorePage> {
         source: source,
         query: query,
         page: page,
-        ratingMax: _ratingMax,
-        sort: _sort,
+        ratingMax: rating,
+        sort: sort,
         login: _danLogin,
-      apiKey: _source == 'danbooru' ? _danKey : _gelKey,
+        apiKey: source == 'danbooru' ? _danKey : _gelKey,
         userId: _gelUserId,
       );
       _offlineCache = false;
@@ -1379,17 +1392,18 @@ class _ExplorePageState extends State<ExplorePage> {
   }
 
 
-  Set<int> _seenPool() {
+  Set<int> _seenPool([String? source]) {
+    final src = source ?? _source;
     final sig = '$_ratingMax|$_effectiveQuery';
-    if (_randomSig[_source] != sig) {
-      _randomSig[_source] = sig;
-      _randomSeen[_source]!.clear();
+    if (_randomSig[src] != sig) {
+      _randomSig[src] = sig;
+      _randomSeen[src]!.clear();
     }
-    return _randomSeen[_source]!;
+    return _randomSeen[src]!;
   }
 
-  void _recordSeen(Iterable<BooruPost> posts) {
-    final seen = _seenPool();
+  void _recordSeen(Iterable<BooruPost> posts, [String? source]) {
+    final seen = _seenPool(source);
     seen.addAll(posts.map((e) => e.id));
     // 上限防无限增长：超 4000 丢最旧一半（Set 保插入序）
     if (seen.length > 4000) {
@@ -1400,7 +1414,9 @@ class _ExplorePageState extends State<ExplorePage> {
   /// 随机抓一批未见过的：过滤后不够就补抓（最多 4 批），
   /// 全是已见说明池子耗尽，清空已见池（保留当前列表排除）重抓一批。
   Future<List<BooruPost>> _fetchRandomFresh(Set<int> exclude) async {
-    final seen = _seenPool();
+    // 捕获发起站：请求途中切站，已见池不串到另一站（P1-9）。
+    final source = _source;
+    final seen = _seenPool(source);
     final collected = <BooruPost>[];
     for (var i = 0; i < 4 && collected.length < 24; i++) {
       final posts = await _fetch(1);
@@ -1415,14 +1431,18 @@ class _ExplorePageState extends State<ExplorePage> {
       final posts = await _fetch(1);
       collected.addAll(freshRandomPosts(posts, seen, exclude));
     }
-    _recordSeen(collected);
+    _recordSeen(collected, source);
     return collected;
   }
 
   Future<void> _refresh() async {
+    // 代次+快照守卫（P1-9）：新 refresh 使旧请求作废。
+    final gen = ++_fetchGen;
+    bool stale() => gen != _fetchGen;
     if (_source == 'gelbooru' && !_loggedInFor('gelbooru')) {
       setState(() {
         _loading = false;
+        _loadingMore = false;
         _error = null;
         _posts = [];
       });
@@ -1430,6 +1450,7 @@ class _ExplorePageState extends State<ExplorePage> {
     }
     setState(() {
       _loading = true;
+      _loadingMore = false;
       _error = null;
       _page = 1;
       _offlineEnd = false;
@@ -1440,47 +1461,45 @@ class _ExplorePageState extends State<ExplorePage> {
       final posts = _sort == 'random'
           ? await _fetchRandomFresh(const {})
           : await _fetch(1);
+      if (stale() || !mounted) return;
       if (_sort != 'random') _recordSeen(posts);
-      if (mounted) {
-        setState(() {
-          _posts = posts;
-          _loading = false;
-        });
-      }
+      setState(() {
+        _posts = posts;
+        _loading = false;
+      });
     } catch (e) {
-      if (mounted) {
-        setState(() {
-          _loading = false;
-          _error = '$e';
-        });
-      }
+      if (stale() || !mounted) return;
+      setState(() {
+        _loading = false;
+        _error = '$e';
+      });
     }
   }
 
   Future<void> _loadMore() async {
     if (_loading || _loadingMore || _posts.isEmpty || _offlineEnd) return;
+    final gen = _fetchGen;
+    bool stale() => gen != _fetchGen;
     setState(() => _loadingMore = true);
     try {
       final more = _sort == 'random' && !_offlineCache
           ? await _fetchRandomFresh(_posts.map((p) => p.id).toSet())
           : await _fetch(_page + 1, cacheOnly: _offlineCache);
+      if (stale() || !mounted) return;
       if (_sort != 'random') _recordSeen(more);
-      if (mounted) {
-        setState(() {
-          _page++;
-          final seen = _posts.map((p) => p.id).toSet();
-          _posts.addAll(more.where((p) => !seen.contains(p.id)));
-          _loadingMore = false;
-          if (_offlineCache && more.isEmpty) _offlineEnd = true;
-        });
-      }
+      setState(() {
+        _page++;
+        final seen = _posts.map((p) => p.id).toSet();
+        _posts.addAll(more.where((p) => !seen.contains(p.id)));
+        _loadingMore = false;
+        if (_offlineCache && more.isEmpty) _offlineEnd = true;
+      });
     } catch (_) {
-      if (mounted) {
-        setState(() {
-          _loadingMore = false;
-          if (_offlineCache) _offlineEnd = true;
-        });
-      }
+      if (stale() || !mounted) return;
+      setState(() {
+        _loadingMore = false;
+        if (_offlineCache) _offlineEnd = true;
+      });
     }
   }
 
@@ -1601,7 +1620,7 @@ class _ExplorePageState extends State<ExplorePage> {
                 _source = v;
                 final saved = SettingsStore.instance.settings;
                 _ratingMax = saved.exploreRatingFor(v);
-                _sort = saved.exploreSortFor(v);
+                _sort = effectiveExploreSort(v, saved.exploreSortFor(v));
                 _search.text = _queryBySource[v] ?? '';
                 _suggestions = [];
               });
@@ -1692,11 +1711,13 @@ class _ExplorePageState extends State<ExplorePage> {
                 _persistExplore();
                 _refresh();
               },
-              itemBuilder: (_) => const [
-                PopupMenuItem(value: 'new', child: Text('最新优先')),
-                PopupMenuItem(value: 'score', child: Text('评分优先')),
-                PopupMenuItem(value: 'fav', child: Text('收藏数优先')),
-                PopupMenuItem(value: 'random', child: Text('随机刷图')),
+              // Gel 无收藏数排序，不展示假选项（P1-9）。
+              itemBuilder: (_) => [
+                const PopupMenuItem(value: 'new', child: Text('最新优先')),
+                const PopupMenuItem(value: 'score', child: Text('评分优先')),
+                if (_source != 'gelbooru')
+                  const PopupMenuItem(value: 'fav', child: Text('收藏数优先')),
+                const PopupMenuItem(value: 'random', child: Text('随机刷图')),
               ],
               child: Container(
                 height: 34,
@@ -3589,6 +3610,7 @@ class _ArtistWorksPageState extends State<_ArtistWorksPage> {
   List<BooruPost> _posts = [];
   bool _loading = true;
   bool _loadingMore = false;
+  int _fetchGen = 0; // 代次守卫（P1-9），同主图库
   bool _endReached = false;
   bool _offlineCache = false; // 网络失败改看离线缓存
   String? _error;
@@ -3607,8 +3629,10 @@ class _ArtistWorksPageState extends State<_ArtistWorksPage> {
   void initState() {
     super.initState();
     _ratingMax = widget.ratingMax;
-    // 随机排序无法分页看全部作品，画师页落到最新优先
-    _sort = widget.sort == 'random' ? 'new' : widget.sort;
+    // 随机排序无法分页看全部作品，画师页落到最新优先；
+    // Gel 无收藏数排序，fav 同样回落最新（P1-9）。
+    _sort = effectiveExploreSort(
+        widget.source, widget.sort == 'random' ? 'new' : widget.sort);
     _scroll = ScrollController(initialScrollOffset: widget.restoreScroll);
     _scroll.addListener(() {
       if (!_scroll.hasClients) return;
@@ -3703,8 +3727,10 @@ class _ArtistWorksPageState extends State<_ArtistWorksPage> {
   }
 
   Future<void> _refresh() async {
+    final gen = ++_fetchGen;
     setState(() {
       _loading = true;
+      _loadingMore = false;
       _error = null;
       _page = 1;
       _endReached = false;
@@ -3713,7 +3739,7 @@ class _ArtistWorksPageState extends State<_ArtistWorksPage> {
     });
     try {
       final posts = await _fetch(1);
-      if (!mounted) return;
+      if (!mounted || gen != _fetchGen) return;
       setState(() {
         _posts = posts;
         _loading = false;
@@ -3722,7 +3748,7 @@ class _ArtistWorksPageState extends State<_ArtistWorksPage> {
       AppLog.instance.info('灵感图库',
           '画师页 ${widget.artist} @${widget.source} 首屏 ${posts.length} 张');
     } catch (e) {
-      if (mounted) {
+      if (mounted && gen == _fetchGen) {
         setState(() {
           _loading = false;
           _error = '$e';
@@ -3733,10 +3759,11 @@ class _ArtistWorksPageState extends State<_ArtistWorksPage> {
 
   Future<void> _loadMore() async {
     if (_loading || _posts.isEmpty) return;
+    final gen = _fetchGen;
     setState(() => _loadingMore = true);
     try {
       final more = await _fetch(_page + 1, cacheOnly: _offlineCache);
-      if (!mounted) return;
+      if (!mounted || gen != _fetchGen) return;
       setState(() {
         _page++;
         final seen = _posts.map((p) => p.id).toSet();
@@ -3745,7 +3772,7 @@ class _ArtistWorksPageState extends State<_ArtistWorksPage> {
         _endReached = more.isEmpty || (!_offlineCache && more.length < 40);
       });
     } catch (_) {
-      if (mounted) {
+      if (mounted && gen == _fetchGen) {
         setState(() {
           _loadingMore = false;
           _endReached = true;
@@ -3981,10 +4008,12 @@ class _ArtistWorksPageState extends State<_ArtistWorksPage> {
                 .update((s) => s.setExploreSort(widget.source, v));
             _refresh();
           },
-          itemBuilder: (_) => const [
-            PopupMenuItem(value: 'new', child: Text('最新优先')),
-            PopupMenuItem(value: 'score', child: Text('评分优先')),
-            PopupMenuItem(value: 'fav', child: Text('收藏数优先')),
+          // Gel 无收藏数排序，不展示假选项（P1-9）。
+          itemBuilder: (_) => [
+            const PopupMenuItem(value: 'new', child: Text('最新优先')),
+            const PopupMenuItem(value: 'score', child: Text('评分优先')),
+            if (widget.source != 'gelbooru')
+              const PopupMenuItem(value: 'fav', child: Text('收藏数优先')),
           ],
           child: Container(
             height: 34,

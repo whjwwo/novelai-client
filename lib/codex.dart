@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:io';
 import 'app_log.dart';
+import 'json_file_store.dart';
 
 import 'package:path_provider/path_provider.dart';
 
@@ -71,42 +72,36 @@ class CodexManager {
   DateTime? get importedAt => _importedAt;
   bool get imported => _entries.isNotEmpty;
 
-  Future<File> _file() async {
+  // P1-6：共用 JsonFileStore（串行+原子写+损坏留档回退 bak）。
+  late final JsonFileStore _store = JsonFileStore.provider(() async {
     final dir = await getApplicationDocumentsDirectory();
     return File('${dir.path}/codex.json');
-  }
+  });
 
-  /// 启动时调用：读回文档目录 codex.json（不存在或损坏则为空）。
+  /// 启动时调用：读回文档目录 codex.json。损坏时留档并回退 bak，
+  /// 不再静默清空后被下次导入覆盖得无迹可寻。
   Future<void> init() async {
     if (_ready) return;
     _ready = true;
-    try {
-      final f = await _file();
-      if (!await f.exists()) return;
-      final text = await f.readAsString();
-      if (text.trim().isEmpty) return;
-      final root = jsonDecode(text);
-      if (root is Map) {
-        final ts = root['importedAt'];
-        if (ts is num) {
-          _importedAt = DateTime.fromMillisecondsSinceEpoch(ts.toInt());
-        } else if (ts is String) {
-          _importedAt = DateTime.tryParse(ts);
-        }
+    final result = await _store.read();
+    final root = result.data;
+    if (root == null) return;
+    if (root is Map) {
+      final ts = root['importedAt'];
+      if (ts is num) {
+        _importedAt = DateTime.fromMillisecondsSinceEpoch(ts.toInt());
+      } else if (ts is String) {
+        _importedAt = DateTime.tryParse(ts);
       }
-      _entries = _parseCodex(root);
-    } catch (_) {
-      _entries = <CodexEntry>[];
-      _importedAt = null;
     }
+    _entries = _parseCodex(root);
   }
 
   Future<void> _persist() async {
-    final f = await _file();
-    await f.writeAsString(jsonEncode(<String, dynamic>{
+    await _store.write(<String, dynamic>{
       'importedAt': _importedAt?.millisecondsSinceEpoch,
       'entries': _entries.map((e) => e.toJson()).toList(),
-    }));
+    });
   }
 
   /// 从 URL 下载法典 JSON 并导入（整体替换现有法典）。返回导入条数。
@@ -152,12 +147,11 @@ class CodexManager {
     return _entries.length;
   }
 
-  /// 清空已导入法典并删除 codex.json。
+  /// 清空已导入法典并删除 codex.json（含 bak，防下次读回恢复）。
   Future<void> clear() async {
     _entries = <CodexEntry>[];
     _importedAt = null;
-    final f = await _file();
-    if (await f.exists()) await f.delete();
+    await _store.delete();
   }
 
   /// 按标题 / 分类 / 提示词包含匹配（不区分大小写）。空查询返回空。

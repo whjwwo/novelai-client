@@ -1,9 +1,10 @@
-import 'dart:convert';
 import 'dart:io';
 import 'dart:math';
 
 import 'package:path_provider/path_provider.dart';
 
+import 'json_file_store.dart';
+import 'prompt_tools.dart';
 import 'tags.dart';
 
 /// 补全增强（自研）：个人使用/配对历史本机学习、共现联想、
@@ -18,22 +19,29 @@ class CompletionHistory {
   final Map<String, Map<String, int>> _pair = {};
   bool _loaded = false;
 
-  Future<File> _file() async {
+  // P1-6：共用 JsonFileStore（串行+tmp+rename+损坏留档+禁覆盖）。
+  late final JsonFileStore _store = JsonFileStore.provider(() async {
     final dir = await getApplicationDocumentsDirectory();
     return File('${dir.path}/completion_history.json');
-  }
+  });
 
   Future<void> init() async {
     if (_loaded) return;
     _loaded = true;
     try {
-      final f = await _file();
-      if (await f.exists()) {
-        final j = jsonDecode(await f.readAsString()) as Map<String, dynamic>;
-        (j['use'] as Map?)?.forEach((k, v) => _use['$k'] = (v as num).toInt());
+      final result = await _store.read();
+      final j = result.data;
+      if (j is Map) {
+        (j['use'] as Map?)?.forEach((k, v) {
+          if (v is num) _use['$k'] = v.toInt();
+        });
         (j['pair'] as Map?)?.forEach((k, v) {
-          _pair['$k'] =
-              (v as Map).map((a, b) => MapEntry('$a', (b as num).toInt()));
+          if (v is Map) {
+            _pair['$k'] = {
+              for (final e in v.entries)
+                if (e.value is num) '${e.key}': (e.value as num).toInt(),
+            };
+          }
         });
       }
     } catch (_) {}
@@ -51,19 +59,34 @@ class CompletionHistory {
     _save();
   }
 
+  bool _saving = false;
+  bool _saveDirty = false;
+
+  /// record 高频触发：合并并发保存，写完若又有新记录再补写一轮，
+  /// 不在 JsonFileStore 串行链上排一长串全量写。
   Future<void> _save() async {
+    if (_saving) {
+      _saveDirty = true;
+      return;
+    }
+    _saving = true;
     try {
-      // 防无限膨胀：只保留使用次数前 800 与配对前 400 锚点
-      if (_use.length > 800) {
-        final sorted = _use.entries.toList()
-          ..sort((a, b) => b.value.compareTo(a.value));
-        _use
-          ..clear()
-          ..addEntries(sorted.take(800));
-      }
-      final f = await _file();
-      await f.writeAsString(jsonEncode({'use': _use, 'pair': _pair}));
-    } catch (_) {}
+      do {
+        _saveDirty = false;
+        // 防无限膨胀：只保留使用次数前 800 与配对前 400 锚点
+        if (_use.length > 800) {
+          final sorted = _use.entries.toList()
+            ..sort((a, b) => b.value.compareTo(a.value));
+          _use
+            ..clear()
+            ..addEntries(sorted.take(800));
+        }
+        await _store.write({'use': _use, 'pair': _pair});
+      } while (_saveDirty);
+    } catch (_) {
+    } finally {
+      _saving = false;
+    }
   }
 
   /// 最近/常用词（空结果引导用），按使用次数降序。
@@ -497,16 +520,291 @@ List<TagItem> fuzzyLiteSearch(String query) {
   return out.take(8).toList();
 }
 
-/// 光标所在当前段的内层查询词（P1-2 抽取，逐行镜像 main.dart
-/// 提示词面板的段提取：取光标前文本、最后一个逗号之后为当前段，
-/// 再剥权重外壳与分类前缀。main.dart 尚未接线，见交付报告）。
-/// 光标刚打完逗号 / 段为空 / 只剩外壳（如 `1.2::`、`artist:`）时
-/// 返回空串，补全据此抑制——补全只由实际输入字符触发。
-String completionSegmentAt(String text, int cursor) {
-  final before = text.substring(0, cursor.clamp(0, text.length));
-  final segStart = before.lastIndexOf(',') + 1;
-  final rawSegment = before.substring(segStart).trim();
-  return parseCompletionSegment(rawSegment).$1;
+/// 光标所在当前段的补全上下文（审计附录3 P1-1/P1-2）。
+///
+/// 段提取走壳感知扫描，不再裸 `lastIndexOf(',')`：光标在权重组
+/// `1.2::pale skin, bl|ush, smile::` 内时，当前段是组内子段 `bl`，
+/// 插入只替换该子段（吞掉光标后词尾 `ush`），组壳与组内其它词
+/// 原样保留，不再拼出 `1.2::pale skin, blush, ::` 或残留碎片。
+/// `{{a, b}}`、`[[a, b]]`、`(a, b:1.2)` 同理。
+class CompletionContext {
+  /// 内层查询词（已剥权重外壳与分类前缀）。
+  final String query;
+
+  /// 插入时保留的前缀外壳（如 `1.2::`、`1::artist:`、`{{`）。
+  /// 组内非首子段为空（壳在组首，不重复拼）。
+  final String prefix;
+
+  /// 插入时保留的后缀外壳（如 `::`、`}}`、`:1.2)`）；光标后原有
+  /// 的闭合符已被 [replaceEnd] 吞掉，靠这里拼回。
+  final String suffix;
+
+  /// 分类前缀强制的候选分类（artist: 等），无则 null。
+  final int? forcedCategory;
+
+  /// 原文中当前段的可替换区间 [replaceStart, replaceEnd)：
+  /// 含段首外壳（首子段时）与光标后词尾、闭合符。
+  final int replaceStart;
+  final int replaceEnd;
+
+  const CompletionContext({
+    required this.query,
+    required this.prefix,
+    required this.suffix,
+    required this.forcedCategory,
+    required this.replaceStart,
+    required this.replaceEnd,
+  });
+}
+
+typedef _ShellFrame = ({String kind, int openStart, int openEnd, bool group});
+
+/// 扫描 text[0..end) 的外壳栈与各深度最后一个段界逗号位置。
+/// 段界逗号：不在圆括号内的逗号（角色名 `(honkai: star rail)`
+/// 内的逗号不切段，与 splitPromptSegments 口径一致）。
+({List<_ShellFrame> stack, Map<int, int> lastCommaAtDepth}) _scanShells(
+    String text, int end) {
+  final stack = <_ShellFrame>[];
+  final lastComma = <int, int>{};
+  var i = 0;
+  while (i < end) {
+    final two = i + 1 < text.length ? text.substring(i, i + 2) : '';
+    if (two == '{{' || two == '[[' || two == '((') {
+      stack.add((
+        kind: two == '{{' ? 'brace' : (two == '[[' ? 'bracket' : 'dparen'),
+        openStart: i,
+        openEnd: i + 2, group: true,
+      ));
+      i += 2;
+      continue;
+    }
+    if (two == '}}' || two == ']]' || two == '))') {
+      final kind = two == '}}' ? 'brace' : (two == ']]' ? 'bracket' : 'dparen');
+      if (stack.isNotEmpty && stack.last.kind == kind) stack.removeLast();
+      i += 2;
+      continue;
+    }
+    if (two == '::') {
+      if (stack.isNotEmpty && stack.last.kind == 'weight') {
+        stack.removeLast();
+      } else {
+        // 数字权重开壳：:: 前紧贴数字（1.2:: / -0.8::）。
+        final m = RegExp(r'-?\d+(?:\.\d+)?$')
+            .firstMatch(text.substring(0, i));
+        if (m != null) {
+          stack.add((kind: 'weight', openStart: m.start, openEnd: i + 2, group: true));
+        }
+      }
+      i += 2;
+      continue;
+    }
+    final ch = text[i];
+    if (ch == '(') {
+      // 段首圆括号是权重组 (a, b:1.2)，组内逗号切段；标签后圆括号是
+      // 角色名限定 kafka (honkai: star rail)，组内逗号不切段。
+      var j = i - 1;
+      while (j >= 0 && text[j] == ' ') j--;
+      final groupParen = j < 0 ||
+          ',{[('.contains(text[j]) ||
+          (j >= 1 && text.substring(j - 1, j + 1) == '::');
+      stack.add(
+          (kind: 'paren', openStart: i, openEnd: i + 1, group: groupParen));
+    } else if (ch == ')') {
+      if (stack.isNotEmpty && stack.last.kind == 'paren') stack.removeLast();
+    } else if (ch == ',' && (stack.isEmpty || stack.last.group)) {
+      lastComma[stack.length] = i;
+    }
+    i++;
+  }
+  return (stack: stack, lastCommaAtDepth: lastComma);
+}
+
+/// 光标处当前段上下文。光标刚打完逗号 / 段为空 / 只剩外壳
+/// （如 `1.2::`、`artist:`）时 query 为空串，补全据此抑制——
+/// 补全只由实际输入字符触发。
+CompletionContext completionContextAt(String text, int cursor) {
+  final cur = cursor.clamp(0, text.length);
+  final scan = _scanShells(text, cur);
+  final stack = scan.stack;
+  final depth = stack.length;
+  final frame = stack.isEmpty ? null : stack.last;
+  final comma = scan.lastCommaAtDepth[depth];
+  final int replaceStart;
+  if (comma != null && comma >= (frame?.openEnd ?? 0)) {
+    // 组内/顶层非首子段：从逗号后（跳过空格）起替换，壳不重复拼。
+    var s = comma + 1;
+    while (s < cur && text[s] == ' ') s++;
+    replaceStart = s;
+  } else if (frame != null) {
+    // 壳内首子段：替换区间含壳首，插入时把壳拼回。
+    replaceStart = frame.openStart;
+  } else {
+    var s = 0;
+    while (s < cur && text[s] == ' ') s++;
+    replaceStart = s;
+  }
+  final raw = text.substring(replaceStart, cur);
+  final parsed = parseCompletionSegment(raw.trim());
+  // 非首子段 raw 不含壳，parsed 前缀只有分类前缀，正确；
+  // 首子段 raw 含壳，parsed 前缀即壳+分类。
+  final prefix = parsed.$2;
+  var suffix = parsed.$3;
+
+  // 向前扫光标后：吞当前段词尾，直到同深度段界逗号或本壳闭合符。
+  var replaceEnd = text.length;
+  final fwd = List<_ShellFrame>.of(stack);
+  var i = cur;
+  while (i < text.length) {
+    final two = i + 1 < text.length ? text.substring(i, i + 2) : '';
+    // 本壳闭合符（深度恰为光标深度时）：吞掉并记为 suffix 拼回。
+    if (fwd.length == depth && frame != null) {
+      String? closing;
+      if (frame.kind == 'weight' && two == '::') closing = '::';
+      if (frame.kind == 'brace' && two == '}}') closing = '}}';
+      if (frame.kind == 'bracket' && two == ']]') closing = ']]';
+      if (frame.kind == 'dparen' && two == '))') closing = '))';
+      if (frame.kind == 'paren') {
+        final m = RegExp(r'^:\d+(?:\.\d+)?\)').firstMatch(text.substring(i)) ??
+            (text[i] == ')' ? RegExp(r'^\)').firstMatch(text.substring(i)) : null);
+        if (m != null) closing = m.group(0);
+      }
+      if (closing != null) {
+        suffix = closing;
+        replaceEnd = i + closing.length;
+        break;
+      }
+    }
+    if (two == '{{' || two == '[[' || two == '((') {
+      fwd.add((
+        kind: two == '{{' ? 'brace' : (two == '[[' ? 'bracket' : 'dparen'),
+        openStart: i,
+        openEnd: i + 2, group: true,
+      ));
+      i += 2;
+      continue;
+    }
+    if (two == '}}' || two == ']]' || two == '))') {
+      final kind = two == '}}' ? 'brace' : (two == ']]' ? 'bracket' : 'dparen');
+      if (fwd.length > depth && fwd.last.kind == kind) {
+        fwd.removeLast();
+        i += 2;
+        continue;
+      }
+      // 外层壳闭合：当前段到此为止，不吞外层闭合符。
+      replaceEnd = i;
+      break;
+    }
+    if (two == '::') {
+      if (fwd.length > depth && fwd.last.kind == 'weight') {
+        fwd.removeLast();
+      } else if (fwd.length == depth && frame?.kind != 'weight') {
+        final m =
+            RegExp(r'-?\d+(?:\.\d+)?$').firstMatch(text.substring(0, i));
+        if (m != null && m.start >= cur) {
+          fwd.add((kind: 'weight', openStart: m.start, openEnd: i + 2, group: true));
+        }
+      }
+      i += 2;
+      continue;
+    }
+    final ch = text[i];
+    if (ch == '(') {
+      fwd.add((kind: 'paren', openStart: i, openEnd: i + 1, group: true));
+    } else if (ch == ')') {
+      if (fwd.length > depth && fwd.last.kind == 'paren') {
+        fwd.removeLast();
+      } else {
+        replaceEnd = i; // 外层圆括号闭合，不吞
+        break;
+      }
+    } else if (ch == ',' &&
+        fwd.length == depth &&
+        (frame == null || frame.group)) {
+      replaceEnd = i;
+      break;
+    }
+    i++;
+  }
+  // 段尾空格一并吞掉（闭合符前的空格已含在区间内时不回退过光标）。
+  if (suffix.isEmpty) {
+    while (replaceEnd > cur && text[replaceEnd - 1] == ' ') {
+      replaceEnd--;
+    }
+  }
+  return CompletionContext(
+    query: parsed.$1,
+    prefix: prefix,
+    suffix: suffix,
+    forcedCategory: parsed.$4,
+    replaceStart: replaceStart,
+    replaceEnd: replaceEnd,
+  );
+}
+
+/// 光标所在当前段的内层查询词（completionContextAt 的简版）。
+String completionSegmentAt(String text, int cursor) =>
+    completionContextAt(text, cursor).query;
+
+/// 把补全词插入光标处当前段：替换整段（含光标后词尾，P1-1），
+/// 保留权重/分类外壳（P1-2），artist: 不重复。返回 (新文本, 新光标)。
+/// 段后已有逗号时不另加分隔符，光标落到逗号后；段后为空时补
+/// `, ` 并把光标放其后，方便接着打下一个标签（既有手感）。
+(String, int) applyCompletionInsert(String text, int cursor, String base) {
+  final ctx = completionContextAt(text, cursor);
+  var b = base;
+  if (ctx.prefix.toLowerCase().endsWith('artist:') &&
+      b.toLowerCase().startsWith('artist:')) {
+    b = b.substring('artist:'.length);
+  }
+  final insert = '${ctx.prefix}$b${ctx.suffix}';
+  var head = text.substring(0, ctx.replaceStart);
+  final tail = text.substring(ctx.replaceEnd);
+  if (head.endsWith(',')) head = '$head ';
+  if (tail.startsWith(',')) {
+    final sep = RegExp(r'^,\s*').firstMatch(tail)!.group(0)!;
+    return ('$head$insert$tail', head.length + insert.length + sep.length);
+  }
+  if (tail.isEmpty) {
+    final newText = '$head$insert, ';
+    return (newText, newText.length);
+  }
+  return ('$head$insert$tail', head.length + insert.length);
+}
+
+/// 已写标签（联想/历史/已写置顶用，P1-2）：顶层分段后逐段剥壳，
+/// 权重组内子标签逐个展开并剥壳——`1.2::pale skin, blush::` 给出
+/// pale skin 与 blush，不再漏出 `blush::` 半截。保持出现顺序，
+/// 排除当前查询词本身。
+List<String> writtenCompletionTags(String text, {String exclude = ''}) {
+  final out = <String>[];
+  void addSegment(String segment) {
+    final s = segment.trim();
+    if (s.isEmpty) return;
+    final shell = parseWeightShell(s);
+    if (shell.$2.isNotEmpty) {
+      // 有外壳：内层再顶层分段递归（组内多词逐个展开）。
+      for (final inner in splitPromptSegments(shell.$1)) {
+        addSegment(inner);
+      }
+      return;
+    }
+    final parts = splitPromptSegments(s);
+    if (parts.length > 1) {
+      for (final p in parts) {
+        addSegment(p);
+      }
+      return;
+    }
+    final tag = parseCompletionSegment(s).$1.trim().toLowerCase();
+    if (tag.isNotEmpty) out.add(tag);
+  }
+
+  for (final seg in splitPromptSegments(text)) {
+    addSegment(seg);
+  }
+  final ex = exclude.trim().toLowerCase();
+  if (ex.isNotEmpty) out.removeWhere((e) => e == ex);
+  return out;
 }
 
 /// 是否显示补全（P1-2 抽取，逐行镜像 main.dart 的 showCompletion
