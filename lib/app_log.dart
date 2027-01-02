@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:share_plus/share_plus.dart';
 
+import 'log_mask.dart' as log_mask;
 import 'theme.dart';
 
 /// 客户端日志：环形保留最近 2000 条 / 7 天，持久化到本地文件。
@@ -20,6 +21,11 @@ class LogEntry {
   String get line =>
       '${time.toIso8601String().substring(0, 19).replaceAll('T', ' ')} '
       '[$level] [$tag] $message';
+
+  /// 落盘行：消息内换行转义（审计 P1-12），重启重读时堆栈续行不丢。
+  String get fileLine =>
+      '${time.toIso8601String().substring(0, 19).replaceAll('T', ' ')} '
+      '[$level] [$tag] ${AppLog.escapeMessage(message)}';
 }
 
 class AppLog {
@@ -37,17 +43,40 @@ class AppLog {
   final List<String> _pendingLines = [];
   Timer? _flushTimer;
 
+  /// 落盘串行链（审计 P1-12）：append/整文件重写/clear 全部排同一条链，
+  /// 不再并发交错；单步失败不拖死后续。
+  Future<void> _writeChain = Future.value();
+
+  Future<void> _enqueueWrite(Future<void> Function() op) {
+    final run = _writeChain.then((_) => op());
+    _writeChain = run.then((_) {}, onError: (_) {});
+    return run;
+  }
+
   List<LogEntry> get entries => List.unmodifiable(_entries);
 
-  static String maskSecrets(String s) {
-    // NovelAI Persistent Token 及任何长密钥串：只留尾 4 位
-    return s.replaceAllMapped(
-      RegExp(r'[A-Za-z0-9_\-]{24,}'),
-      (m) {
-        final v = m.group(0)!;
-        return '••••${v.substring(v.length - 4)}';
-      },
-    );
+  /// 结构化脱敏（审计 P1-2）：实现抽到 log_mask.dart 纯逻辑，
+  /// Bearer/键值/userinfo/sk-/JWT/长串全覆盖，只留尾 4 位。
+  static String maskSecrets(String s) => log_mask.maskSecrets(s);
+
+  /// 落盘转义：反斜杠先行，再换行/回车，单行可逆。
+  static String escapeMessage(String s) => s
+      .replaceAll('\\', '\\\\')
+      .replaceAll('\n', '\\n')
+      .replaceAll('\r', '\\r');
+
+  static String unescapeMessage(String s) {
+    final buf = StringBuffer();
+    for (var i = 0; i < s.length; i++) {
+      if (s[i] == '\\' && i + 1 < s.length) {
+        final n = s[i + 1];
+        if (n == 'n') { buf.write('\n'); i++; continue; }
+        if (n == 'r') { buf.write('\r'); i++; continue; }
+        if (n == '\\') { buf.write('\\'); i++; continue; }
+      }
+      buf.write(s[i]);
+    }
+    return buf.toString();
   }
 
   Future<void> init() async {
@@ -59,7 +88,7 @@ class AppLog {
         final lines = await _file!.readAsLines();
         final cutoff = DateTime.now().subtract(const Duration(days: 7));
         for (final line in lines) {
-          final e = _parse(line);
+          final e = parseLine(line);
           if (e != null && e.time.isAfter(cutoff)) _entries.add(e);
         }
         _trim();
@@ -68,14 +97,15 @@ class AppLog {
     _ready = true;
   }
 
-  LogEntry? _parse(String line) {
+  /// 解析一行落盘日志（单测入口）；格式不符返回 null。
+  static LogEntry? parseLine(String line) {
     final m = RegExp(r'^(\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}) '
             r'\[(INFO|WARN|ERROR)\] \[([^\]]+)\] (.*)$')
         .firstMatch(line);
     if (m == null) return null;
     final t = DateTime.tryParse(m.group(1)!.replaceAll(' ', 'T'));
     if (t == null) return null;
-    return LogEntry(t, m.group(2)!, m.group(3)!, m.group(4)!);
+    return LogEntry(t, m.group(2)!, m.group(3)!, unescapeMessage(m.group(4)!));
   }
 
   void _trim() {
@@ -91,7 +121,7 @@ class AppLog {
     _trim();
     if (_file != null) {
       // 批量落盘：800ms 合并追加，生成流式帧等高频日志不逐条写文件
-      _pendingLines.add(entry.line);
+      _pendingLines.add(entry.fileLine);
       _flushTimer ??= Timer(const Duration(milliseconds: 800), _flush);
     }
   }
@@ -100,13 +130,23 @@ class AppLog {
     _flushTimer = null;
     final f = _file;
     if (f == null || _pendingLines.isEmpty) return;
-    final text = '${_pendingLines.join('\n')}\n';
+    final pending = List<String>.of(_pendingLines);
     _pendingLines.clear();
-    if (_entries.length >= _maxEntries) {
-      f.writeAsString(exportText()).catchError((_) => f);
-    } else {
-      f.writeAsString(text, mode: FileMode.append).catchError((_) => f);
-    }
+    // 达上限时整文件重写（只写条目行，不带导出头）；快照在入队时取，
+    // 与 clear 的先后由串行链保证，不会复活已清日志。
+    final rewrite = _entries.length >= _maxEntries
+        ? '${_entries.map((e) => e.fileLine).join('\n')}\n'
+        : null;
+    _enqueueWrite(() async {
+      try {
+        if (rewrite != null) {
+          await f.writeAsString(rewrite);
+        } else {
+          await f.writeAsString('${pending.join('\n')}\n',
+              mode: FileMode.append);
+        }
+      } catch (_) {}
+    });
   }
 
   void info(String tag, String message) => log(tag, message);
@@ -147,10 +187,20 @@ class AppLog {
   String exportText() => '$_header${_entries.map((e) => e.line).join('\n')}\n';
 
   Future<void> clear() async {
+    // 同步清 pending + 定时器（审计 P1-12）：清空后旧日志不再复活；
+    // 截断排进串行链，已入队的旧写入先完成再被截断覆盖。
+    _flushTimer?.cancel();
+    _flushTimer = null;
+    _pendingLines.clear();
     _entries.clear();
-    try {
-      await _file?.writeAsString('');
-    } catch (_) {}
+    final f = _file;
+    if (f != null) {
+      await _enqueueWrite(() async {
+        try {
+          await f.writeAsString('');
+        } catch (_) {}
+      });
+    }
   }
 
   Future<File> exportFile() async {

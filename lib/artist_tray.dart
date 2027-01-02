@@ -1,8 +1,10 @@
-import 'dart:convert';
+
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 import 'package:path_provider/path_provider.dart';
+
+import 'json_file_store.dart';
 
 /// 画师托盘：逛灵感图库时攒下的待测画师，持久化到本地 JSON。
 class ArtistTrayItem {
@@ -26,9 +28,10 @@ class ArtistTrayItem {
         'addedAt': addedAt,
       };
   factory ArtistTrayItem.fromJson(Map<String, dynamic> j) => ArtistTrayItem(
-        name: (j['name'] ?? '') as String,
-        source: (j['source'] ?? 'danbooru') as String,
-        previewUrl: (j['previewUrl'] ?? '') as String,
+        name: j['name'] is String ? j['name'] as String : '',
+        source: j['source'] is String ? j['source'] as String : 'danbooru',
+        previewUrl:
+            j['previewUrl'] is String ? j['previewUrl'] as String : '',
         postId: (j['postId'] as num?)?.toInt() ?? 0,
         addedAt: (j['addedAt'] as num?)?.toInt() ?? 0,
       );
@@ -41,35 +44,28 @@ class ArtistTrayStore {
       ValueNotifier<List<ArtistTrayItem>>(const []);
   bool _loaded = false;
 
-  Future<File> _file() async {
+  // P1-6：共用 JsonFileStore（串行+原子写+损坏留档回退 bak）。
+  late final JsonFileStore _store = JsonFileStore.provider(() async {
     final dir = await getApplicationDocumentsDirectory();
     return File('${dir.path}/artist_tray.json');
-  }
+  });
 
   Future<void> init() async {
     if (_loaded) return;
     _loaded = true;
-    try {
-      final f = await _file();
-      if (await f.exists()) {
-        final data = jsonDecode(await f.readAsString());
-        if (data is List) {
-          items.value = data
-              .whereType<Map<String, dynamic>>()
-              .map(ArtistTrayItem.fromJson)
-              .where((e) => e.name.isNotEmpty)
-              .toList();
-        }
-      }
-    } catch (_) {}
+    final data = (await _store.read()).data;
+    if (data is List) {
+      items.value = data
+          .whereType<Map>()
+          .map((e) => ArtistTrayItem.fromJson(
+              e.map((k, v) => MapEntry('$k', v))))
+          .where((e) => e.name.isNotEmpty)
+          .toList();
+    }
   }
 
   Future<void> _save() async {
-    try {
-      final f = await _file();
-      await f.writeAsString(
-          jsonEncode(items.value.map((e) => e.toJson()).toList()));
-    } catch (_) {}
+    await _store.write(items.value.map((e) => e.toJson()).toList());
   }
 
   bool contains(String name) =>
@@ -111,34 +107,27 @@ class TestedArtistStore {
   static String normalize(String name) =>
       name.toLowerCase().replaceAll(RegExp(r'[_\s]+'), '');
 
-  Future<File> _file() async {
+  // P1-6：共用 JsonFileStore（串行+原子写+损坏留档回退 bak）。
+  late final JsonFileStore _store = JsonFileStore.provider(() async {
     final dir = await getApplicationDocumentsDirectory();
     return File('${dir.path}/tested_artists.json');
-  }
+  });
 
   Future<void> init() async {
     if (_loaded) return;
     _loaded = true;
-    try {
-      final f = await _file();
-      if (await f.exists()) {
-        final data = jsonDecode(await f.readAsString());
-        if (data is Map) {
-          records.value = {
-            for (final e in data.entries)
-              if (e.value is Map)
-                e.key.toString(): Map<String, dynamic>.from(e.value as Map),
-          };
-        }
-      }
-    } catch (_) {}
+    final data = (await _store.read()).data;
+    if (data is Map) {
+      records.value = {
+        for (final e in data.entries)
+          if (e.value is Map)
+            e.key.toString(): Map<String, dynamic>.from(e.value as Map),
+      };
+    }
   }
 
   Future<void> _save() async {
-    try {
-      final f = await _file();
-      await f.writeAsString(jsonEncode(records.value));
-    } catch (_) {}
+    await _store.write(records.value);
   }
 
   int countOf(String name) =>

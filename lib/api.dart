@@ -4,7 +4,9 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'app_log.dart';
+import 'base_url_guard.dart';
 import 'app_settings.dart';
+import 'gen_logic.dart';
 import 'official_presets.dart';
 import 'refs.dart';
 import 'characters.dart';
@@ -42,7 +44,11 @@ class Subscription {
 class ApiException implements Exception {
   final int? statusCode;
   final String message;
-  const ApiException(this.message, {this.statusCode});
+
+  /// 请求根本没发出去（参考文件缺失等本地预检失败）：确定未扣费，
+  /// 错误条不该按「扣费不确定」吓用户，也不给冷却。
+  final bool notSent;
+  const ApiException(this.message, {this.statusCode, this.notSent = false});
   String get friendly {
     switch (statusCode) {
       case 401:
@@ -72,13 +78,16 @@ String friendlyError(Object e) {
 /// 服务端明确拒绝（4xx）通常未生成未扣费；断连/超时/5xx 时服务端
 /// 可能已生成并扣费，必须提醒先查余额再重试，防重复扣费。
 String chargeNoteForError(Object e) {
+  if (e is ApiException && e.notSent) {
+    return '请求未发送，未扣费；按提示处理后可直接重试';
+  }
   if (e is ApiException) {
     final code = e.statusCode ?? 0;
     if (code >= 400 && code < 500) {
       return '服务端已拒绝本次请求，通常未扣费（以账户余额为准）';
     }
     if (code == 504) {
-      return '服务端排队超时（504），是否扣费不确定：先看账户余额变化，确认没扣再等冷却结束重试';
+      return '服务端排队超时（504），是否扣费不确定：先看账户余额变化，确认没扣再等冷却倒计时结束重试（连续 504 冷却会递增）';
     }
     if (code >= 500) {
       return '服务端异常，是否扣费不确定：先看账户余额变化，再决定是否重试';
@@ -89,6 +98,44 @@ String chargeNoteForError(Object e) {
     return '连接中断，服务端可能已生成并扣费：先查余额/画廊，确认没出图再重试，避免重复扣费';
   }
   return '图片未保存，是否扣费不确定：先看账户余额变化，再决定是否重试';
+}
+
+/// 流式失败后是否允许自动降级非流式重发（防双扣铁律）：
+/// 只认明确的「端点不支持」信号 404/405/415，且必须零帧、非 V5。
+/// 断连/超时/400/422 都不能证明服务端未受理未扣费，绝不自动重发，
+/// 交错误条让用户查余额后手动重试。
+bool shouldDegradeStreamToZip({
+  required bool isV5,
+  required int frames,
+  required int? statusCode,
+}) =>
+    !isV5 && frames == 0 && const [404, 405, 415].contains(statusCode);
+
+/// 图片魔数校验（PNG/JPEG/WebP）：代理/网关返回的 HTML/JSON 错误页
+/// 绝不能当图片落盘进画廊。
+bool hasImageMagic(Uint8List b) {
+  if (b.length >= 8 &&
+      b[0] == 0x89 && b[1] == 0x50 && b[2] == 0x4E && b[3] == 0x47 &&
+      b[4] == 0x0D && b[5] == 0x0A && b[6] == 0x1A && b[7] == 0x0A) {
+    return true; // PNG
+  }
+  if (b.length >= 3 && b[0] == 0xFF && b[1] == 0xD8 && b[2] == 0xFF) {
+    return true; // JPEG
+  }
+  if (b.length >= 12 &&
+      b[0] == 0x52 && b[1] == 0x49 && b[2] == 0x46 && b[3] == 0x46 &&
+      b[8] == 0x57 && b[9] == 0x45 && b[10] == 0x42 && b[11] == 0x50) {
+    return true; // WebP RIFF....WEBP
+  }
+  return false;
+}
+
+Uint8List requireImageMagic(Uint8List b, String what) {
+  if (!hasImageMagic(b)) {
+    throw ApiException(
+        '$what 返回内容不是有效图片（${b.length} 字节，可能是网关错误页），未保存；是否扣费不确定，先看账户余额再决定是否重试');
+  }
+  return b;
 }
 
 /// API 站点解析：官方与第三方反代共用 NovelAI 原生路径
@@ -124,16 +171,13 @@ class ApiSite {
       case 'pkppkq-direct':
         return pkppkqDirectBase;
       case 'custom':
-        var raw = SettingsStore.instance.settings.customApiBase.trim();
-        // 参考 Aaalice_Pocket 端点规范化：无 scheme 时默认补 https
-        if (raw.isNotEmpty && !raw.contains('://')) raw = 'https://$raw';
-        final uri = Uri.tryParse(raw);
-        if (uri != null &&
-            (uri.scheme == 'https' || uri.scheme == 'http') &&
-            uri.host.isNotEmpty) {
-          return raw.replaceAll(RegExp(r'/+$'), '');
-        }
-        AppLog.instance.warn('API站点', '自定义 Base URL 无效「$raw」，回落官方');
+        // 审计 P1-1：只 https（http 仅 localhost/局域网，保存时已二次
+        // 确认）；剥 userinfo/query；日志只记 host，绝不记原文。
+        final check =
+            checkBaseUrl(SettingsStore.instance.settings.customApiBase);
+        if (check.ok) return check.sanitized!;
+        AppLog.instance
+            .warn('API站点', '自定义 Base 无效（host=${check.hostForLog}），回落官方');
         return officialBase;
       default:
         return officialBase;
@@ -151,10 +195,51 @@ class NovelAiApi {
   // 与真断连无法区分；靠代次识别「用户取消」，绝不触发断连降级重试
   // （日志实证：取消后 0.9s 零帧断连被当真断连，自动非流式又生了一张）。
   int _genEpoch = 0;
-  // 流式熔断：连续 2 次响应头前零帧断连后，本次运行内直接走非流式，
-  // 不再每张先白等 30s 断连再降级；流式成功一次即清零。
-  int _streamPreHeaderDrops = 0;
+  // 流式熔断（审计 P1-11）：按站点隔离，连续 2 次响应头前零帧断连后
+  // 直接走非流式（预先选路，不重发已发请求）；10 分钟后半开放行
+  // 一次探活，流式成功清零。切站点/账号不互相污染。
+  final StreamCircuitBreaker _streamBreaker = StreamCircuitBreaker();
+  // V5 连续 504 计数（审计 P1-11）：冷却随之递增，成功一次清零。
+  int _consecutive504 = 0;
+  int get consecutive504 => _consecutive504;
+
+  /// 记录一次 504 并返回连续次数（主页/重绘失败时调用，算递增冷却）。
+  int note504() => ++_consecutive504;
+
+  /// 生成成功清零连续 504。
+  void noteGenSuccess() => _consecutive504 = 0;
+
   final Map<String, Future<Subscription>> _subInFlight = {};
+
+  // 参考图编码缓存（审计 P1-6）：批量每张不再整文件重读+base64，
+  // 以 路径|大小|修改时间 为键，文件变了自动失效；上限 24 条防内存涨。
+  static final Map<String, String> _encodedCache = {};
+
+  /// 预检 + 编码一张本地图：文件缺失时定位到具体哪张并明确未发送
+  /// 未扣费（旧版抛原始 FileSystemException，重试必再失败）。
+  Future<String> _encodeLocalImage(String path, String what) async {
+    final file = File(path);
+    final stat = await file.stat();
+    if (stat.type == FileSystemEntityType.notFound) {
+      final name = path.split('/').last;
+      throw ApiException(
+          '$what文件已不存在（$name），请移除或重新选择这张图后重试',
+          notSent: true);
+    }
+    final key =
+        '$path|${stat.size}|${stat.modified.millisecondsSinceEpoch}';
+    final cached = _encodedCache.remove(key);
+    if (cached != null) {
+      _encodedCache[key] = cached; // LRU 续命
+      return cached;
+    }
+    final encoded = base64Encode(await file.readAsBytes());
+    _encodedCache[key] = encoded;
+    while (_encodedCache.length > 24) {
+      _encodedCache.remove(_encodedCache.keys.first);
+    }
+    return encoded;
+  }
 
   void cancel() {
     _genEpoch++;
@@ -258,7 +343,18 @@ class NovelAiApi {
     List<PreciseRef> preciseRefs = const [],
     bool streamPreview = false,
     void Function(Uint8List frame, int? stepIx)? onStreamFrame,
+    // 真实进展回调（响应头/每一帧到达）：与预览开关解耦无条件触发，
+    // 主页看门狗只按它计时；预览关时也必须有，否则正常生成被误杀。
+    void Function()? onProgress,
   }) async {
+    // 取消代次必须在入口第一行捕获：读参考/图生图文件期间用户取消时，
+    // 若读完才捕获新代次，取消就失效、请求照发扣费（审计 P0-3）。
+    final epoch = _genEpoch;
+    bool cancelled() => epoch != _genEpoch;
+    void throwIfCancelled() {
+      if (cancelled()) throw const ApiException('已取消生成');
+    }
+
     final isV5 = model.contains('diffusion-5');
     var fullPrompt = prompt.trim();
     // 官方正面质量预设：拼到末尾，不改写用户提示词/固定标签
@@ -279,10 +375,22 @@ class NovelAiApi {
     final coords =
         useCharCoords(effectiveChars, autoPosition: charAutoPosition);
     // 精确参考：五组平行数组（字段形状按 NovelAI 文档，V5 细节待实机验证）
-    final activeRefs = preciseRefs.where((r) => r.enabled).toList();
+    // api 层硬截断（审计 P1-5）：超模型上限/V4.5 服装参考不再全发或
+    // 静默改类型，截断情况记日志，面板/切模型时另有用户提示。
+    final truncation = truncatePreciseRefs(preciseRefs, isV5);
+    final activeRefs = truncation.kept;
+    if (truncation.droppedOverLimit > 0 ||
+        truncation.droppedCostume > 0 ||
+        truncation.strengthClamped > 0) {
+      AppLog.instance.warn('生成',
+          '精确参考硬截断：发送 ${activeRefs.length} 张，超上限剔除 ${truncation.droppedOverLimit} 张，V4.5 服装剔除 ${truncation.droppedCostume} 张，强度钳制 ${truncation.strengthClamped} 张');
+    }
     final refImages = <String>[];
-    for (final r in activeRefs) {
-      refImages.add(base64Encode(await File(r.path).readAsBytes()));
+    for (var i = 0; i < activeRefs.length; i++) {
+      final r = activeRefs[i];
+      refImages.add(
+          await _encodeLocalImage(r.path, '精确参考第 ${i + 1} 张（${r.typeLabel}）'));
+      throwIfCancelled();
     }
     final parameters = <String, dynamic>{
       'params_version': isV5 ? 4 : 3,
@@ -328,8 +436,10 @@ class NovelAiApi {
       // 局部重绘：action=infill，image 原图 + mask 蒙版（白=重绘区）。
       // 字段形状按 NovelAI 公开 infill 形状，add_original_image=true 保留未涂区，
       // strength/noise 沿用图生图语义，待实机验证。
-      parameters['image'] =
-          base64Encode(await File(inpaint.path).readAsBytes());
+      // 缩放副本字节优先（与蒙版同尺寸）；无副本才读原图文件。
+      parameters['image'] = inpaint.imageBytes != null
+          ? base64Encode(inpaint.imageBytes!)
+          : await _encodeLocalImage(inpaint.path, '局部重绘原图');
       parameters['mask'] = base64Encode(inpaint.maskPng);
       parameters['add_original_image'] = true;
       parameters['strength'] = 1;
@@ -337,13 +447,14 @@ class NovelAiApi {
       parameters['extra_noise_seed'] = seed;
     }
     if (img2img != null) {
-      // 图生图：action=img2img，image 为 base64 原图
+      // 图生图：action=img2img，image 为 base64 原图（预检+缓存编码）
       parameters['image'] =
-          base64Encode(await File(img2img.path).readAsBytes());
+          await _encodeLocalImage(img2img.path, '图生图参考图');
       parameters['strength'] = img2img.strength;
       parameters['noise'] = img2img.noise;
       parameters['extra_noise_seed'] = seed;
     }
+    throwIfCancelled(); // 读文件阶段取消在此拦截，绝不发出请求
     if (activeRefs.isNotEmpty) {
       parameters['director_reference_images'] = refImages;
       parameters['director_reference_descriptions'] = [
@@ -393,39 +504,42 @@ class NovelAiApi {
         '开始 $kind 站点=${ApiSite.label} model=$model ${width}x$height steps=$steps cfg=$scale seed=$seed');
     AppLog.instance.breadcrumb('发起$kind ${width}x$height $steps步 seed=$seed');
     final sw = Stopwatch()..start();
-    final epoch = _genEpoch;
-    bool cancelled() => epoch != _genEpoch;
+    throwIfCancelled();
     // V5 只能走流式端点：社区实测 /ai/generate-image ZIP 对 V4/V4.5/V5
     // 返回 500，beta.6 的零帧降级非流式对 V5 是降到必失败的端点。
     // 故 V5 强制流式（预览关时只不用中间帧），失败绝不降级 ZIP，
-    // 改走错误条延迟重试；非 V5 保留原降级/熔断逻辑。
-    final useStream = isV5 || (streamPreview && _streamPreHeaderDrops < 2);
-    if (!isV5 && streamPreview && _streamPreHeaderDrops >= 2) {
-      AppLog.instance.warn('生成', '流式已连续 $_streamPreHeaderDrops 次响应头前断连，本次直接非流式生成（重启应用或流式恢复后自动重试流式）');
+    // 改走错误条延迟重试；非 V5 仅 404/405/415 降级，断连不重发。
+    final siteKey = ApiSite.base;
+    final streamAllowed = _streamBreaker.allowsStream(siteKey, DateTime.now());
+    final useStream = isV5 || (streamPreview && streamAllowed);
+    if (!isV5 && streamPreview && !streamAllowed) {
+      AppLog.instance.warn('生成',
+          '流式熔断中（本站连续 ${_streamBreaker.dropsFor(siteKey)} 次响应头前断连），本次直接非流式生成（10 分钟后自动探活一次流式）');
     }
     if (useStream) {
       // 流式生成：POST /ai/generate-image-stream，parameters.stream='msgpack'。
       // 社区 SDK 实证帧格式：4 字节大端长度 + msgpack map
       // {event_type: intermediate/final, samp_ix, step_ix, image: bytes}；
       // SSE 模式多只有最终 newImage 帧，故用 msgpack 拿真实中间帧。
-      // V5 是否支持未实机验证：无帧且接口明确拒绝时自动降级非流式；
-      // 已收到帧后失败不重试，避免重复扣费。
+      // 仅端点不支持（404/405/415）且零帧时降级；断连/已收帧绝不重试。
       parameters['stream'] = 'msgpack';
       var frames = 0;
       var headersReceived = false;
       try {
         final img = await _postStream(token, body, kind, sw, (frame, stepIx) {
           frames++;
+          onProgress?.call(); // 无条件：预览开关只控制是否显示帧
           if (streamPreview) onStreamFrame?.call(frame, stepIx);
-        }, onHeaders: () => headersReceived = true);
-        _streamPreHeaderDrops = 0;
+        }, onHeaders: () {
+          headersReceived = true;
+          onProgress?.call();
+        }, isCancelled: cancelled, onProgress: onProgress);
+        _streamBreaker.recordSuccess(siteKey);
         return img;
       } catch (e) {
         if (cancelled()) throw ApiException('已取消生成');
         final code = e is ApiException ? e.statusCode : null;
-        // 断连降级：零帧到达且失败很早（<6s，服务端尚未开始出图）时
-        // 自动降级非流式重试一次防丢图；已收到帧或耗时较长说明服务端
-        // 可能已生成并扣费，绝不重试防双扣。
+        // 降级重发只认端点不支持信号；断连类一律不自动重发防双扣。
         final connDropped =
             e is HttpException || e is SocketException || e is TimeoutException;
         if (isV5) {
@@ -434,27 +548,30 @@ class NovelAiApi {
           AppLog.instance.warn('生成',
               'V5 流式失败（HTTP ${code ?? '-'}，零帧=$frames 响应头=${headersReceived ? '已收' : '未收'}），不降级非流式，等冷却后手动重试');
           rethrow;
-        } else if (frames == 0 && const [400, 404, 405, 415, 422].contains(code)) {
-          AppLog.instance.warn('生成', '流式接口拒绝 HTTP $code，自动降级非流式生成');
+        } else if (shouldDegradeStreamToZip(
+            isV5: isV5, frames: frames, statusCode: code)) {
+          // 只有明确的端点不支持（404/405/415）才自动降级重发：
+          // 服务端明确拒绝、未受理，降级不会双扣。
+          AppLog.instance.warn('生成', '流式接口不支持 HTTP $code，自动降级非流式生成');
           parameters.remove('stream');
         } else if (frames == 0 && connDropped && !headersReceived) {
-          // 响应头前零帧断连（典型：排队约 30s 连接被中间层/服务端回收，
-          // 日志 30133ms）：旧版只降级 <6s 的早断，30s 断连直接报错，
-          // 用户每张都卡。此时服务端尚未回任何响应，自动降级非流式
-          // 同参数重试一次；已收到响应头说明服务端已受理，绝不重试防双扣。
-          _streamPreHeaderDrops++;
+          // 响应头前零帧断连：请求体已发出，服务端可能已受理/已生成，
+          // 无响应头不能证明未扣费。绝不自动重发（旧版 3s 后降级重发
+          // 可双扣，审计 P0-1）；只记熔断计数，下次直接走非流式，
+          // 本次交错误条查余额后手动重试。
+          final drops =
+              _streamBreaker.recordDrop(siteKey, DateTime.now());
           AppLog.instance.warn('生成',
-              '流式响应头前断连（零帧，${sw.elapsedMilliseconds}ms，连续第 $_streamPreHeaderDrops 次），3s 后自动降级非流式重试一次');
-          parameters.remove('stream');
-          await Future<void>.delayed(const Duration(seconds: 3));
-          if (cancelled()) throw ApiException('已取消生成');
+              '流式响应头前断连（零帧，${sw.elapsedMilliseconds}ms，本站连续第 $drops 次），不自动重发防双扣，等查余额后手动重试');
+          rethrow;
         } else {
           rethrow;
         }
       }
     }
-    if (cancelled()) throw ApiException('已取消生成');
-    return _postZip(token, body, kind, sw);
+    throwIfCancelled();
+    return _postZip(token, body, kind, sw,
+        onHeaders: onProgress, isCancelled: cancelled);
   }
 
   static String _detailForLog(String detail) {
@@ -465,7 +582,9 @@ class NovelAiApi {
 
   static String _httpGenMessage(int code, String detail) {
     if (code == 504) {
-      return '服务端排队超时（HTTP 504）：NovelAI 算力繁忙，额度内生成排队更久。等 30–60 秒再重试；重试前先看 Anlas 有没有扣，避免重复扣费';
+      // 文案与实际冷却对齐（审计 P1-1）：只报错误条倒计时，
+      // 不写死秒数（连续 504 冷却递增，写死必对不上）。
+      return '服务端排队超时（HTTP 504）：NovelAI 算力繁忙，额度内生成排队更久。等错误条冷却倒计时结束再重试；重试前先看 Anlas 有没有扣，避免重复扣费';
     }
     if (code == 502 || code == 503) {
       return 'NovelAI 服务暂时不可用（HTTP $code），稍后重试；重试前先看 Anlas 有没有扣，避免重复扣费';
@@ -476,7 +595,8 @@ class NovelAiApi {
   }
 
   Future<Uint8List> _postZip(String token, Map<String, dynamic> body,
-      String kind, Stopwatch sw) async {
+      String kind, Stopwatch sw,
+      {void Function()? onHeaders, bool Function()? isCancelled}) async {
     final client = HttpClient()
       ..connectionTimeout = const Duration(seconds: 20)
       // idleTimeout 绝不能设 30s：日志实证流式请求恰在 30133ms 被
@@ -492,6 +612,9 @@ class NovelAiApi {
       final req = await client
           .postUrl(ApiSite.uri('/ai/generate-image'))
           .timeout(const Duration(seconds: 25));
+      if (isCancelled?.call() ?? false) {
+        throw const ApiException('已取消生成');
+      }
       req.headers.set('Authorization', 'Bearer $token');
       req.headers.set('Content-Type', 'application/json');
       req.headers.set('Accept', 'application/zip');
@@ -503,6 +626,7 @@ class NovelAiApi {
           'NovelAI-Client-Flutter/${AppLog.appVersion.isEmpty ? 'unknown' : AppLog.appVersion}');
       req.add(utf8.encode(jsonEncode(body)));
       final resp = await req.close().timeout(const Duration(seconds: 180));
+      onHeaders?.call();
       // 响应体同样要有空闲超时：只给响应头设超时时，服务端发完头
       // 中途停流会让 fold 永远等下去（一直卡生成中的主因之一）。
       final bytes = await resp
@@ -537,7 +661,9 @@ class NovelAiApi {
       String kind,
       Stopwatch sw,
       void Function(Uint8List frame, int? stepIx) onFrame,
-      {void Function()? onHeaders}) async {
+      {void Function()? onHeaders,
+      bool Function()? isCancelled,
+      void Function()? onProgress}) async {
     final client = HttpClient()
       ..connectionTimeout = const Duration(seconds: 20)
       // idleTimeout 绝不能设 30s：日志实证流式请求恰在 30133ms 被
@@ -551,6 +677,9 @@ class NovelAiApi {
       final req = await client
           .postUrl(ApiSite.uri('/ai/generate-image-stream'))
           .timeout(const Duration(seconds: 25));
+      if (isCancelled?.call() ?? false) {
+        throw const ApiException('已取消生成');
+      }
       req.headers.set('Authorization', 'Bearer $token');
       req.headers.set('Content-Type', 'application/json');
       req.headers.set('Accept', 'application/x-msgpack');
@@ -574,7 +703,7 @@ class NovelAiApi {
             statusCode: resp.statusCode);
       }
       final frames = GenFrameBuffer();
-      Uint8List? finalImage;
+      Uint8List? finalImage; // 只认终帧携带的图片，中间帧绝不充成品
       var frameCount = 0;
       var sawFinal = false;
       // 空闲超时 75s（旧版 180s 且终帧后还要等服务端关连接，
@@ -599,25 +728,29 @@ class NovelAiApi {
             image = base64Decode(raw);
           }
           frameCount++;
+          onProgress?.call(); // 任意帧到达都算进展，与预览开关无关
           AppLog.instance.info('生成',
               '流式帧 #$frameCount event=$eventType step=$stepIx bytes=${image?.length ?? 0}');
+          final isFinal = eventType == 'final' || eventType == 'newImage';
           if (image != null && image.isNotEmpty) {
             onFrame(image, stepIx);
-            finalImage = image;
+            if (isFinal) finalImage = image;
           }
-          if (eventType == 'final' || eventType == 'newImage') {
-            sawFinal = true;
-          }
+          if (isFinal) sawFinal = true;
         }
         // 收到终帧立即结束，不等连接关闭
         if (sawFinal && finalImage != null) break;
       }
-      if (finalImage == null) {
-        throw Exception('流式生成未收到图片帧');
+      if (!sawFinal || finalImage == null) {
+        // 中途断开/终帧无图：中间帧是低清预览，绝不当成品保存；
+        // 服务端可能已生成扣费，按扣费不确定交错误条。
+        throw ApiException(sawFinal
+            ? '流式生成终帧未携带图片，未保存；是否扣费不确定，先看账户余额再决定是否重试'
+            : '流式生成未收到终帧（已收 $frameCount 帧），未保存；是否扣费不确定，先看账户余额再决定是否重试');
       }
       AppLog.instance.info('生成',
           '$kind 流式成功 帧数=$frameCount 耗时 ${sw.elapsedMilliseconds}ms 最终 ${finalImage.length} 字节');
-      return finalImage;
+      return requireImageMagic(finalImage, '$kind 流式生成');
     } catch (e) {
       if (e is! ApiException) {
         AppLog.instance.error('生成',
@@ -736,9 +869,15 @@ Uint8List extractFirstFromZip(Uint8List zip) {
       final name = utf8.decode(zip.sublist(off + 46, off + 46 + nameLen),
           allowMalformed: true);
       if (!name.endsWith('/') && compSize > 0) {
+        if (localOff + 30 > zip.length) {
+          throw const ApiException('生成返回的 ZIP 已损坏，未保存；是否扣费不确定，先看账户余额再决定是否重试');
+        }
         final lNameLen = data.getUint16(localOff + 26, Endian.little);
         final lExtraLen = data.getUint16(localOff + 28, Endian.little);
         final contentStart = localOff + 30 + lNameLen + lExtraLen;
+        if (contentStart + compSize > zip.length) {
+          throw const ApiException('生成返回的 ZIP 已损坏，未保存；是否扣费不确定，先看账户余额再决定是否重试');
+        }
         final content = zip.sublist(contentStart, contentStart + compSize);
         final out = method == 0
             ? Uint8List.fromList(content)
@@ -747,14 +886,20 @@ Uint8List extractFirstFromZip(Uint8List zip) {
                 : throw Exception('不支持的 zip 压缩方式 $method');
         AppLog.instance.info(
             '生成', 'zip 解包 $name 方法=$method 压缩=$compSize 解出=${out.length} 字节');
-        return out;
+        return requireImageMagic(out, '生成 ZIP 解包');
       }
       off += 46 + nameLen + extraLen + commentLen;
     }
   }
-  // 不是 zip 时按原始图片字节处理
-  AppLog.instance.warn('生成', '返回内容无 zip 中央目录，按原始字节处理 ${zip.length} 字节');
-  return zip;
+  // 无中央目录：只有魔数确认为图片才按原始字节处理，
+  // 否则是网关 HTML/JSON 错误页，报错未保存，绝不存成 .png。
+  if (hasImageMagic(zip)) {
+    AppLog.instance.warn(
+        '生成', '返回内容无 zip 中央目录但为有效图片，按原始字节处理 ${zip.length} 字节');
+    return zip;
+  }
+  throw ApiException(
+      '生成返回内容不是有效 ZIP/图片（${zip.length} 字节，可能是网关错误页），未保存；是否扣费不确定，先看账户余额再决定是否重试');
 }
 
 /// 极简 MessagePack 解码（只覆盖流式帧用到的 map/str/bin/int/bool/nil/array）。

@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart' show ValueNotifier;
 import 'package:path_provider/path_provider.dart';
 
 import 'app_log.dart';
+import 'base_url_guard.dart';
 
 /// 生成中「取消」按钮的触发方式。
 enum CancelMode {
@@ -138,7 +139,8 @@ class AppSettings {
 
   void setExploreSort(String source, String v) {
     if (source == 'gelbooru') {
-      exploreSortGel = v;
+      // Gel 无收藏数排序（P1-9），不存假 fav。
+      exploreSortGel = v == 'fav' ? 'new' : v;
     } else {
       exploreSortDan = v;
     }
@@ -704,8 +706,13 @@ class AppSettings {
           defaults.exploreRatingGel,
       exploreSortDan:
           _parseSort(json['exploreSortDan']) ?? defaults.exploreSortDan,
-      exploreSortGel:
-          _parseSort(json['exploreSortGel']) ?? defaults.exploreSortGel,
+      // Gel 无收藏数排序（P1-9）：存量 fav 回落最新，不再假排序；
+      // Dan 的 fav 保留（order:favcount 真排序）。
+      exploreSortGel: (_parseSort(json['exploreSortGel']) ??
+                  defaults.exploreSortGel) ==
+              'fav'
+          ? 'new'
+          : (_parseSort(json['exploreSortGel']) ?? defaults.exploreSortGel),
       exploreQueryDan: json['exploreQueryDan'] is String
           ? json['exploreQueryDan'] as String
           : defaults.exploreQueryDan,
@@ -794,8 +801,9 @@ class AppSettings {
               .contains(json['apiSite'])
           ? json['apiSite'] as String
           : defaults.apiSite,
+      // 审计 P1-1：存量地址读入即清洗（剥 userinfo/query，公网 http 清空）
       customApiBase: json['customApiBase'] is String
-          ? json['customApiBase'] as String
+          ? sanitizeBaseUrlOrEmpty(json['customApiBase'] as String)
           : defaults.customApiBase,
       dotsWindow: const [3, 5, 7, 9].contains(_parseInt(json['dotsWindow']))
           ? _parseInt(json['dotsWindow'])!
@@ -803,7 +811,9 @@ class AppSettings {
       themeMode: const [0, 1, 2].contains(_parseInt(json['themeMode']))
           ? _parseInt(json['themeMode'])!
           : defaults.themeMode,
-      aiBaseUrl: json['aiBaseUrl'] is String ? json['aiBaseUrl'] as String : '',
+      aiBaseUrl: json['aiBaseUrl'] is String
+          ? sanitizeBaseUrlOrEmpty(json['aiBaseUrl'] as String)
+          : '',
       aiModel: json['aiModel'] is String ? json['aiModel'] as String : '',
       aiThinking:
           const ['off', 'low', 'medium', 'high'].contains(json['aiThinking'])

@@ -8,6 +8,7 @@ import 'package:flutter/services.dart';
 import 'package:path_provider/path_provider.dart';
 
 import 'app_log.dart';
+import 'json_file_store.dart';
 import 'theme.dart';
 
 /// SillyTavern 风格预设在水苍玉里的适配层。
@@ -40,6 +41,12 @@ class AiTavernEntry {
   bool enabled;
   String marker; // personaDescription / charDescription / chatHistory 等
   bool builtin;
+  // SillyTavern injection 语义（P1-7）：position 0=相对顺序，
+  // 1=in-chat 按 depth 注入历史。导入保留、导出写回，不再丢弃。
+  int injectionPosition;
+  int injectionDepth;
+  int injectionOrder;
+  bool forbidOverrides;
 
   AiTavernEntry({
     required this.id,
@@ -50,6 +57,10 @@ class AiTavernEntry {
     this.enabled = true,
     this.marker = '',
     this.builtin = false,
+    this.injectionPosition = 0,
+    this.injectionDepth = 4,
+    this.injectionOrder = 100,
+    this.forbidOverrides = false,
   });
 
   bool get isMarker => marker.isNotEmpty;
@@ -63,6 +74,10 @@ class AiTavernEntry {
         enabled: enabled,
         marker: marker,
         builtin: builtin ?? this.builtin,
+        injectionPosition: injectionPosition,
+        injectionDepth: injectionDepth,
+        injectionOrder: injectionOrder,
+        forbidOverrides: forbidOverrides,
       );
 
   Map<String, dynamic> toJson() => {
@@ -74,6 +89,10 @@ class AiTavernEntry {
         'enabled': enabled,
         'marker': marker,
         'builtin': builtin,
+        'injectionPosition': injectionPosition,
+        'injectionDepth': injectionDepth,
+        'injectionOrder': injectionOrder,
+        'forbidOverrides': forbidOverrides,
       };
 
   factory AiTavernEntry.fromJson(Map<dynamic, dynamic> j) => AiTavernEntry(
@@ -87,6 +106,10 @@ class AiTavernEntry {
         enabled: j['enabled'] != false,
         marker: _ts(j['marker']),
         builtin: j['builtin'] == true,
+        injectionPosition: _ti(j['injectionPosition'], 0),
+        injectionDepth: _ti(j['injectionDepth'], 4),
+        injectionOrder: _ti(j['injectionOrder'], 100),
+        forbidOverrides: j['forbidOverrides'] == true,
       );
 }
 
@@ -270,10 +293,10 @@ class AiTavernPreset {
               'enabled': e.enabled,
               'marker': e.isMarker,
               'system_prompt': e.role == 'system',
-              'injection_position': 0,
-              'injection_depth': 4,
-              'injection_order': 100,
-              'forbid_overrides': false,
+              'injection_position': e.injectionPosition,
+              'injection_depth': e.injectionDepth,
+              'injection_order': e.injectionOrder,
+              'forbid_overrides': e.forbidOverrides,
             }
         ],
         'prompt_order': [
@@ -574,27 +597,68 @@ AiTavernImportResult parseSillyTavernPreset(
   }
   final warnings = <String>[];
   final byId = <String, Map<dynamic, dynamic>>{};
+  var dupPromptIds = 0;
   for (final p in rawPrompts) {
     if (p is Map && _ts(p['identifier']).isNotEmpty) {
-      byId[_ts(p['identifier'])] = p;
+      final id = _ts(p['identifier']);
+      // 重复 identifier：保留先出现的一条并警告（P1-7），
+      // 不再后覆盖先、悄悄换内容。
+      if (byId.containsKey(id)) {
+        dupPromptIds++;
+      } else {
+        byId[id] = p;
+      }
     }
+  }
+  if (dupPromptIds > 0) {
+    warnings.add('$dupPromptIds 条 identifier 重复，已保留先出现的一条');
   }
   if (byId.isEmpty) {
     throw const FormatException('预设里没有可识别的条目');
   }
 
+  // prompt_order 选组（P1-7）：优先 character_id=100001（酒馆默认
+  // 角色组），否则选有效条目最多的一组，不再盲取第一组。
   final order = <({String id, bool enabled})>[];
   final rawOrder = data['prompt_order'];
-  if (rawOrder is List && rawOrder.isNotEmpty && rawOrder.first is Map) {
-    final list = (rawOrder.first as Map)['order'];
-    if (list is List) {
-      for (final o in list) {
-        if (o is Map && byId.containsKey(_ts(o['identifier']))) {
-          order.add((
-            id: _ts(o['identifier']),
-            enabled: o['enabled'] != false,
-          ));
+  if (rawOrder is List && rawOrder.isNotEmpty) {
+    final groups = <({Object? characterId, List<dynamic> list, int valid})>[];
+    for (final g in rawOrder) {
+      if (g is! Map) continue;
+      final list = g['order'];
+      if (list is! List) continue;
+      final valid = list
+          .where((o) => o is Map && byId.containsKey(_ts(o['identifier'])))
+          .length;
+      groups.add((characterId: g['character_id'], list: list, valid: valid));
+    }
+    if (groups.isNotEmpty) {
+      var chosen = groups.first;
+      for (final g in groups) {
+        if ('${g.characterId}' == '100001') {
+          chosen = g;
+          break;
         }
+        if (g.valid > chosen.valid) chosen = g;
+      }
+      if (groups.length > 1) {
+        warnings.add('prompt_order 有 ${groups.length} 组，已选用 '
+            'character_id=${chosen.characterId} 的一组（${chosen.valid} 条）');
+      }
+      final seenOrder = <String>{};
+      var dupOrderIds = 0;
+      for (final o in chosen.list) {
+        if (o is Map && byId.containsKey(_ts(o['identifier']))) {
+          final id = _ts(o['identifier']);
+          if (!seenOrder.add(id)) {
+            dupOrderIds++;
+            continue;
+          }
+          order.add((id: id, enabled: o['enabled'] != false));
+        }
+      }
+      if (dupOrderIds > 0) {
+        warnings.add('prompt_order 里 $dupOrderIds 条重复，已去重');
       }
     }
   }
@@ -646,11 +710,36 @@ AiTavernImportResult parseSillyTavernPreset(
           : (isSectionStart || isSectionEnd ? '分组标题' : currentGroup),
       enabled: item.enabled,
       marker: marker,
+      injectionPosition: _ti(p['injection_position'], 0),
+      injectionDepth: _ti(p['injection_depth'], 4),
+      injectionOrder: _ti(p['injection_order'], 100),
+      forbidOverrides: p['forbid_overrides'] == true,
     ));
     if (isSectionEnd) currentGroup = '未分组';
   }
   if (truncated > 0) {
     warnings.add('$truncated 条超长条目已截到 60000 字，避免拖垮手机编辑器');
+  }
+  // injection 语义（P1-7）：字段已保留并可导出写回；组装时
+  // in-chat 条目按历史后条目处理（depth/order 排序），明示差异。
+  final inChat = entries.where((e) => e.injectionPosition == 1).length;
+  if (inChat > 0) {
+    warnings.add('$inChat 条 in-chat 注入条目（injection_position=1）'
+        '已保留注入设置，组装时按历史后条目处理，不按 depth 插入历史中间');
+  }
+  final forbid = entries.where((e) => e.forbidOverrides).length;
+  if (forbid > 0) {
+    warnings.add('$forbid 条 forbid_overrides 已保留记录，水苍玉组装不执行覆盖保护');
+  }
+  // 不支持的采样字段明示丢弃，不再静默（P1-7）。
+  final droppedSampling = <String>[
+    if (_td(data['top_k'], 0) > 0) 'top_k',
+    if (_td(data['min_p'], 0) > 0) 'min_p',
+    if (_td(data['repetition_penalty'], 0) != 0) 'repetition_penalty',
+    if (data['openai_max_context'] != null) 'openai_max_context',
+  ];
+  if (droppedSampling.isNotEmpty) {
+    warnings.add('以下采样字段水苍玉不支持、未导入：${droppedSampling.join('、')}');
   }
 
   final extensions = data['extensions'];
@@ -762,7 +851,11 @@ class AiTavernPresetStore {
   /// 无此键（v0.8.70 及更早）条目本就完整，不补、不复活用户删的条目。
   int builtinSlimVersion = 2;
   bool _loaded = false;
-  Future<void> _saveChain = Future.value();
+  // P1-6：共用 JsonFileStore（串行+原子写+损坏留档回退 bak）。
+  late final JsonFileStore _store = JsonFileStore.provider(() async {
+    final dir = await getApplicationDocumentsDirectory();
+    return File('${dir.path}/ai_tavern_presets.json');
+  });
 
   AiTavernPreset? get active {
     for (final p in presets) {
@@ -771,17 +864,11 @@ class AiTavernPresetStore {
     return null;
   }
 
-  Future<File> _file() async {
-    final dir = await getApplicationDocumentsDirectory();
-    return File('${dir.path}/ai_tavern_presets.json');
-  }
-
   Future<void> load({bool force = false}) async {
     if (_loaded && !force) return;
     try {
-      final f = await _file();
-      if (await f.exists()) {
-        final data = jsonDecode(await f.readAsString());
+      final data = (await _store.read()).data;
+      if (data != null) {
         if (data is Map) {
           // 文件存在就以用户保存为准：删掉内置也不会在升级后偷偷回来。
           presets = [
@@ -810,25 +897,13 @@ class AiTavernPresetStore {
     _loaded = true;
   }
 
-  Future<void> save() {
-    _saveChain = _saveChain.then((_) async {
-      try {
-        final f = await _file();
-        final tmp = File('${f.path}.tmp');
-        await tmp.writeAsString(
-          jsonEncode({
-            'activeId': activeId,
-            'builtinSlimVersion': builtinSlimVersion,
-            'presets': [for (final p in presets) p.toJson()],
-          }),
-          flush: true,
-        );
-        await tmp.rename(f.path);
-      } catch (e) {
-        AppLog.instance.error('AI预设', '预设保存失败：$e');
-      }
+  Future<void> save() async {
+    final ok = await _store.write({
+      'activeId': activeId,
+      'builtinSlimVersion': builtinSlimVersion,
+      'presets': [for (final p in presets) p.toJson()],
     });
-    return _saveChain;
+    if (!ok) AppLog.instance.error('AI预设', '预设保存失败（写被拦或 IO 错误）');
   }
 
   void restoreBuiltin() {
@@ -877,8 +952,8 @@ String expandTavernMacros(
       String valueOf(String key) => variables[key] ?? '';
       if (lower.startsWith('setvar::')) {
         final parts = raw.split('::');
-        if (parts.length >= 3)
-          variables[parts[1].trim()] = parts.sublist(2).join('::');
+        if (parts.length < 3) return m.group(0)!;
+        variables[parts[1].trim()] = parts.sublist(2).join('::');
         return '';
       }
       if (lower.startsWith('getvar::')) {
@@ -886,10 +961,9 @@ String expandTavernMacros(
       }
       if (lower.startsWith('addvar::')) {
         final parts = raw.split('::');
-        if (parts.length >= 3) {
-          final key = parts[1].trim();
-          variables[key] = valueOf(key) + parts.sublist(2).join('::');
-        }
+        if (parts.length < 3) return m.group(0)!;
+        final key = parts[1].trim();
+        variables[key] = valueOf(key) + parts.sublist(2).join('::');
         return '';
       }
       if (lower.startsWith('incvar::') || lower.startsWith('decvar::')) {
@@ -905,7 +979,7 @@ String expandTavernMacros(
       if (lower.startsWith('roll:')) {
         final spec = raw.substring(5).trim().toLowerCase();
         final match = RegExp(r'^(\d*)d(\d+)([+-]\d+)?$').firstMatch(spec);
-        if (match == null) return '';
+        if (match == null) return m.group(0)!;
         final count = int.tryParse(match.group(1) ?? '') ?? 1;
         final sides = int.tryParse(match.group(2) ?? '') ?? 6;
         final mod = int.tryParse(match.group(3) ?? '') ?? 0;
@@ -950,8 +1024,10 @@ String expandTavernMacros(
           final now = DateTime.now();
           return '${now.hour.toString().padLeft(2, '0')}:${now.minute.toString().padLeft(2, '0')}';
         default:
-          // 未知酒馆宏不原样发给模型，避免污染卡片合同。
-          return '';
+          // 未知宏保留原文（P1-8）：固定串里的 NovelAI {{tag}}
+          // 强调语法不能被当酒馆宏静默吃掉；与规则页 applyNlMacros
+          // 只处理 nl 宏、不吃其它 {{}} 的口径一致。
+          return m.group(0)!;
       }
     },
   );
@@ -990,6 +1066,9 @@ String _markerContent(AiTavernPreset preset, String marker) {
   if (preset == null) return (pre: const [], post: const []);
   final pre = <Map<String, String>>[];
   final post = <Map<String, String>>[];
+  // in-chat 注入条目（P1-7）：按历史后条目处理，depth/order 排序，
+  // 不再混在普通条目里按原顺序拼。
+  final injected = <(int, int, Map<String, String>)>[];
   final variables = <String, String>{};
   var afterHistory = false;
   for (final e in preset.entries) {
@@ -1008,8 +1087,18 @@ String _markerContent(AiTavernPreset preset, String marker) {
       useNl: useNl,
     );
     if (content.isEmpty) continue;
-    (afterHistory ? post : pre).add({'role': e.role, 'content': content});
+    final msg = {'role': e.role, 'content': content};
+    if (e.injectionPosition == 1) {
+      injected.add((e.injectionDepth, e.injectionOrder, msg));
+    } else {
+      (afterHistory ? post : pre).add(msg);
+    }
   }
+  injected.sort((a, b) {
+    final d = a.$1.compareTo(b.$1);
+    return d != 0 ? d : a.$2.compareTo(b.$2);
+  });
+  post.addAll(injected.map((e) => e.$3));
   return (pre: pre, post: post);
 }
 
@@ -1353,7 +1442,34 @@ class _AiTavernPresetsPageState extends State<AiTavernPresetsPage> {
                       child: OutlinedButton.icon(
                         icon: const Icon(Icons.restore_outlined, size: 18),
                         label: const Text('恢复内置适配版'),
-                        onPressed: () {
+                        onPressed: () async {
+                          // 恢复加确认（P1-4）：整套覆盖用户对内置
+                          // 适配版的条目改动/开关/顺序/槽位/采样。
+                          final exists = _store.presets
+                              .any((p) => p.id == 'builtin-tavern-adapted');
+                          if (exists) {
+                            final ok = await showDialog<bool>(
+                              context: context,
+                              builder: (ctx) => AlertDialog(
+                                title: const Text('恢复内置适配版？'),
+                                content: const Text(
+                                    '将整套覆盖你对内置适配版的条目改动、开关、'
+                                    '顺序、资料槽位与采样参数，不能恢复。'
+                                    '你自己导入/复制的预设不受影响。'),
+                                actions: [
+                                  TextButton(
+                                      onPressed: () =>
+                                          Navigator.pop(ctx, false),
+                                      child: const Text('取消')),
+                                  FilledButton(
+                                      onPressed: () =>
+                                          Navigator.pop(ctx, true),
+                                      child: const Text('覆盖并恢复')),
+                                ],
+                              ),
+                            );
+                            if (ok != true || !mounted) return;
+                          }
                           _store.restoreBuiltin();
                           _persist();
                           _snack('内置适配版已恢复');

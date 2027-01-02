@@ -35,6 +35,14 @@ class BackgroundPermState {
 /// [start]/[update]/[stop]；切后台或锁屏时进程由前台服务保活，
 /// 生成不中断。完成通知只在 App 不在前台时发（主页判断），
 /// 前台时沿用应用内 Toast，不重复打扰。
+/// 前台服务持有句柄（审计 P1-8）：start 返回自己的句柄，
+/// stop 只还自己的引用；没 start 成功（句柄为 null）或拿别人的
+/// 句柄 stop 都不影响其他持有者的保活。
+class BackgroundGenHandle {
+  final int id;
+  const BackgroundGenHandle(this.id);
+}
+
 class BackgroundGen {
   BackgroundGen._();
 
@@ -43,18 +51,45 @@ class BackgroundGen {
   static bool _running = false;
   static bool get running => _running;
 
-  /// 引用计数：生成与超分可重叠，先结束的一方不能停掉另一方的保活。
-  static int _refs = 0;
+  /// 持有者集合：生成与超分可重叠，先结束的一方不能停掉另一方的保活。
+  static final Set<int> _holders = {};
+  static int _nextId = 0;
+  static Future<bool>? _starting;
 
   static DateTime? _lastUpdate;
 
-  /// 启动前台服务（常驻进度通知）。失败只记日志，生成照常进行。
-  static Future<void> start(String title, String text) async {
-    _refs++;
+  /// 启动前台服务（常驻进度通知）。成功返回本轮句柄，失败返回 null
+  /// （只清自己的引用，绝不清掉其他持有者）；失败只记日志，生成照常。
+  static Future<BackgroundGenHandle?> start(String title, String text) async {
+    final handle = BackgroundGenHandle(++_nextId);
+    _holders.add(handle.id);
     if (_running) {
       update(title, text);
-      return;
+      return handle;
     }
+    // 并发 start 合并为一次原生启动，避免两轮各发一次互相覆盖。
+    final starting = _starting;
+    if (starting != null) {
+      final ok = await starting;
+      if (ok && _running) {
+        update(title, text);
+        return handle;
+      }
+      _holders.remove(handle.id);
+      return null;
+    }
+    final fut = _startNative(title, text);
+    _starting = fut;
+    final ok = await fut;
+    if (identical(_starting, fut)) _starting = null;
+    if (!ok) {
+      _holders.remove(handle.id);
+      return null;
+    }
+    return handle;
+  }
+
+  static Future<bool> _startNative(String title, String text) async {
     try {
       final ok = await _channel.invokeMethod<bool>('startService', {
         'title': title,
@@ -62,19 +97,25 @@ class BackgroundGen {
         'progress': -1,
       }).timeout(const Duration(seconds: 5));
       _running = ok ?? false;
-      if (!_running) _refs = 0;
       _lastUpdate = DateTime.now();
-      AppLog.instance.info('后台生成', '前台服务启动=${_running} $title');
+      AppLog.instance.info('后台生成', '前台服务启动=$_running $title');
+      return _running;
     } catch (e) {
-      _running = false;
-      _refs = 0;
       AppLog.instance.warn('后台生成', '前台服务启动失败（生成继续，无保活）：$e');
-      // 超时时原生侧可能已启动：补停一次防常驻通知残留（失败忽略）
-      try {
-        await _channel
-            .invokeMethod<bool>('stopService')
-            .timeout(const Duration(seconds: 3));
-      } catch (_) {}
+      // 超时时原生侧可能已启动：仅当没有其他持有者时补停防残留，
+      // 有他人在用绝不能误停（审计 P1-8）。
+      if (_holders.length <= 1) {
+        _running = false;
+        try {
+          await _channel
+              .invokeMethod<bool>('stopService')
+              .timeout(const Duration(seconds: 3));
+        } catch (e) {
+          AppLog.instance
+              .warn('后台生成', '补停前台服务失败：${e.runtimeType}');
+        }
+      }
+      return false;
     }
   }
 
@@ -95,20 +136,27 @@ class BackgroundGen {
           'text': text,
           'progress': progress,
         })
-        .then((_) {}, onError: (_) {});
+        .then((_) {}, onError: (Object e) {
+          AppLog.instance.warn('后台生成', '进度通知更新失败：${e.runtimeType}');
+        });
   }
 
-  /// 停止前台服务（生成结束/取消/失败都调）。
-  static Future<void> stop() async {
-    if (_refs > 0) _refs--;
-    if (_refs > 0 || !_running) return;
+  /// 归还本轮句柄（生成结束/取消/失败都调）；句柄为 null（本轮没
+  /// start 成功，如后台生成开关关）或句柄不属于持有者时直接返回，
+  /// 绝不递减他人的引用。最后一个持有者归还才停服务。
+  static Future<void> stop([BackgroundGenHandle? handle]) async {
+    if (handle == null) return;
+    if (!_holders.remove(handle.id)) return;
+    if (_holders.isNotEmpty || !_running) return;
     _running = false;
     try {
       await _channel
           .invokeMethod<bool>('stopService')
           .timeout(const Duration(seconds: 5));
       AppLog.instance.info('后台生成', '前台服务已停止');
-    } catch (_) {}
+    } catch (e) {
+      AppLog.instance.warn('后台生成', '停止前台服务失败：${e.runtimeType}');
+    }
   }
 
   /// 生成完成/失败通知（带缩略图，点按回 App）。
@@ -160,45 +208,50 @@ class BackgroundGen {
     }
   }
 
-  /// 一次请求齐全运行时权限：通知（Android 13+）+ 相册图片
-  /// （13+ READ_MEDIA_IMAGES / 旧系统存储）。返回各权限授予状态。
-  static Future<Map<String, bool>> requestStartupPermissions() async {
+  /// 申请相册（读图）权限：只在用户点设置页相册行时调用（审计 P1-10，
+  /// 启动不索权；选图走系统选择器本就免权限，此权限供保存/导入补开）。
+  static Future<bool> requestMediaPermission() async {
     try {
       final m = await _channel
-          .invokeMapMethod<String, dynamic>('requestStartupPermissions');
-      final out = <String, bool>{
-        'notifications': m?['notifications'] == true,
-        'media': m?['media'] == true,
-      };
-      AppLog.instance.info('权限', '启动权限申请结果=$out');
-      return out;
+          .invokeMapMethod<String, dynamic>('requestMediaPermission');
+      final ok = m?['media'] == true;
+      AppLog.instance.info('权限', '相册权限申请结果=$ok');
+      return ok;
     } catch (e) {
-      AppLog.instance.warn('权限', '启动权限申请失败：$e');
-      return {'notifications': false, 'media': false};
+      AppLog.instance.warn('权限', '相册权限申请失败：$e');
+      return false;
     }
   }
 
   static Future<void> openNotificationSettings() async {
     try {
       await _channel.invokeMethod<bool>('openNotificationSettings');
-    } catch (_) {}
+    } catch (e) {
+      AppLog.instance.warn('后台生成', '打开通知设置失败：${e.runtimeType}');
+    }
   }
 
   static Future<void> openBatterySettings() async {
     try {
       await _channel.invokeMethod<bool>('openBatterySettings');
-    } catch (_) {}
+    } catch (e) {
+      AppLog.instance.warn('后台生成', '打开电池设置失败：${e.runtimeType}');
+    }
   }
 
   static Future<void> openAutostartSettings() async {
     try {
       await _channel.invokeMethod<bool>('openAutostartSettings');
-    } catch (_) {}
+    } catch (e) {
+      AppLog.instance.warn('后台生成', '打开自启动设置失败：${e.runtimeType}');
+    }
   }
 
   static Future<void> openAppSettings() async {
     try {
       await _channel.invokeMethod<bool>('openAppSettings');
-    } catch (_) {}
+    } catch (e) {
+      AppLog.instance.warn('后台生成', '打开应用设置失败：${e.runtimeType}');
+    }
   }
 }
