@@ -25,14 +25,13 @@ subprojects {
     val newSubprojectBuildDir: Directory = newBuildDir.dir(project.name)
     project.layout.buildDirectory.value(newSubprojectBuildDir)
 }
-// 注意：此处故意不写 Flutter 模板默认的
-// subprojects { project.evaluationDependsOn(":app") }。
-// 它让每个插件子项目在评估前先强制评估 :app，:app 在根脚本执行完
-// 下方 plugins.withId excludes 注册之前就被评估，excludes 注册太晚、
-// 打包期不生效（CI run192 arm64-only 仍含非 arm64 .so）。
-// 删掉后 :app 按自然顺序评估，withId 回调在 AGP 应用时即时触发。
-// 上方 subprojects buildDir 重定向不受影响：subprojects{} 动作由
-// Gradle 在每个子项目评估前执行，与 evaluationDependsOn 无关。
+// Flutter 模板默认行，不能删：插件子项目（如 android_file_picker）
+// 在自己的 build.gradle.kts 里引用 flutter 扩展，靠它在评估前先
+// 强制评估 :app 创建该扩展。删掉后插件评估时 flutter 扩展不存在，
+// Build APK 直接失败（CI run193）。
+subprojects {
+    project.evaluationDependsOn(":app")
+}
 
 // 禁用全部子项目的 lintVital* 任务（Analyze/Report/Release），
 // 避免 lint 引擎崩溃阻断 assembleRelease。
@@ -50,10 +49,12 @@ subprojects {
 // （beta.8 CI arm64-only 断言即因此失败）。packaging.jniLibs.excludes
 // 是打包期硬排除，对 AAR 预编译 .so 同样生效。
 // 只在 plugins.withId（AGP 应用、android 扩展已建、:app 评估中）时
-// 用反射设置 excludes（根脚本 classpath 无 AGP 类型）。不要在
+// 用反射设置（根脚本 classpath 无 AGP 类型）。不要在
 // gradle.projectsEvaluated 阶段改配置：Gradle 禁止在该阶段修改
 // 已评估项目的配置，反射调用会抛 BuildOperationInvocationException
-// （CI run191）；abiFilters/splits 反射同理已删，excludes 一层足够。
+// （CI run191）。excludes 一层曾不够（run192 仍含非 arm64 .so），
+// 故再加 defaultConfig.ndk.abiFilters 只留 arm64-v8a 双保险：
+// abiFilters 对依赖 AAR 的预编译 .so 同样生效。
 fun configureArm64Only(appProject: Project) {
     val android = appProject.extensions.findByName("android") ?: return
     fun call(target: Any, method: String): Any? =
@@ -75,7 +76,14 @@ fun configureArm64Only(appProject: Project) {
             "lib/mips64/**",
         )
     )
-    println("arm64-only packaging excludes=$excludes")
+    val defaultConfig = call(android, "getDefaultConfig")
+    val ndk = defaultConfig?.let { call(it, "getNdk") }
+    @Suppress("UNCHECKED_CAST")
+    val abiFilters = ndk?.let { call(it, "getAbiFilters") }
+        as? MutableSet<String>
+    abiFilters?.clear()
+    abiFilters?.add("arm64-v8a")
+    println("arm64-only abiFilters=$abiFilters packaging excludes=$excludes")
 }
 
 subprojects {
