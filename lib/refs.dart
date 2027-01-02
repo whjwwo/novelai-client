@@ -4,6 +4,10 @@ class Img2ImgConfig {
   double strength; // 0.01 - 0.99
   double noise; // 0 - 1
   Img2ImgConfig({required this.path, this.strength = 0.55, this.noise = 0});
+
+  /// 参数快照深拷贝（审计 P1-3）：生成中改面板不影响本批。
+  Img2ImgConfig copy() =>
+      Img2ImgConfig(path: path, strength: strength, noise: noise);
 }
 
 /// 精确参考类型：character / style / character&style / costume（服装，V5 专属）
@@ -50,6 +54,16 @@ class PreciseRef {
     }
   }
 
+  /// 参数快照深拷贝（审计 P1-3）：生成中改面板不影响本批。
+  PreciseRef copy() => PreciseRef(
+        path: path,
+        type: type,
+        strength: strength,
+        fidelity: fidelity,
+        preferOutfit: preferOutfit,
+        enabled: enabled,
+      );
+
   /// 把另一张的配置（类型/强度/保真度/优先同款服装）复制过来；
   /// 不动本张的路径与启用开关（复制配置到全部时逐张启用状态保留）。
   void copyConfigFrom(PreciseRef other) {
@@ -71,10 +85,16 @@ class PreciseRef {
 }
 
 /// 局部重绘配置：原图路径 + 蒙版 PNG 字节（白=重绘区）。
+/// [imageBytes] 非空时发送缩放副本字节（与蒙版同尺寸，审计 P1-2），
+/// 为空时按 [path] 读原图文件。
 class InpaintConfig {
   String path;
   List<int> maskPng;
   String prompt;
+  List<int>? imageBytes;
   InpaintConfig(
-      {required this.path, required this.maskPng, required this.prompt});
+      {required this.path,
+      required this.maskPng,
+      required this.prompt,
+      this.imageBytes});
 }

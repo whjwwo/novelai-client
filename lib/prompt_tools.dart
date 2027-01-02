@@ -126,6 +126,95 @@ String normalizePromptTag(String segment) {
   return s.replaceAll(RegExp(r'\s+'), ' ').trim().toLowerCase();
 }
 
+/// 固定段的子标签归一化集合：顶层分段后逐段剥壳归一，
+/// 权重组整段展开为组内子标签。固定串去重/重叠判断共用。
+Set<String> fixedSubTagKeys(String fixed) {
+  final out = <String>{};
+  void add(String segment) {
+    final s = segment.trim();
+    if (s.isEmpty) return;
+    // 剥一层外壳后若含顶层逗号，展开组内子标签递归。
+    var inner = s.replaceFirst(RegExp(r'^-?\d+(?:\.\d+)?::'), '');
+    if (inner.endsWith('::')) inner = inner.substring(0, inner.length - 2);
+    for (final pair in [('{{', '}}'), ('[[', ']]'), ('((', '))')]) {
+      if (inner.startsWith(pair.$1) &&
+          inner.endsWith(pair.$2) &&
+          inner.length >= 4) {
+        inner = inner.substring(2, inner.length - 2);
+      }
+    }
+    final parts = splitPromptSegments(inner);
+    if (parts.length > 1) {
+      for (final p in parts) {
+        add(p);
+      }
+      return;
+    }
+    final key = normalizePromptTag(s);
+    if (key.isNotEmpty) out.add(key);
+  }
+
+  for (final seg in splitPromptSegments(fixed)) {
+    add(seg);
+  }
+  return out;
+}
+
+/// 候选固定段是否与现有固定段重叠（审计附录3 P1-3）：
+/// 子标签集合相交（先固定整串再固定其子串），或归一化整串
+/// 互为词界子串（固定 body blush 后再固定 blush）。
+bool fixedSegmentsOverlap(List<String> existing, String candidate) {
+  final candKeys = fixedSubTagKeys(candidate);
+  if (candKeys.isEmpty) return false;
+  final candWhole = normalizePromptTag(candidate);
+  for (final e in existing) {
+    if (fixedSubTagKeys(e).intersection(candKeys).isNotEmpty) return true;
+    final whole = normalizePromptTag(e);
+    bool wordContains(String hay, String needle) =>
+        needle.isNotEmpty &&
+        RegExp('(^| )${RegExp.escape(needle)}( |\$)').hasMatch(hay);
+    if (wordContains(whole, candWhole) || wordContains(candWhole, whole)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/// 外部填入与固定段合并（P1-3）：固定段保留在最前，incoming 里
+/// 与固定子标签**整段相等**（归一化后）的段去掉，避免重复拼入；
+/// 不做子串删除——固定 blush 不会把 body blush 删成 body、
+/// blushing 删成 ing。固定段彼此也按归一化整段去重（保留首次）。
+/// 返回 (合并文本, 实际保留的固定段列表)。
+(String, List<String>) mergeFixedSegments(
+    List<String> fixed, String incoming) {
+  final keptFixed = <String>[];
+  for (final f in fixed) {
+    final t = f.trim();
+    if (t.isEmpty) continue;
+    // 子标签已被已保留固定段全覆盖的后者丢弃（整段重复/组内子串）；
+    // 只是词面相交但带新内容的保留，不丢用户固定。
+    final keptKeys = <String>{
+      for (final k in keptFixed) ...fixedSubTagKeys(k),
+    };
+    final keys = fixedSubTagKeys(t);
+    if (keys.isNotEmpty && keys.every(keptKeys.contains)) continue;
+    keptFixed.add(t);
+  }
+  if (keptFixed.isEmpty) return (incoming, keptFixed);
+  final fixedKeys = <String>{
+    for (final f in keptFixed) ...fixedSubTagKeys(f),
+  };
+  final rest = <String>[];
+  for (final seg in splitPromptSegments(incoming)) {
+    final t = seg.trim();
+    if (t.isEmpty) continue;
+    // 整段相等才去重：段归一化后恰为某个固定子标签。
+    if (fixedKeys.contains(normalizePromptTag(t))) continue;
+    rest.add(t);
+  }
+  return ([...keptFixed, ...rest].join(', '), keptFixed);
+}
+
 class PromptStats {
   final int chars;
   final int tags;

@@ -536,16 +536,38 @@ class _SettingsPageState extends State<SettingsPage>
   }
 
   Future<void> _saveCustomApiBase() async {
-    var raw = _customApiBaseC.text.trim();
-    if (raw.isNotEmpty && !raw.contains('://')) raw = 'https://$raw';
-    final uri = Uri.tryParse(raw);
-    if (uri == null ||
-        !(uri.scheme == 'https' || uri.scheme == 'http') ||
-        uri.host.isEmpty) {
-      _snack('Base URL 无效，请填 https:// 开头的完整地址');
+    // 审计 P1-1：只 https；http 仅 localhost/局域网且二次确认明文风险；
+    // 保存清洗值（剥 userinfo/query），原文不落盘。
+    final check = checkBaseUrl(_customApiBaseC.text);
+    if (!check.ok) {
+      _snack(check.error == 'empty'
+          ? 'Base URL 无效，请填 https:// 开头的完整地址'
+          : check.error!);
       return;
     }
-    _settings.customApiBase = raw.replaceAll(RegExp(r'/+$'), '');
+    if (check.needsInsecureConfirm) {
+      final ok = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: const Text('使用 http 明文地址？'),
+          content: Text('「${check.host}」是局域网/本机地址。http 不加密，'
+              '你的 Token 与提示词会在局域网内明文传输，同一网络下的人可能截获。'
+              '只在你自己的可信网络里用。'),
+          actions: [
+            TextButton(
+                onPressed: () => Navigator.pop(ctx, false),
+                child: const Text('取消')),
+            FilledButton(
+                style: FilledButton.styleFrom(backgroundColor: kBlue),
+                onPressed: () => Navigator.pop(ctx, true),
+                child: const Text('我已知晓，保存')),
+          ],
+        ),
+      );
+      if (ok != true || !mounted) return;
+    }
+    _settings.customApiBase = check.sanitized!;
+    _customApiBaseC.text = check.sanitized!;
     await _saveSettings();
     if (!mounted) return;
     setState(() {});
@@ -1555,9 +1577,9 @@ class _SettingsPageState extends State<SettingsPage>
             subtitle: '保存到相册与从相册导入需要；点按申请，系统不再弹框时跳转应用设置',
             enabled: _bgPerm?.media,
             onTap: () async {
-              final r = await BackgroundGen.requestStartupPermissions();
+              final ok = await BackgroundGen.requestMediaPermission();
               await _loadBgPerm();
-              if (mounted && r['media'] != true) {
+              if (mounted && !ok) {
                 _snack('相册权限未授予，正在跳转应用设置手动开启');
                 await BackgroundGen.openAppSettings();
               }

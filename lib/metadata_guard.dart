@@ -183,14 +183,18 @@ class MetadataGuard {
             }
             neg = (j['uc'] ?? '').toString();
           }
-        } catch (_) {}
+        } catch (e) {
+          AppLog.instance
+              .warn('擦除检测', 'Comment 元数据解析失败：${e.runtimeType}');
+        }
       }
       return (
         hasMeta: description != null || comment != null,
         positive: pos,
         negative: neg
       );
-    } catch (_) {
+    } catch (e) {
+      AppLog.instance.warn('擦除检测', '元数据回读失败：${e.runtimeType}');
       return null;
     }
   }
@@ -318,7 +322,8 @@ class MetadataGuard {
           if (compressed) raw = ZLibDecoder().convert(raw);
           return (keyword, utf8.decode(raw, allowMalformed: true));
       }
-    } catch (_) {
+    } catch (e) {
+      AppLog.instance.warn('擦除检测', '文本块解析失败：${e.runtimeType}');
       return null;
     }
     return null;
@@ -378,7 +383,8 @@ class MetadataGuard {
         }
       }
       return null;
-    } catch (_) {
+    } catch (e) {
+      AppLog.instance.warn('擦除检测', '隐写扫描失败：${e.runtimeType}');
       return '';
     }
   }

@@ -7,7 +7,10 @@ import 'package:flutter/services.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:share_plus/share_plus.dart';
 
+import 'app_log.dart';
+import 'characters.dart';
 import 'codex.dart';
+import 'json_file_store.dart';
 
 import 'theme.dart';
 
@@ -23,7 +26,13 @@ class PromptPreset {
   final String category;
   final String prompt;
   final String uc;
+  // 旧版单角色文本：仅作兼容/展示。characters 非空时由其派生，
+  // 应用预设优先用 characters 数组，绝不把「角色1 | 角色2」拼成一栏。
   final String charPrompt;
+  // 多角色分栏全量（名/正面/负面/位置/启停，含停用与空栏），不瘦身。
+  final List<CharSlotData> characters;
+  final String? ucPreset; // 官方负面 UC 预设档
+  final bool? charAutoPosition; // 位置由 AI 决定
   final String? model;
   final int? width;
   final int? height;
@@ -39,7 +48,10 @@ class PromptPreset {
     this.category = '',
     required this.prompt,
     this.uc = '',
-    this.charPrompt = '',
+    String charPrompt = '',
+    List<CharSlotData> characters = const [],
+    this.ucPreset,
+    this.charAutoPosition,
     this.model,
     this.width,
     this.height,
@@ -48,9 +60,14 @@ class PromptPreset {
     this.sampler,
     this.quality,
     DateTime? createdAt,
-  }) : createdAt = createdAt ?? DateTime.now();
+  })  : characters = characters.map((c) => c.copy()).toList(),
+        charPrompt =
+            characters.isNotEmpty ? joinedCharPrompt(characters) : charPrompt,
+        createdAt = createdAt ?? DateTime.now();
 
   bool get hasParams =>
+      ucPreset != null ||
+      charAutoPosition != null ||
       model != null ||
       width != null ||
       height != null ||
@@ -68,6 +85,8 @@ class PromptPreset {
         if (cfg != null) 'cfg': cfg,
         if (sampler != null) 'sampler': sampler,
         if (quality != null) 'quality': quality,
+        if (ucPreset != null) 'ucPreset': ucPreset,
+        if (charAutoPosition != null) 'charAutoPosition': charAutoPosition,
       };
 
   PromptPreset copyWith({
@@ -76,6 +95,9 @@ class PromptPreset {
     String? prompt,
     String? uc,
     String? charPrompt,
+    List<CharSlotData>? characters,
+    String? ucPreset,
+    bool? charAutoPosition,
     String? model,
     int? width,
     int? height,
@@ -91,6 +113,14 @@ class PromptPreset {
       prompt: prompt ?? this.prompt,
       uc: uc ?? this.uc,
       charPrompt: charPrompt ?? this.charPrompt,
+      // 编辑页改了角色文本（与派生值不同）时旧分栏作废，避免应用时
+      // 仍用旧 characters 覆盖用户刚改的文本；未改则全量保留。
+      characters: characters ??
+          (charPrompt != null && charPrompt != this.charPrompt
+              ? const <CharSlotData>[]
+              : this.characters),
+      ucPreset: ucPreset ?? this.ucPreset,
+      charAutoPosition: charAutoPosition ?? this.charAutoPosition,
       model: model ?? this.model,
       width: width ?? this.width,
       height: height ?? this.height,
@@ -109,6 +139,8 @@ class PromptPreset {
         'prompt': prompt,
         'uc': uc,
         'charPrompt': charPrompt,
+        if (characters.isNotEmpty)
+          'characters': characters.map((c) => c.toJson()).toList(),
         ...paramsMap(),
         'createdAt': createdAt.millisecondsSinceEpoch,
       };
@@ -145,6 +177,13 @@ class PromptPreset {
       prompt: prompt,
       uc: _s(pick(const ['uc', 'negativePrompt', 'negative'])),
       charPrompt: _s(pick(const ['charPrompt', 'character', 'characterPrompt'])),
+      // 新格式 characters 数组优先；旧文件只有 charPrompt 时留空，
+      // 应用时走 migrateLegacyChar 单栏迁移，兼容不丢。
+      characters: pick(const ['characters']) is List
+          ? decodeCharacters(pick(const ['characters']), null)
+          : const <CharSlotData>[],
+      ucPreset: _sn(pick(const ['ucPreset', 'genUcPreset', 'negativePreset'])),
+      charAutoPosition: _b(pick(const ['charAutoPosition'])),
       model: _sn(pick(const ['model'])),
       width: _i(pick(const ['width'])),
       height: _i(pick(const ['height'])),
@@ -165,6 +204,7 @@ class PromptPreset {
     required String prompt,
     String uc = '',
     String charPrompt = '',
+    List<CharSlotData> characters = const [],
     Map<String, dynamic> params = const <String, dynamic>{},
     bool includeParams = true,
   }) {
@@ -176,6 +216,9 @@ class PromptPreset {
       prompt: prompt,
       uc: uc,
       charPrompt: charPrompt,
+      characters: characters,
+      ucPreset: _sn(p['ucPreset'] ?? p['genUcPreset']),
+      charAutoPosition: _b(p['charAutoPosition']),
       model: _sn(p['model']),
       width: _i(p['width']),
       height: _i(p['height']),
@@ -187,33 +230,132 @@ class PromptPreset {
   }
 }
 
+/// 应用预设前参数校验（审计附录3 P1-10）：按 app_settings 同口径
+/// clamp/白名单，导入的 steps=999、width=99999、cfg=-5、sampler
+/// 乱填不再原样进本会话发送。返回 (修正后预设, 修正说明列表)；
+/// 不合规的枚举字段丢弃（保留当前值），数值 clamp 到范围内。
+/// [modelIds] 给定时模型不在清单内也丢弃。
+(PromptPreset, List<String>) sanitizePresetParams(PromptPreset preset,
+    {List<String>? modelIds}) {
+  final notes = <String>[];
+  int? clampInt(String label, int? v, int lo, int hi) {
+    if (v == null) return null;
+    final c = v.clamp(lo, hi).toInt();
+    if (c != v) notes.add('$label $v→$c');
+    return c;
+  }
+
+  String? whitelist(String label, String? v, List<String> allowed) {
+    if (v == null) return null;
+    if (allowed.contains(v)) return v;
+    notes.add('$label「$v」不认识，已保留当前值');
+    return null;
+  }
+
+  final cfg = preset.cfg == null
+      ? null
+      : preset.cfg!.clamp(1, 10).toDouble();
+  if (cfg != null && cfg != preset.cfg) {
+    notes.add('CFG ${preset.cfg}→$cfg');
+  }
+  final sanitized = PromptPreset(
+    id: preset.id,
+    name: preset.name,
+    category: preset.category,
+    prompt: preset.prompt,
+    uc: preset.uc,
+    charPrompt: preset.charPrompt,
+    characters: preset.characters,
+    ucPreset: whitelist('负面预设', preset.ucPreset,
+        const ['none', 'heavy', 'light', 'human', 'furry']),
+    charAutoPosition: preset.charAutoPosition,
+    model: modelIds == null
+        ? preset.model
+        : whitelist('模型', preset.model, modelIds),
+    width: clampInt('宽度', preset.width, 64, 4096),
+    height: clampInt('高度', preset.height, 64, 4096),
+    steps: clampInt('步数', preset.steps, 1, 50),
+    cfg: cfg,
+    sampler: whitelist('采样器', preset.sampler,
+        const ['k_euler_ancestral', 'k_dpmpp_2m', 'k_euler']),
+    quality:
+        whitelist('质量预设', preset.quality, const ['off', 'light', 'standard']),
+    createdAt: preset.createdAt,
+  );
+  return (sanitized, notes);
+}
+
+/// 应用预设将覆盖当前哪些内容（P1-10）：正面/负面/角色栏/参数
+/// 任一不同且当前有内容（参数只要不同）就列出，供确认框明示，
+/// 不再只比对正面、静默覆盖负面与角色栏。
+List<String> presetApplyDiffs(
+  PromptPreset preset, {
+  required String currentPrompt,
+  required String currentUc,
+  required String currentChar,
+  required List<CharSlotData> currentCharacters,
+  required Map<String, dynamic> currentParams,
+}) {
+  final diffs = <String>[];
+  if (currentPrompt.trim().isNotEmpty &&
+      currentPrompt.trim() != preset.prompt.trim()) {
+    diffs.add('正面提示词');
+  }
+  if (currentUc.trim().isNotEmpty && currentUc.trim() != preset.uc.trim()) {
+    diffs.add('负面提示词');
+  }
+  final currentCharText = currentCharacters.isNotEmpty
+      ? currentCharacters
+          .map((c) => '${c.name}|${c.prompt}|${c.uc}|${c.enabled}')
+          .join('\n')
+      : currentChar.trim();
+  final presetCharText = preset.characters.isNotEmpty
+      ? preset.characters
+          .map((c) => '${c.name}|${c.prompt}|${c.uc}|${c.enabled}')
+          .join('\n')
+      : preset.charPrompt.trim();
+  final currentHasChar = currentCharacters.any(
+          (c) => c.prompt.trim().isNotEmpty || c.uc.trim().isNotEmpty) ||
+      currentChar.trim().isNotEmpty;
+  if (currentHasChar && currentCharText != presetCharText) {
+    diffs.add('角色栏');
+  }
+  final params = preset.paramsMap();
+  final paramDiff = params.entries.any((e) =>
+      currentParams.containsKey(e.key) && currentParams[e.key] != e.value);
+  if (paramDiff) diffs.add('生成参数');
+  return diffs;
+}
+
 /// 预设持久化：文档目录 presets.json（JSON 数组）。
+/// 走共用 JsonFileStore（P1-6）：串行+tmp+rename 原子写，
+/// 损坏留档并回退 bak，不再「损坏回空、下次保存覆盖全部」。
 class PresetStore {
   PresetStore._();
   static final PresetStore instance = PresetStore._();
 
-  Future<File> _file() async {
+  late final JsonFileStore _store = JsonFileStore.provider(() async {
     final dir = await getApplicationDocumentsDirectory();
     return File('${dir.path}/presets.json');
-  }
+  });
 
-  /// 读取全部预设；文件不存在或损坏返回空列表。
+  /// 最近一次加载是否遇到损坏（已留档/回退），供页面提示。
+  bool lastLoadCorrupt = false;
+
   Future<List<PromptPreset>> load() async {
-    try {
-      final f = await _file();
-      if (!await f.exists()) return <PromptPreset>[];
-      final text = await f.readAsString();
-      if (text.trim().isEmpty) return <PromptPreset>[];
-      return parseList(jsonDecode(text));
-    } catch (_) {
-      return <PromptPreset>[];
+    final result = await _store.read();
+    lastLoadCorrupt = result.corrupt;
+    if (result.corrupt) {
+      // 审计 P1-9：损坏不静默，warn 留面包屑（原文件已由 JsonFileStore 留档）
+      AppLog.instance.warn('预设',
+          '预设文件损坏，${result.recoveredFromBackup ? '已从备份恢复' : '无可用备份按空处理'}');
     }
+    if (result.data == null) return <PromptPreset>[];
+    return parseList(result.data);
   }
 
   Future<void> save(List<PromptPreset> presets) async {
-    final f = await _file();
-    await f.writeAsString(const JsonEncoder.withIndent('  ')
-        .convert(presets.map((p) => p.toJson()).toList()));
+    await _store.write(presets.map((p) => p.toJson()).toList(), indent: true);
   }
 
   /// 容错解析预设列表：顶层 List、Map 含 presets/items/data/list 之一，
@@ -252,6 +394,8 @@ class PresetsPage extends StatefulWidget {
   final String currentPrompt;
   final String currentUc;
   final String currentChar;
+  // 当前多角色分栏全量：保存预设时整组存入，不拼成单栏文本。
+  final List<CharSlotData> currentCharacters;
 
   /// 当前生成参数，键名见 [PromptPreset.fromCurrent]。
   final Map<String, dynamic> currentParams;
@@ -265,6 +409,7 @@ class PresetsPage extends StatefulWidget {
     this.currentPrompt = '',
     this.currentUc = '',
     this.currentChar = '',
+    this.currentCharacters = const <CharSlotData>[],
     this.currentParams = const <String, dynamic>{},
     required this.onApply,
     this.codexEntries = const <CodexEntry>[],
@@ -320,7 +465,11 @@ class _PresetsPageState extends State<PresetsPage> {
         p.category.toLowerCase().contains(q) ||
         p.prompt.toLowerCase().contains(q) ||
         p.uc.toLowerCase().contains(q) ||
-        p.charPrompt.toLowerCase().contains(q);
+        p.charPrompt.toLowerCase().contains(q) ||
+        p.characters.any((c) =>
+            c.name.toLowerCase().contains(q) ||
+            c.prompt.toLowerCase().contains(q) ||
+            c.uc.toLowerCase().contains(q));
   }
 
   List<CodexEntry> get _codexHits {
@@ -415,11 +564,19 @@ class _PresetsPageState extends State<PresetsPage> {
   }
 
   Future<void> _apply(PromptPreset preset) async {
-    final current = widget.currentPrompt.trim();
-    if (current.isNotEmpty && current != preset.prompt.trim()) {
+    // 确认扩到负面/角色栏/参数（P1-10），文案列明覆盖范围。
+    final diffs = presetApplyDiffs(
+      preset,
+      currentPrompt: widget.currentPrompt,
+      currentUc: widget.currentUc,
+      currentChar: widget.currentChar,
+      currentCharacters: widget.currentCharacters,
+      currentParams: widget.currentParams,
+    );
+    if (diffs.isNotEmpty) {
       final ok = await _confirm(
-        '覆盖当前提示词？',
-        '应用「${preset.name}」将替换当前编辑中的提示词。',
+        '覆盖当前内容？',
+        '应用「${preset.name}」将替换当前${diffs.join('、')}。',
         '覆盖并应用',
       );
       if (!ok || !mounted) return;
@@ -494,6 +651,7 @@ class _PresetsPageState extends State<PresetsPage> {
       prompt: widget.currentPrompt,
       uc: widget.currentUc,
       charPrompt: widget.currentChar,
+      characters: widget.currentCharacters,
       params: widget.currentParams,
       includeParams: includeParams,
     );
@@ -686,7 +844,8 @@ class _PresetsPageState extends State<PresetsPage> {
     final List<PromptPreset> incoming;
     try {
       incoming = PresetStore.parseList(jsonDecode(text));
-    } catch (_) {
+    } catch (e) {
+      AppLog.instance.warn('预设', '导入 JSON 解析失败：${e.runtimeType}');
       _snackError('导入失败：JSON 格式不正确，换一份预设文件再试');
       return;
     }
@@ -1015,6 +1174,17 @@ class _PresetsPageState extends State<PresetsPage> {
 }
 
 String _s(dynamic v) => v == null ? '' : '$v'.trim();
+
+bool? _b(dynamic v) {
+  if (v is bool) return v;
+  if (v is num) return v != 0;
+  if (v is String) {
+    final t = v.trim().toLowerCase();
+    if (t == 'true' || t == '1') return true;
+    if (t == 'false' || t == '0') return false;
+  }
+  return null;
+}
 
 String? _sn(dynamic v) {
   final s = _s(v);

@@ -117,7 +117,9 @@ extension on _SpeechAct {
         _SpeechAct.sparkle ||
         _SpeechAct.upscale =>
           MascotMood.upscale.asset,
-        _SpeechAct.shy || _SpeechAct.hide || _SpeechAct.comfort =>
+        _SpeechAct.shy ||
+        _SpeechAct.hide ||
+        _SpeechAct.comfort =>
           MascotMood.fail.asset,
         _SpeechAct.yawn => MascotMood.night.asset,
         _ => MascotMood.idle.asset,
@@ -221,9 +223,11 @@ class _MascotCompanionState extends State<MascotCompanion>
     super.didUpdateWidget(old);
     if (old.mood != widget.mood) {
       final hold = switch (widget.mood) {
-        MascotMood.done || MascotMood.fail =>
+        MascotMood.done ||
+        MascotMood.fail =>
           const Duration(milliseconds: 2600),
-        MascotMood.generating || MascotMood.upscale =>
+        MascotMood.generating ||
+        MascotMood.upscale =>
           const Duration(milliseconds: 2600),
         // 回到闲时/深夜不立刻说话，避免「夜深了」常驻感
         _ => Duration.zero,
@@ -279,8 +283,8 @@ class _MascotCompanionState extends State<MascotCompanion>
       if (_isIdle && _tapAsset == null) {
         var next = _IdleAct.values[_random.nextInt(_IdleAct.values.length)];
         if (next == _act) {
-          next = _IdleAct
-              .values[(_IdleAct.values.indexOf(next) + 1) % _IdleAct.values.length];
+          next = _IdleAct.values[
+              (_IdleAct.values.indexOf(next) + 1) % _IdleAct.values.length];
         }
         setState(() => _act = next);
         // 带台词的动作偶尔配一句气泡（约三成），其余安静地动
@@ -356,8 +360,7 @@ class _MascotCompanionState extends State<MascotCompanion>
         4 => '玉璧擦亮啦',
         _ => _tapLines[_random.nextInt(_tapLines.length)],
       };
-      _showBubble(
-          _isIdle ? line : widget.mood.bubble,
+      _showBubble(_isIdle ? line : widget.mood.bubble,
           const Duration(milliseconds: 2200));
     }
     setState(() {});
@@ -434,58 +437,86 @@ class _MascotCompanionState extends State<MascotCompanion>
       final s1 = sin(p * pi); // 一次性起伏
       switch (act) {
         case _SpeechAct.invite: // 前倾探身
-          dx -= 5 * s1; dy -= 3 * s1; rot -= 0.05 * s1; scale += 0.03 * s1;
+          dx -= 5 * s1;
+          dy -= 3 * s1;
+          rot -= 0.05 * s1;
+          scale += 0.03 * s1;
         case _SpeechAct.motto: // 水纹缓摆
-          rot += 0.045 * sin(p * pi * 2); dx += 3 * sin(p * pi * 2);
+          rot += 0.045 * sin(p * pi * 2);
+          dx += 3 * sin(p * pi * 2);
         case _SpeechAct.encounter: // 小跳迎接
-          dy -= 12 * s1; rot += 0.06 * sin(p * pi * 2);
+          dy -= 12 * s1;
+          rot += 0.06 * sin(p * pi * 2);
         case _SpeechAct.floatUp: // 缓缓上浮
           dy -= 7 * Curves.easeOut.transform(p) + 2 * t;
           rot += 0.03 * s1;
         case _SpeechAct.shuffle: // 转一圈
-          rot += p * pi * 2; dy -= 5 * s1;
+          rot += p * pi * 2;
+          dy -= 5 * s1;
         case _SpeechAct.ready: // 点头两次
           rot += 0.07 * sin(p * pi * 4).abs() * (1 - p);
           dy -= 2 * s1;
         case _SpeechAct.calm: // 沉静下沉慢呼吸
-          dy += 3 * s1; scale -= 0.015 * s1;
+          dy += 3 * s1;
+          scale -= 0.015 * s1;
         case _SpeechAct.stretch: // 伸懒腰上拔
-          dy -= 9 * s1; scale += 0.04 * s1;
+          dy -= 9 * s1;
+          scale += 0.04 * s1;
         case _SpeechAct.polish: // 擦拭点头
-          rot += 0.06 * sin(p * pi * 3); dy -= 3 * s1;
+          rot += 0.06 * sin(p * pi * 3);
+          dy -= 3 * s1;
         case _SpeechAct.daydream: // 托腮歪头
-          rot += 0.06 * s1; dx -= 3 * s1;
+          rot += 0.06 * s1;
+          dx -= 3 * s1;
         case _SpeechAct.look: // 探头看向你
-          dx -= 7 * s1; rot -= 0.04 * s1;
+          dx -= 7 * s1;
+          rot -= 0.04 * s1;
         case _SpeechAct.curious: // 歪头疑问
-          rot += 0.09 * s1; dy -= 2 * s1;
+          rot += 0.09 * s1;
+          dy -= 2 * s1;
         case _SpeechAct.found: // 被发现弹跳
-          dy -= 15 * s1; scale += 0.05 * s1;
+          dy -= 15 * s1;
+          scale += 0.05 * s1;
         case _SpeechAct.sparkle: // 闪烁点头
-          rot += 0.05 * sin(p * pi * 4); scale += 0.025 * s1;
+          rot += 0.05 * sin(p * pi * 4);
+          scale += 0.025 * s1;
         case _SpeechAct.happy: // 挥手摇摆
-          rot += 0.09 * sin(p * pi * 3); dy -= 5 * s1;
+          rot += 0.09 * sin(p * pi * 3);
+          dy -= 5 * s1;
         case _SpeechAct.again: // 探身眨眼式前倾
-          dx -= 6 * s1; scale += 0.035 * s1; rot -= 0.03 * s1;
+          dx -= 6 * s1;
+          scale += 0.035 * s1;
+          rot -= 0.03 * s1;
         case _SpeechAct.spin: // 转圈
-          rot += p * pi * 2; dy -= 7 * s1;
+          rot += p * pi * 2;
+          dy -= 7 * s1;
         case _SpeechAct.wave: // 挥手轻晃
           rot += 0.10 * sin(p * pi * 3);
         case _SpeechAct.shy: // 害羞缩躲
-          scale -= 0.09 * s1; dx += 6 * s1; rot -= 0.05 * s1;
+          scale -= 0.09 * s1;
+          dx += 6 * s1;
+          rot -= 0.05 * s1;
         case _SpeechAct.hide: // 缩起来
-          scale -= 0.16 * s1; dx += 9 * s1; dy += 4 * s1;
+          scale -= 0.16 * s1;
+          dx += 9 * s1;
+          dy += 4 * s1;
         case _SpeechAct.generating: // 托腮微晃
-          rot += 0.04 * sin(p * pi * 2); dy -= 2 * s1;
+          rot += 0.04 * sin(p * pi * 2);
+          dy -= 2 * s1;
         case _SpeechAct.done: // 举手庆祝跳
-          dy -= 14 * s1; rot += 0.07 * sin(p * pi * 2);
+          dy -= 14 * s1;
+          rot += 0.07 * sin(p * pi * 2);
           scale += 0.04 * s1;
         case _SpeechAct.upscale: // 打磨擦拭
-          rot += 0.06 * sin(p * pi * 3); dy -= 3 * s1;
+          rot += 0.06 * sin(p * pi * 3);
+          dy -= 3 * s1;
         case _SpeechAct.comfort: // 轻拍安慰
-          dx -= 4 * sin(p * pi * 2).abs(); rot -= 0.04 * s1;
+          dx -= 4 * sin(p * pi * 2).abs();
+          rot -= 0.04 * s1;
         case _SpeechAct.yawn: // 打哈欠下沉
-          dy += 5 * s1; scale -= 0.02 * s1; rot += 0.03 * s1;
+          dy += 5 * s1;
+          scale -= 0.02 * s1;
+          rot += 0.03 * s1;
       }
     }
     // 点按互动：一条曲线驱动弹跳/转圈/害羞
@@ -520,16 +551,19 @@ class _MascotCompanionState extends State<MascotCompanion>
   Widget build(BuildContext context) {
     return RepaintBoundary(
       child: GestureDetector(
-        behavior: HitTestBehavior.opaque,
+        // 命中区只剩小人本体（72×88，审计 UI P1）：deferToChild 让
+        // 本体外透明区域穿透，不再吃掉点按进沉浸/横滑翻图；
+        // 气泡溢出盒外显示（clip none），不扩大命中区。
+        behavior: HitTestBehavior.deferToChild,
         onTap: _onTap,
         child: SizedBox(
-          width: 108,
-          height: 132,
+          width: 72,
+          height: 88,
           child: Stack(
             clipBehavior: Clip.none,
             children: [
               Positioned(
-                right: 2,
+                right: 0,
                 bottom: 0,
                 child: AnimatedBuilder(
                   animation: Listenable.merge([_breath, _tapAnim, _speechAnim]),
@@ -558,7 +592,7 @@ class _MascotCompanionState extends State<MascotCompanion>
               if (_bubble case final bubble?)
                 Positioned(
                   right: 0,
-                  bottom: 90,
+                  bottom: 92,
                   child: _DropletBubble(
                     key: ValueKey(_bubbleSeq),
                     text: bubble,
@@ -573,7 +607,6 @@ class _MascotCompanionState extends State<MascotCompanion>
     );
   }
 }
-
 
 /// 对话气泡专属动画（水滴 / 涟漪意象）：
 /// - 出现：从小人方向一滴水凝聚成形——小水滴粒子汇拢、涟漪扩散，
@@ -665,16 +698,15 @@ class _DropletBubbleState extends State<_DropletBubble>
           final tout = Curves.easeIn.transform(_out.value);
           // 凝聚：0→0.45 水滴成形（小而圆），0.45→1 弹性展开成气泡
           final form = Curves.easeOut.transform((tin / 0.45).clamp(0, 1));
-          final expand = Curves.elasticOut
-              .transform(((tin - 0.35) / 0.65).clamp(0, 1));
+          final expand =
+              Curves.elasticOut.transform(((tin - 0.35) / 0.65).clamp(0, 1));
           var scale = 0.25 + 0.35 * form + 0.40 * expand;
           // 化滴消散：收小并向小人（右下）落下
           scale *= 1 - 0.72 * tout;
           final floatDy = -1.5 + 3 * Curves.easeInOut.transform(_float.value);
           final dx = 26 * (1 - form) + 14 * tout;
           final dy = 30 * (1 - form) + floatDy * expand + 26 * tout;
-          final opacity =
-              (form * (1 - tout)).clamp(0.0, 1.0);
+          final opacity = (form * (1 - tout)).clamp(0.0, 1.0);
           // 逐字浮现：展开后半程逐字淡入上浮
           final chars = widget.text.characters.toList();
           final textP = ((tin - 0.45) / 0.55).clamp(0.0, 1.0);
@@ -736,10 +768,10 @@ class _DropletBubbleState extends State<_DropletBubble>
                                       height: 1.35,
                                       fontWeight: FontWeight.w600,
                                       color: fg.withValues(
-                                        alpha: ((textP * (chars.length + 2) -
-                                                    i) /
-                                                2)
-                                            .clamp(0.0, 1.0),
+                                        alpha:
+                                            ((textP * (chars.length + 2) - i) /
+                                                    2)
+                                                .clamp(0.0, 1.0),
                                       ),
                                     ),
                                   ),
@@ -864,8 +896,8 @@ class _TailPainter extends CustomPainter {
   void paint(Canvas canvas, Size size) {
     final path = Path()
       ..moveTo(0, 0)
-      ..quadraticBezierTo(size.width * 0.55, size.height * 0.25,
-          size.width * 0.82, size.height)
+      ..quadraticBezierTo(
+          size.width * 0.55, size.height * 0.25, size.width * 0.82, size.height)
       ..quadraticBezierTo(size.width * 0.35, size.height * 0.72,
           size.width * 0.1, size.height * 0.45)
       ..close();
