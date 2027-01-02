@@ -41,46 +41,20 @@ subprojects {
 
 // 强制 APK 只含 arm64-v8a 原生库。
 // workflow 的 --target-platform android-arm64 只决定 Flutter 引擎/AOT 库，
-// app/build.gradle.kts 里 patch 注入的 ndk.abiFilters += 也只过滤 NDK
-// 编译产物，插件 AAR 里预编译的 armeabi-v7a/x86_64 .so 仍会被打包
-// （beta.8 CI arm64-only 断言即因此失败）。这里在 :app 评估后用反射
-// （根脚本 classpath 无 AGP 类型）三重收口：abiFilters 清空只留 arm64、
-// 关 splits.abi、packaging.jniLibs.excludes 排除其它 ABI 的 lib 目录。
-// excludes 是打包期硬排除，对 AAR 预编译 .so 同样生效。
-//
-// 不能用 afterEvaluate：上方 subprojects { evaluationDependsOn(":app") }
-// 会先把 :app 评估完，等本块执行时再注册 afterEvaluate 直接抛
-// "Cannot run Project.afterEvaluate(Action) when the project is already
-// evaluated"（CI run190）。改用状态判断：:app 已评估就直接执行；
-// 未评估则挂 plugins.withId（AGP 应用时 android 扩展已建，且其后
-// app 脚本只会 abiFilters += arm64、packaging 只加 useLegacyPackaging，
-// 不会清掉这里的设置）。最后 gradle.projectsEvaluated 再幂等补跑一遍，
-// 收口评估期间任何后加的 ABI 设置。
+// 插件 AAR 里预编译的 armeabi-v7a/x86_64 .so 仍会被打包
+// （beta.8 CI arm64-only 断言即因此失败）。packaging.jniLibs.excludes
+// 是打包期硬排除，对 AAR 预编译 .so 同样生效。
+// 只在 plugins.withId（AGP 应用、android 扩展已建、:app 评估中）时
+// 用反射设置 excludes（根脚本 classpath 无 AGP 类型）。不要在
+// gradle.projectsEvaluated 阶段改配置：Gradle 禁止在该阶段修改
+// 已评估项目的配置，反射调用会抛 BuildOperationInvocationException
+// （CI run191）；abiFilters/splits 反射同理已删，excludes 一层足够。
 fun configureArm64Only(appProject: Project) {
     val android = appProject.extensions.findByName("android") ?: return
     fun call(target: Any, method: String): Any? =
         target.javaClass.methods
             .firstOrNull { it.name == method && it.parameterCount == 0 }
             ?.invoke(target)
-    // defaultConfig.ndk.abiFilters：清空后只留 arm64-v8a
-    val defaultConfig = call(android, "getDefaultConfig")
-    val ndk = defaultConfig?.let { call(it, "getNdk") }
-    @Suppress("UNCHECKED_CAST")
-    val abiFilters = ndk?.let { call(it, "getAbiFilters") }
-        as? MutableSet<String>
-    abiFilters?.apply {
-        clear()
-        add("arm64-v8a")
-    }
-    // splits.abi 关闭，避免分包逻辑再引入其它 ABI
-    val splits = call(android, "getSplits")
-    val abiSplit = splits?.let { call(it, "getAbi") }
-    abiSplit?.javaClass?.methods
-        ?.firstOrNull {
-            it.name == "setEnable" && it.parameterCount == 1
-        }
-        ?.invoke(abiSplit, false)
-    // packaging.jniLibs.excludes：打包期硬排除非 arm64 原生库
     val packaging = call(android, "getPackaging")
     val jniLibs = packaging?.let { call(it, "getJniLibs") }
     @Suppress("UNCHECKED_CAST")
@@ -96,21 +70,12 @@ fun configureArm64Only(appProject: Project) {
             "lib/mips64/**",
         )
     )
-    println(
-        "arm64-only 强制: abiFilters=$abiFilters excludes=$excludes"
-    )
+    println("arm64-only packaging excludes=$excludes")
 }
 
 subprojects {
     if (name == "app") {
-        if (state.executed) {
-            configureArm64Only(this)
-        } else {
-            plugins.withId("com.android.application") {
-                configureArm64Only(project)
-            }
-        }
-        gradle.projectsEvaluated {
+        plugins.withId("com.android.application") {
             configureArm64Only(project)
         }
     }
