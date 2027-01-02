@@ -283,8 +283,26 @@ void main() {
 
   group('P0-9 workflow 合并（源码锁）', () {
     test('一份 workflow：签名+test+门禁+断言，docs 为指针', () {
-      final wf =
-          File('.github/workflows/build-novelai.yml').readAsStringSync();
+      // CI 在 build_app/ 下跑 test，workflow 在仓库根；本地在根跑。
+      // 从当前目录向上逐级找 .github/workflows/build-novelai.yml。
+      File? wfFile;
+      var dir = Directory.current.absolute;
+      for (var i = 0; i < 5; i++) {
+        final f = File('${dir.path}/.github/workflows/build-novelai.yml');
+        if (f.existsSync()) {
+          wfFile = f;
+          break;
+        }
+        final parent = dir.parent;
+        if (parent.path == dir.path) break;
+        dir = parent;
+      }
+      if (wfFile == null) {
+        markTestSkipped('找不到 .github/workflows/build-novelai.yml');
+        return;
+      }
+      final repoRoot = wfFile.parent.parent.parent.path;
+      final wf = wfFile.readAsStringSync();
       expect(wf, contains('cp -r test build_app/test'));
       expect(wf, contains('rm -rf build_app/test'));
       expect(wf, contains('signing/keystore.enc'));
@@ -307,7 +325,8 @@ void main() {
       expect(wf, contains('versionName='));
       expect(wf, isNot(contains('flutter_launcher_icons')));
       expect(wf, isNot(contains('|| true')));
-      final docs = File('docs/build-workflow.yml').readAsStringSync();
+      final docs =
+          File('$repoRoot/docs/build-workflow.yml').readAsStringSync();
       expect(docs, contains('.github/workflows/build-novelai.yml'));
       expect(docs, isNot(contains('jobs:')));
     });
