@@ -19,6 +19,7 @@ import 'accounts.dart';
 import 'ai_assistant.dart';
 import 'artist_tray.dart';
 import 'background_gen.dart';
+import 'base_url_guard.dart';
 import 'booru.dart';
 import 'ambient.dart';
 import 'app_log.dart';
@@ -29,6 +30,7 @@ import 'codex.dart';
 import 'presets.dart';
 import 'prompt_tools.dart';
 import 'drag_select.dart';
+import 'index_store.dart';
 import 'inpaint.dart';
 import 'mascot.dart';
 import 'official_presets.dart';
@@ -44,6 +46,7 @@ import 'ecdict.dart';
 import 'pinyin_data.dart';
 import 'display_mode.dart';
 import 'explore.dart';
+import 'gen_logic.dart';
 import 'refs.dart';
 import 'stats.dart';
 import 'tags.dart';
@@ -73,10 +76,13 @@ String _shortStack(StackTrace? stack) {
 void main() {
   runZonedGuarded(() async {
     WidgetsFlutterBinding.ensureInitialized();
-    // 图片缓存扩容：灵感图库瀑布流+详情大图并存时默认 100MB 易被挤出，
-    // 切浏览器回来关闭详情要整列重解码。扩到 256MB/600 张保留解码结果。
-    PaintingBinding.instance.imageCache.maximumSizeBytes = 160 << 20;
-    PaintingBinding.instance.imageCache.maximumSize = 320;
+    // 图片缓存分档（审计 P1-9，注释与数值对齐）：灵感图库瀑布流+详情
+    // 大图并存时默认 100MB 易被挤出；按屏幕物理短边分档——
+    // ≥1440 给 192MB/384 张，≥1080 给 160MB/320 张，其余 128MB/256 张。
+    final view = ui.PlatformDispatcher.instance.views.first;
+    final tier = imageCacheTierFor(view.physicalSize.shortestSide);
+    PaintingBinding.instance.imageCache.maximumSizeBytes = tier.$1;
+    PaintingBinding.instance.imageCache.maximumSize = tier.$2;
     AppLog.appVersion = kAppVersion; // 日志头/UA 版本单源，不再写死
     await AppLog.instance.init();
     ThumbCache.instance.init();
@@ -245,11 +251,13 @@ class GenImage {
   double cfg; // 生成 CFG
   String title; // 作品名（导入元数据/生成时写入，可空）
   String? _searchHay;
+
   /// 画廊搜索 haystack 缓存：4931 张逐键全量 toLowerCase 是搜索卡顿源。
-  /// 提示词生成后不再改，拼一次常驻（单张约提示词大小，可接受）。
-  String get searchHay => _searchHay ??=
-      '$prompt\n$uc\n$charPrompt\n$title\n$modelLabel\n$kind\n$seed'
-          .toLowerCase();
+  /// 瘦身（审计 P1-3）：只拼正面提示词+标题+模型+类型+种子，
+  /// 负面 uc/角色栏 charPrompt 不再常驻（很少按负面词搜图，
+  /// 两者常与正面同长，旧版 4931 张多占约 10–20MB 永不释放）。
+  String get searchHay =>
+      _searchHay ??= '$prompt\n$title\n$modelLabel\n$kind\n$seed'.toLowerCase();
   GenImage({
     required this.path,
     required this.prompt,
@@ -293,26 +301,26 @@ class GenImage {
         'title': title,
       };
   factory GenImage.fromJson(Map<String, dynamic> j) => GenImage(
-        path: j['path'] as String,
-        prompt: (j['prompt'] ?? '') as String,
-        uc: (j['uc'] ?? '') as String,
-        charPrompt: (j['charPrompt'] ?? '') as String,
-        characters: decodeCharacters(
-            j['characters'], (j['charPrompt'] ?? '') as String),
+        path: j['path'] is String ? j['path'] as String : '',
+        prompt: j['prompt'] is String ? j['prompt'] as String : '',
+        uc: j['uc'] is String ? j['uc'] as String : '',
+        charPrompt: j['charPrompt'] is String ? j['charPrompt'] as String : '',
+        characters: decodeCharacters(j['characters'],
+            j['charPrompt'] is String ? j['charPrompt'] as String : ''),
         seed: (j['seed'] as num?)?.toInt() ?? 0,
-        model: (j['model'] ?? '') as String,
+        model: j['model'] is String ? j['model'] as String : '',
         width: (j['width'] as num?)?.toInt() ?? 832,
         height: (j['height'] as num?)?.toInt() ?? 1216,
         favorite: j['favorite'] == true,
         createdAt: (j['createdAt'] as num?)?.toInt() ?? 0,
-        kind: (j['kind'] ?? '文生图') as String,
+        kind: j['kind'] is String ? j['kind'] as String : '文生图',
         refCount: (j['refCount'] as num?)?.toInt() ?? 0,
-        sourcePath: (j['sourcePath'] ?? '') as String,
-        scaleLabel: (j['scaleLabel'] ?? '') as String,
+        sourcePath: j['sourcePath'] is String ? j['sourcePath'] as String : '',
+        scaleLabel: j['scaleLabel'] is String ? j['scaleLabel'] as String : '',
         stripped: j['stripped'] == true,
         steps: (j['steps'] as num?)?.toInt() ?? 23,
         cfg: (j['cfg'] as num?)?.toDouble() ?? 5,
-        title: (j['title'] ?? '') as String,
+        title: j['title'] is String ? j['title'] as String : '',
       );
 }
 
@@ -923,6 +931,114 @@ class _CharEditor {
   }
 }
 
+/// 已扣费拿到图、但落盘失败时保留的待保存图（审计 P0-4）：
+/// bytes 留内存，错误条只给「重试保存」，绝不重发请求再扣一次。
+/// 各阶段标志保证重试幂等：文件已写/已入画廊/已记账不重复。
+class _PendingGenSave {
+  final Uint8List bytes;
+  final String filePath;
+  final String prompt;
+  final String uc;
+  final String charPrompt;
+  final List<CharSlotData> characters;
+  final int seed;
+  final String model;
+  final int width;
+  final int height;
+  final String kind;
+  final int refCount;
+  final int steps;
+  final double cfg;
+  final int costAnlas;
+  final bool inQuota;
+  final String? accountId;
+  final String? sourcePath;
+  bool galleryAdded = false;
+  GenImage? image;
+  _PendingGenSave({
+    required this.bytes,
+    required this.filePath,
+    required this.prompt,
+    required this.uc,
+    required this.charPrompt,
+    required this.characters,
+    required this.seed,
+    required this.model,
+    required this.width,
+    required this.height,
+    required this.kind,
+    required this.refCount,
+    required this.steps,
+    required this.cfg,
+    required this.costAnlas,
+    required this.inQuota,
+    required this.accountId,
+    this.sourcePath,
+  });
+}
+
+/// 生成参数快照（审计 P1-3）：入口冻结一份，整批与错误条重试共用。
+/// 生成中改提示词/模型/尺寸/参考/切账号都不再漂移本批参数与记账；
+/// 「同参数重试」名副其实，不再只锁种子。
+class _GenSnapshot {
+  final String token;
+  final String? accountId;
+  final ModelOption model;
+  final String prompt;
+  final String uc;
+  final List<CharSlotData> characters;
+  final bool charAutoPosition;
+  final int width;
+  final int height;
+  final int steps;
+  final double cfg;
+  final String sampler;
+  final String quality;
+  final String ucPreset;
+  final Img2ImgConfig? img2img;
+  final List<PreciseRef> preciseRefs;
+  final bool seedLocked;
+  final int seed;
+  final bool streamPreview;
+  final int activeRefCount; // 截断后实际发送的精确参考张数
+  const _GenSnapshot({
+    required this.token,
+    required this.accountId,
+    required this.model,
+    required this.prompt,
+    required this.uc,
+    required this.characters,
+    required this.charAutoPosition,
+    required this.width,
+    required this.height,
+    required this.steps,
+    required this.cfg,
+    required this.sampler,
+    required this.quality,
+    required this.ucPreset,
+    required this.img2img,
+    required this.preciseRefs,
+    required this.seedLocked,
+    required this.seed,
+    required this.streamPreview,
+    required this.activeRefCount,
+  });
+
+  String get charPromptText => joinedCharPrompt(characters);
+  double get quotaPerImage => quotaPerImageFor(width, height, steps);
+  bool get quotaEligible => quotaParamsEligible(
+      isV5: model.isV5,
+      width: width,
+      height: height,
+      steps: steps,
+      hasImg2img: img2img != null);
+
+  /// 非额度时单张基础 Anlas（图生图按强度折算，不含精确参考费）。
+  int get baseAnlasPerImage =>
+      img2img != null ? (18 * img2img!.strength).ceil().clamp(1, 99) : 18;
+  int get refAnlasPerImage => activeRefCount * 5;
+}
+
 class HomePage extends StatefulWidget {
   const HomePage({super.key});
   @override
@@ -1024,6 +1140,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     // 新图缩略图后台预生成，进画廊直接命中，不等滚动时现生成
     if (_images.isNotEmpty) ThumbCache.instance.request(_images.last.path);
   }
+
   Widget? _explorePageCache;
   String? _lastTestedArtist;
   Map<String, int>? _testedCache;
@@ -1073,6 +1190,11 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
   List<GenImage> _images = [];
   int _current = 0;
   bool _generating = false;
+  // 生成入口同步守卫：_generating 在弹窗/权限等 await 之后才置位，
+  // 窗口内第二次调用（连点/AI 批量/画廊重生）可穿过守卫并发双请求。
+  // 入口第一行同步置位、finally 清除（审计 P0-3）。
+  bool _genStarting = false;
+  _PendingGenSave? _pendingGenSave;
   // 生成失败常驻错误条（P1-1）：原因+扣费说明+同参数重试，
   // 不随 Toast 消失；提示词/种子/参考图状态原样保留，用户关掉或重试才清。
   ({
@@ -1081,7 +1203,9 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     int seed,
     int done,
     int total,
-    int cooldownSecs
+    int cooldownSecs,
+    bool saveFailed,
+    _GenSnapshot? snapshot
   })? _genError;
   // 504/502/503 重试冷却倒计时（秒）：服务端排队超时后防连撞网关，
   // 倒计时归零前重试按钮禁用。连续生成失败计数供批量间隔递增。
@@ -1158,11 +1282,14 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
       ValueNotifier(null);
   bool _autoUpscaling = false;
   bool _autoUpCancel = false;
+  int? _autoUpToken; // 自动超分持有的统一锁令牌，取消只取消自己
+  bool _inpaintCancel = false;
   // 界面感知图片：当前氛围色调 + 凝聚动画触发序号
   final ValueNotifier<Color> _ambientN = ValueNotifier(AmbientTone.neutral);
   Color get _ambient => _ambientN.value;
   set _ambient(Color v) => _ambientN.value = v;
   String? _ambientPath;
+  Timer? _ambientDebounce;
   int _coalesceKey = 0;
   bool _funcOpen = false;
   bool _immersive = false;
@@ -1246,12 +1373,27 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     _appForeground = state == AppLifecycleState.resumed;
+    // 切后台前把收藏防抖写落盘，防被系统杀进程丢收藏（审计 P1-4）
+    if (state == AppLifecycleState.paused ||
+        state == AppLifecycleState.inactive) {
+      _flushIndexDebounce();
+    }
     if (_generating || _autoUpscaling) {
       AppLog.instance.info('后台生成',
           '生命周期=$state 前台=$_appForeground 生成中=$_generating 自动超分=$_autoUpscaling');
     }
     // 回前台状态同步：生成结果已实时写入 _images，刷新界面即可
-    if (_appForeground && mounted) setState(() {});
+    if (_appForeground && mounted) {
+      setState(() {});
+      // 账户条防过期（审计 P1-9）：距上次查询 >60s 自动刷新，
+      // 外部生成/额度恢复后顶栏不再长期是旧值。静默刷新，
+      // 失败只留过期标记不弹 Toast。
+      final updated = _subUpdatedAt;
+      if (updated == null ||
+          DateTime.now().difference(updated) > const Duration(seconds: 60)) {
+        _refreshSub(quiet: true);
+      }
+    }
   }
 
   /// 首次生成时主动申请通知权限（后台生成开启且从未申请过时）。
@@ -1266,9 +1408,12 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     _paramSaveTimer?.cancel();
+    _ambientDebounce?.cancel();
+    _flushIndexDebounce();
     _persistParams(immediate: true);
     _genTimer?.cancel();
     _mascotTimer?.cancel();
+    _retryCooldownTimer?.cancel();
     _prompt.dispose();
     _uc.dispose();
     for (final e in _chars) {
@@ -1309,29 +1454,71 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     AppLog.instance.info('参数',
         '已恢复记忆参数 模型=${_model.label} ${_width}x$_height 步数=$_steps CFG=$_cfg 采样器=$_sampler 正面预设=$_quality 负面预设=$_ucPreset');
     final indexFile = File('${_docsDir!.path}/index.json');
-    if (await indexFile.exists()) {
-      try {
-        final data =
-            jsonDecode(await indexFile.readAsString()) as Map<String, dynamic>;
+    // 原子写 + bak 回退 + 损坏留档；分段解析：一段坏不连坐其余
+    // （旧版一个图片条目 cast 失败整组回默认，下次保存覆盖全丢）。
+    final loaded = await loadIndexWithBackup(indexFile);
+    if (loaded.archivedCorruptPath != null) {
+      AppLog.instance.error('索引',
+          'index.json 损坏已留档 ${loaded.archivedCorruptPath}，${loaded.recoveredFromBackup ? '已从 index.json.bak 恢复' : '无可用备份'}');
+    }
+    final data = loaded.data;
+    if (data != null) {
+      void segment(String name, void Function() fn) {
+        try {
+          fn();
+        } catch (e) {
+          AppLog.instance.error('索引', 'index 分段「$name」解析失败，跳过该段：$e');
+        }
+      }
+
+      segment('images', () {
         final list = (data['images'] as List?) ?? const [];
-        _images = list
-            .map((e) => GenImage.fromJson(e as Map<String, dynamic>))
-            .where((e) => File(e.path).existsSync())
-            .toList();
+        final parsed = <GenImage>[];
+        var skipped = 0;
+        for (final e in list) {
+          try {
+            if (e is! Map) {
+              skipped++;
+              continue;
+            }
+            final img = GenImage.fromJson(e.map((k, v) => MapEntry('$k', v)));
+            if (img.path.isEmpty || !File(img.path).existsSync()) {
+              skipped++;
+              continue;
+            }
+            parsed.add(img);
+          } catch (_) {
+            skipped++;
+          }
+        }
+        if (skipped > 0) {
+          AppLog.instance.warn('索引', '图片索引跳过 $skipped 条坏/缺失条目');
+        }
+        _images = parsed;
         _current = _images.isEmpty ? 0 : _images.length - 1;
+      });
+      segment('prompt', () {
         if (data['prompt'] is String) _prompt.text = data['prompt'] as String;
         if (data['uc'] is String) _uc.text = data['uc'] as String;
+      });
+      segment('characters', () {
         _setCharacters(decodeCharacters(
             data['characters'], data['charPrompt'] as String?));
+      });
+      segment('seed', () {
         if (data['seed'] is num) _seed = (data['seed'] as num).toInt();
+        _seedLocked = data['seedLocked'] == true;
+      });
+      segment('artistSlot', () {
         final slot = data['artistSlot'];
         if (slot is Map) {
           _slotStart = (slot['start'] as num?)?.toInt() ?? -1;
           _slotEnd = (slot['end'] as num?)?.toInt() ?? -1;
-          _slotText = (slot['text'] ?? '') as String;
+          _slotText = slot['text'] is String ? slot['text'] as String : '';
           _syncSlotHighlight();
         }
-        _seedLocked = data['seedLocked'] == true;
+      });
+      segment('fixed', () {
         _fixedMode = data['fixedMode'] == true;
         _artistTestMode = data['artistTestMode'] == true;
         _fixedSegs = ((data['fixedSegs'] as List?) ?? const [])
@@ -1339,65 +1526,46 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
             .map((e) => (
                   start: (e['start'] as num?)?.toInt() ?? -1,
                   end: (e['end'] as num?)?.toInt() ?? -1,
-                  text: (e['text'] ?? '') as String,
+                  text: e['text'] is String ? e['text'] as String : '',
                 ))
             .where((e) => e.text.isNotEmpty)
             .toList();
         _syncFixedHighlight();
         _syncSlotHighlight();
+      });
+      segment('promptHistory', () {
         _promptHistory = ((data['promptHistory'] as List?) ?? const [])
             .whereType<Map>()
             .map(PromptSnapshot.fromJson)
             .take(20)
             .toList();
-        _records = ((data['records'] as List?) ?? const [])
-            .map((e) => GenRecord.fromJson(e as Map<String, dynamic>))
-            .toList();
-      } catch (_) {}
+      });
+      segment('records', () {
+        final parsed = <GenRecord>[];
+        for (final e in (data['records'] as List?) ?? const []) {
+          try {
+            if (e is Map) {
+              parsed
+                  .add(GenRecord.fromJson(e.map((k, v) => MapEntry('$k', v))));
+            }
+          } catch (_) {}
+        }
+        _records = parsed;
+      });
     }
     if (mounted) setState(() {});
+    if (loaded.archivedCorruptPath != null && mounted) {
+      _toastError(loaded.recoveredFromBackup
+          ? '图库索引损坏，已从备份恢复（损坏文件已留档）'
+          : '图库索引损坏且无可用备份，损坏文件已留档，图片文件仍在');
+    }
     _updateAmbient();
     AppLog.instance.info('账户',
         '已加载 ${AccountManager.instance.accounts.length} 个账号，当前「${AccountManager.instance.active?.name ?? '无'}」');
     _refreshAllSubs();
-    _maybePromptStartupPermissions();
+    // 审计 P1-10：启动不索相册/通知权限，用到再申请
+    // （通知：首次生成/开启后台生成；相册：设置页点按补开）。
     _maybeCheckUpdate();
-  }
-
-  /// 首次安装启动：中文说明用途后一次请求齐全运行时权限。
-  /// 点「稍后」或拒绝都记已提示，不再反复弹；设置里可补开。
-  Future<void> _maybePromptStartupPermissions() async {
-    if (_settings.startupPermPrompted || !mounted) return;
-    await Future<void>.delayed(const Duration(milliseconds: 600));
-    if (!mounted || _settings.startupPermPrompted) return;
-    final go = await showDialog<bool>(
-      context: context,
-      barrierDismissible: false,
-      builder: (context) => AlertDialog(
-        title: const Text('需要用到这些权限'),
-        content: const Text('通知：后台生成进度与完成提醒，切后台或锁屏也能知道结果。\n\n'
-            '相册：图生图、精确参考时选图，以及把作品保存到相册。\n\n'
-            '点「去授权」会一次请求齐全；现在不给也没关系，之后可在设置里补开，不会反复弹窗。'),
-        actions: [
-          TextButton(
-              onPressed: () => Navigator.pop(context, false),
-              child: const Text('稍后')),
-          FilledButton(
-              style: FilledButton.styleFrom(backgroundColor: kBlue),
-              onPressed: () => Navigator.pop(context, true),
-              child: const Text('去授权')),
-        ],
-      ),
-    );
-    _settings.startupPermPrompted = true;
-    _settings.notifyPermAsked = true;
-    await SettingsStore.instance.save();
-    if (go == true) {
-      final r = await BackgroundGen.requestStartupPermissions();
-      if (mounted && (r['notifications'] != true || r['media'] != true)) {
-        _toast('有权限未授予，可在设置「后台生成」里补开');
-      }
-    }
   }
 
   bool _updateDialogShowing = false;
@@ -1530,19 +1698,66 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
 
   bool _savingIndex = false;
   bool _indexDirty = false;
+  final List<Completer<void>> _indexWaiters = [];
+  Timer? _indexDebounceTimer;
 
-  Future<void> _saveIndex() async {
-    if (_docsDir == null) return;
+  /// 收藏等小变更防抖合并落盘（审计 P1-4）：连点收藏不再每次全量
+  /// 序列化 4931 条 index，停手 1.2s 合并写一次；立即保存
+  /// （生成/删除/复用等 [_saveIndex]）会取消待执行的防抖写，
+  /// 因为它写的是最新全量状态。切后台/dispose 时 flush。
+  void _saveIndexDebounced() {
+    _indexDebounceTimer?.cancel();
+    _indexDebounceTimer = Timer(const Duration(milliseconds: 1200), () {
+      _indexDebounceTimer = null;
+      _saveIndex();
+    });
+  }
+
+  void _flushIndexDebounce() {
+    if (_indexDebounceTimer == null) return;
+    _indexDebounceTimer!.cancel();
+    _indexDebounceTimer = null;
+    _saveIndex();
+  }
+
+  /// 合并高频调用且等待者可感知失败：落盘失败阶段（已收图保存）
+  /// 必须等到真正写完/报错，不能在合并窗口里误报成功。
+  Future<void> _saveIndex() {
+    // 立即写覆盖待执行的防抖写（写的是同一份最新全量状态）
+    _indexDebounceTimer?.cancel();
+    _indexDebounceTimer = null;
+    if (_docsDir == null) return Future<void>.value();
+    final completer = Completer<void>();
+    _indexWaiters.add(completer);
+    // 防 fire-and-forget 调用方造成未处理异步错误；await 调用方仍能拿到异常。
+    completer.future.catchError((_) {});
     if (_savingIndex) {
-      _indexDirty = true; // 合并高频调用，写完再补一次最新状态
-      return;
+      _indexDirty = true;
+    } else {
+      _runIndexSaveLoop();
     }
+    return completer.future;
+  }
+
+  Future<void> _runIndexSaveLoop() async {
     _savingIndex = true;
     try {
       do {
         _indexDirty = false;
-        await _writeIndex();
-      } while (_indexDirty);
+        final waiters = List<Completer<void>>.of(_indexWaiters);
+        _indexWaiters.clear();
+        try {
+          await _writeIndex();
+          for (final w in waiters) {
+            if (!w.isCompleted) w.complete();
+          }
+        } catch (e, st) {
+          AppLog.instance.error('索引', 'index.json 保存失败：$e');
+          for (final w in waiters) {
+            if (!w.isCompleted) w.completeError(e, st);
+          }
+        }
+      } while (_indexDirty || _indexWaiters.isNotEmpty);
     } finally {
       _savingIndex = false;
     }
@@ -1568,11 +1783,14 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
       'records': _records.map((e) => e.toJson()).toList(),
     };
     final encoded = await compute(jsonEncode, data);
-    await File('${_docsDir!.path}/index.json').writeAsString(encoded);
+    // tmp + rename 原子替换 + bak 上一份，写一半被杀不截断主文件。
+    await writeIndexAtomic(File('${_docsDir!.path}/index.json'), encoded);
   }
 
   /// 查询当前账号订阅。序号防竞态：切换账号后旧请求结果直接丢弃。
-  Future<void> _refreshSub() async {
+  /// [quiet] 自动刷新（回前台/开面板/生成失败后）失败不 Toast，
+  /// 只设 _subError 过期标记，避免与生成错误双重报错。
+  Future<void> _refreshSub({bool quiet = false}) async {
     final account = AccountManager.instance.active;
     if (account == null || account.token.isEmpty) {
       if (mounted) {
@@ -1611,7 +1829,9 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
       if (!mounted || seq != _subSeq) return;
       if (AccountManager.instance.activeId != account.id) return;
       setState(() => _subError = msg);
-      _toastError('账户状态查询失败：$msg，检查网络或 Token 后重试');
+      if (!quiet) {
+        _toastError('账户状态查询失败：$msg，检查网络或 Token 后重试');
+      }
     } finally {
       if (mounted && seq == _subSeq) {
         setState(() => _loadingSub = false);
@@ -1692,15 +1912,24 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
         onAction: onRetry);
   }
 
+  /// 真在额度内（审计 P1-10）：订阅有效且可用百分比 ≥ 本张消耗，
+  /// 剩一点点不再误报免费、实际扣 Anlas。
   bool get _inQuota =>
-      _model.isV5 &&
       _sub != null &&
-      (_sub!.usagePercent > 0 || _sub!.purchasedPercent > 0) &&
-      _steps <= 28 &&
-      _width * _height <= 1100000 &&
-      _img2img == null;
+      inQuotaFor(
+        isV5: _model.isV5,
+        subActive: _sub!.active,
+        usagePercent: _sub!.usagePercent,
+        purchasedPercent: _sub!.purchasedPercent,
+        width: _width,
+        height: _height,
+        steps: _steps,
+        hasImg2img: _img2img != null,
+      );
 
-  int get _activeRefCount => _preciseRefs.where((r) => r.enabled).length;
+  /// 实际发送张数（api 硬截断后口径）：费用预览与记账不再按超限张数算。
+  int get _activeRefCount =>
+      truncatePreciseRefs(_preciseRefs, _model.isV5).kept.length;
 
   /// 费用估算（Anlas）：图生图按强度折算，精确参考每张 5。
   int get _costAnlas {
@@ -1714,7 +1943,9 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
   }
 
   String get _costText {
-    if (_inQuota && _activeRefCount == 0) return '额度内生成 · 约 −0.06%';
+    if (_inQuota && _activeRefCount == 0) {
+      return '额度内生成 · 约 −${_quotaPerImage.toStringAsFixed(2)}%';
+    }
     if (_inQuota) {
       return '额度内 · 精确参考 −${_activeRefCount * 5} Anlas';
     }
@@ -1728,14 +1959,14 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
 
   /// 按当前生图设置预估：每张消耗的 V5 额度 %（832×1216·23步 ≈0.06%，
   /// 随像素数与步数缩放）。
-  double get _quotaPerImage =>
-      0.06 * (_width * _height / 1011712) * (_steps / 23);
+  double get _quotaPerImage => quotaPerImageFor(_width, _height, _steps);
 
-  bool get _quotaEligible =>
-      _model.isV5 &&
-      _steps <= 28 &&
-      _width * _height <= 1100000 &&
-      _img2img == null;
+  bool get _quotaEligible => quotaParamsEligible(
+      isV5: _model.isV5,
+      width: _width,
+      height: _height,
+      steps: _steps,
+      hasImg2img: _img2img != null);
 
   /// (额度内张数, Anlas 张数)：额度先行，精确参考 5 Anlas/张，
   /// 额度耗尽后约 18 Anlas/张（图生图按强度折算）。
@@ -1745,7 +1976,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
         _img2img != null ? (18 * _img2img!.strength).ceil().clamp(1, 99) : 18;
     var quotaImages = 0;
     var anlasLeft = sub.anlas;
-    if (_quotaEligible && _quotaPerImage > 0) {
+    if (_quotaEligible && sub.active && _quotaPerImage > 0) {
       quotaImages =
           ((sub.usagePercent + sub.purchasedPercent) / _quotaPerImage).floor();
       if (refCost > 0) {
@@ -1796,10 +2027,13 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
 
   void _cancelGenerate() {
     if (_autoUpscaling) {
-      // 自动超分阶段取消：停引擎并停整批，原图保留（提示由超分流程发）
+      // 自动超分阶段取消：停引擎并停整批，原图保留（提示由超分流程发）。
+      // 只取消自己持有的超分任务，手动超分在跑时绝不误杀（P1-7）。
       _batchCancel = true;
       _autoUpCancel = true;
-      RealsrEngine.cancel();
+      if (UpscaleTaskLock.instance.isOwner(_autoUpToken)) {
+        RealsrEngine.cancel();
+      }
       return;
     }
     _batchCancel = true;
@@ -1818,29 +2052,208 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     _refreshSub();
   }
 
+  /// 把已收到的图落盘入画廊（幂等）：写文件 → 入画廊/记账 → 存索引。
+  /// 任一步失败抛错，调用方保留 [_PendingGenSave] 只重试保存不重发。
+  Future<GenImage> _persistGenerated(_PendingGenSave pending) async {
+    final file = File(pending.filePath);
+    await file.parent.create(recursive: true);
+    final existing = await file.exists() ? await file.length() : -1;
+    if (existing != pending.bytes.length) {
+      await file.writeAsBytes(pending.bytes, flush: true);
+      AppLog.instance
+          .info('生成', '图片已保存 ${file.path} ${pending.bytes.length} 字节');
+    }
+    if (!pending.galleryAdded) {
+      final img = GenImage(
+        path: file.path,
+        prompt: pending.prompt,
+        uc: pending.uc,
+        charPrompt: pending.charPrompt,
+        characters: pending.characters,
+        seed: pending.seed,
+        model: pending.model,
+        width: pending.width,
+        height: pending.height,
+        createdAt: DateTime.now().millisecondsSinceEpoch,
+        kind: pending.kind,
+        refCount: pending.refCount,
+        sourcePath: pending.sourcePath ?? '',
+        steps: pending.steps,
+        cfg: pending.cfg,
+      );
+      pending.image = img;
+      _records.add(GenRecord(
+        createdAt: img.createdAt,
+        model: pending.model,
+        costAnlas: pending.costAnlas,
+        inQuota: pending.inQuota,
+        feature: pending.kind == '局部重绘'
+            ? '局部重绘'
+            : pending.kind == '图生图'
+                ? '图生图'
+                : pending.refCount > 0
+                    ? '精确参考'
+                    : '文生图',
+        accountId: pending.accountId,
+      ));
+      for (final a in _artistsInPrompt(pending.prompt)) {
+        TestedArtistStore.instance.record(a);
+      }
+      pending.galleryAdded = true;
+      if (mounted) {
+        setState(() {
+          _images.add(img);
+          _bumpGallery();
+          _current = _images.length - 1;
+          _genStep = _steps;
+          _streamFrameN.value = null;
+          _coalesceKey++;
+        });
+      } else {
+        _images.add(img);
+        _current = _images.length - 1;
+      }
+      _ambientPath = null;
+      _updateAmbient();
+    }
+    await _saveIndex();
+    return pending.image!;
+  }
+
+  /// 错误条「重试保存」：只落盘保留的 bytes，绝不重新生成扣费。
+  Future<void> _retrySavePending() async {
+    final pending = _pendingGenSave;
+    if (pending == null || _generating) return;
+    try {
+      final img = await _persistGenerated(pending);
+      _pendingGenSave = null;
+      if (mounted) setState(() => _genError = null);
+      _toast('已保存到画廊（未重新生成，未重复扣费）');
+      if (await _maybeAutoUpscale(img)) {
+        _toast('保存完成 · 已自动超分');
+      }
+      _refreshSub();
+    } catch (e) {
+      AppLog.instance.error('生成', '重试保存仍失败：$e');
+      if (mounted) {
+        setState(() => _genError = (
+              reason: '保存失败：${friendlyError(e)}',
+              chargeNote: '图片已生成并保留在本机内存，点「重试保存」只落盘、不会重新生成扣费；先检查存储空间',
+              seed: pending.seed,
+              done: 0,
+              total: 1,
+              cooldownSecs: 0,
+              saveFailed: true,
+              snapshot: null,
+            ));
+      }
+    }
+  }
+
   /// 生成：batch>1 时严格顺序单图请求、每张间隔至少 2 秒，绝不并发
   /// （Xie 明确怕封号风险）。失败自动停并报告已完成数。
   /// [retrySeed] 非空时同参数重试：锁定失败那张的种子，只补单张顺序生成。
   Future<void> _generate(
-      {int batch = 1, BuildContext? sheetContext, int? retrySeed}) async {
-    if (_generating) return;
+      {int batch = 1,
+      BuildContext? sheetContext,
+      int? retrySeed,
+      _GenSnapshot? snapshot}) async {
+    // 同步守卫：入口立即置位，堵住弹窗/权限 await 窗口的并发穿透。
+    // 忙碌时明示忽略，不再静默丢弃（审计 P1-4）。
+    if (_generating || _genStarting) {
+      _toast('生成中，已忽略本次点击（顺序单图，防并发扣费）');
+      return;
+    }
+    // 冷却下沉入口统一拦截（审计 P1-1）：主按钮/批量/画廊重生/AI
+    // 全部走这里，关错误条也绕不过，防繁忙时连撞网关/重复扣费。
+    if (_retryCooldownN.value > 0) {
+      _toast('服务端繁忙冷却中，还剩 ${_retryCooldownN.value} 秒，冷却结束再生成（防重复扣费）');
+      return;
+    }
+    if (_pendingGenSave != null) {
+      _toast('有已生成未保存的图片，先在错误条点「重试保存」');
+      return;
+    }
+    _genStarting = true;
+    try {
+      await _generateInner(
+          batch: batch,
+          sheetContext: sheetContext,
+          retrySeed: retrySeed,
+          snapshot: snapshot);
+    } finally {
+      _genStarting = false;
+    }
+  }
+
+  /// 冻结当前生成参数（审计 P1-3）；参考图深拷贝，账号/token 一并锁定。
+  _GenSnapshot _captureGenSnapshot() {
+    final refs = _preciseRefs.map((r) => r.copy()).toList();
+    return _GenSnapshot(
+      token: _token!,
+      accountId: AccountManager.instance.activeId,
+      model: _model,
+      prompt: _prompt.text,
+      uc: _uc.text,
+      characters: _charData.map((c) => c.copy()).toList(),
+      charAutoPosition: _settings.charAutoPosition,
+      width: _width,
+      height: _height,
+      steps: _steps,
+      cfg: _cfg,
+      sampler: _sampler,
+      quality: _quality,
+      ucPreset: _ucPreset,
+      img2img: _img2img?.copy(),
+      preciseRefs: refs,
+      seedLocked: _seedLocked,
+      seed: _seed,
+      streamPreview: _settings.streamPreview,
+      activeRefCount: truncatePreciseRefs(refs, _model.isV5).kept.length,
+    );
+  }
+
+  /// 生成前参考图预检（审计 P1-6）：文件缺失定位到具体哪张，
+  /// 整批开始前就拦下，不发请求、不扣费、不等重试必失败。
+  /// 返回 null 表示通过，否则为提示文案。
+  String? _precheckRefFiles(_GenSnapshot snap) {
+    final img2img = snap.img2img;
+    if (img2img != null && !File(img2img.path).existsSync()) {
+      return '图生图参考图文件已不存在（${img2img.path.split('/').last}），请重新选择后再生成（未发送，未扣费）';
+    }
+    final kept = truncatePreciseRefs(snap.preciseRefs, snap.model.isV5).kept;
+    for (var i = 0; i < kept.length; i++) {
+      if (!File(kept[i].path).existsSync()) {
+        return '精确参考第 ${i + 1} 张（${kept[i].typeLabel}）文件已不存在（${kept[i].path.split('/').last}），请在精确参考面板移除或重选后再生成（未发送，未扣费）';
+      }
+    }
+    return null;
+  }
+
+  Future<void> _generateInner(
+      {int batch = 1,
+      BuildContext? sheetContext,
+      int? retrySeed,
+      _GenSnapshot? snapshot}) async {
     if (_inpainting) {
       _toast('局部重绘进行中，完成后再生成');
       return;
     }
-    if (_token == null || _token!.isEmpty) {
+    // 重试走快照（token/账号已冻结），不再读当前账号状态。
+    if (snapshot == null && (_token == null || _token!.isEmpty)) {
       _toast('先在设置里录入 NovelAI Token');
       _openSettings();
       return;
     }
-    final token = _token!;
-    // 生成前画师名粘连检测
-    final glued = <String>{
-      ...findGluedArtists(_prompt.text),
-      ...findGluedArtists(_uc.text),
-      for (final c in _chars) ...findGluedArtists(c.pos.text),
-      for (final c in _chars) ...findGluedArtists(c.neg.text),
-    };
+    // 生成前画师名粘连检测（快照重试已检过，不重复弹窗）
+    final glued = snapshot != null
+        ? const <String>{}
+        : <String>{
+            ...findGluedArtists(_prompt.text),
+            ...findGluedArtists(_uc.text),
+            for (final c in _chars) ...findGluedArtists(c.pos.text),
+            for (final c in _chars) ...findGluedArtists(c.neg.text),
+          };
     if (glued.isNotEmpty) {
       final ctx = sheetContext ?? context;
       final choice = await showDialog<String>(
@@ -1877,7 +2290,33 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
         if (mounted) setState(() {});
       }
     }
-    _persistParams(immediate: true);
+    if (snapshot == null) _persistParams(immediate: true);
+    // 入口冻结快照：整批与重试共用，生成中改参数/切账号不漂移。
+    final snap = snapshot ?? _captureGenSnapshot();
+    final token = snap.token;
+    // 参考图预检：缺失定位到具体哪张，整批开始前拦下（未发送未扣费）。
+    final refProblem = _precheckRefFiles(snap);
+    if (refProblem != null) {
+      _toastError(refProblem);
+      return;
+    }
+    // 图生图宽高比校验：与目标尺寸差太多会拉伸/裁切，先明示再生成。
+    if (snap.img2img != null) {
+      try {
+        final raf = await File(snap.img2img!.path).open();
+        final head = await raf.read(65536);
+        await raf.close();
+        final src = parseImageSizeHeader(head);
+        if (src != null && src.$2 > 0) {
+          final srcAspect = src.$1 / src.$2;
+          final dstAspect = snap.width / snap.height;
+          if ((srcAspect / dstAspect - 1).abs() > 0.25) {
+            _toast(
+                '图生图参考图 ${src.$1}×${src.$2} 与目标 ${snap.width}×${snap.height} 宽高比差较多，可能拉伸或裁切');
+          }
+        }
+      } catch (_) {}
+    }
     if (_genError != null && mounted) setState(() => _genError = null);
     AppLog.instance.breadcrumb(retrySeed != null
         ? '同参数重试单张 seed=$retrySeed'
@@ -1892,10 +2331,32 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     var autoUpDone = 0;
     String? lastImagePath;
     String? genFailure;
-    // 后台生成：首次生成主动申请通知权限，随后前台服务保活全程
+    // 批量费用护栏（审计 P1-4）：本地跟踪剩余额度/Anlas，
+    // 额度中途耗尽暂停询问，不再静默转扣 Anlas。
+    if (batch > 1 &&
+        (_subUpdatedAt == null ||
+            DateTime.now().difference(_subUpdatedAt!) >
+                const Duration(seconds: 60))) {
+      await _refreshSub(quiet: true);
+    }
+    double? quotaLeft =
+        _sub == null ? null : _sub!.usagePercent + _sub!.purchasedPercent;
+    int? anlasLeft = _sub?.anlas;
+    final subActive = _sub?.active ?? false;
+    bool snapInQuotaNow() =>
+        snap.quotaEligible &&
+        subActive &&
+        quotaLeft != null &&
+        quotaLeft >= snap.quotaPerImage * (1 - 1e-9);
+    final startedInQuota = snapInQuotaNow();
+    var askedCrossQuota = false;
+    var stoppedForCost = false;
+    // 后台生成：首次生成主动申请通知权限，随后前台服务保活全程。
+    // 句柄配平（P1-8）：只还本轮自己的引用。
     await _ensureNotifyPermission();
+    BackgroundGenHandle? bgHandle;
     if (_settings.backgroundGenerate) {
-      await BackgroundGen.start(
+      bgHandle = await BackgroundGen.start(
           batch > 1 ? '批量生成中（共 $batch 张）' : '正在生成', '生成进行中，可切到后台或锁屏等待');
     }
     for (var i = 1; i <= batch; i++) {
@@ -1909,8 +2370,55 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
         await Future<void>.delayed(Duration(seconds: gapSecs));
         if (_batchCancel || stale()) break;
       }
-      final seed =
-          retrySeed ?? (_seedLocked ? _seed : _random.nextInt(4294967295));
+      // 每张前费用复查（审计 P1-4）：额度中途耗尽暂停询问是否
+      // 继续扣 Anlas；Anlas 不够本张直接停批，不发注定失败的请求。
+      final thisInQuota = snapInQuotaNow();
+      final thisCost =
+          (thisInQuota ? 0 : snap.baseAnlasPerImage) + snap.refAnlasPerImage;
+      if (startedInQuota && !thisInQuota && !askedCrossQuota && batch > 1) {
+        askedCrossQuota = true;
+        final remain = batch - i + 1;
+        final remainCost =
+            remain * (snap.baseAnlasPerImage + snap.refAnlasPerImage);
+        bool? go;
+        if (_appForeground && mounted) {
+          go = await showDialog<bool>(
+            context: sheetContext != null && sheetContext.mounted
+                ? sheetContext
+                : context,
+            builder: (context) => AlertDialog(
+              title: const Text('V5 额度已用完'),
+              content: Text(
+                  '已完成 $completed/$batch 张，剩余 $remain 张将改扣 Anlas，约 −$remainCost（每张约 −${snap.baseAnlasPerImage + snap.refAnlasPerImage}）。继续生成吗？'),
+              actions: [
+                TextButton(
+                    onPressed: () => Navigator.pop(context, false),
+                    child: const Text('停止批量')),
+                FilledButton(
+                    style: FilledButton.styleFrom(backgroundColor: kBlue),
+                    onPressed: () => Navigator.pop(context, true),
+                    child: const Text('继续扣 Anlas')),
+              ],
+            ),
+          );
+        }
+        if (go != true) {
+          stoppedForCost = true;
+          AppLog.instance
+              .warn('生成', '额度耗尽暂停：已完成 $completed/$batch，用户未确认继续扣 Anlas，停批');
+          _toast('额度已用完，已停止批量（完成 $completed/$batch 张），未继续扣 Anlas');
+          break;
+        }
+      }
+      if (anlasLeft != null && thisCost > 0 && anlasLeft < thisCost) {
+        stoppedForCost = true;
+        AppLog.instance.warn('生成',
+            'Anlas 不足本张费用 $thisCost（剩 $anlasLeft），停批 已完成 $completed/$batch');
+        _toast('Anlas 余额不足本张费用（约 −$thisCost），已停止（完成 $completed/$batch 张）');
+        break;
+      }
+      final seed = retrySeed ??
+          (snap.seedLocked ? snap.seed : _random.nextInt(4294967295));
       setState(() {
         _generating = true;
         _streamFrameN.value = null;
@@ -1920,6 +2428,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
       });
       _genProgressAt = DateTime.now();
       _genRealFrame = false;
+      var watchdogFired = false;
       final imageStartedAt = DateTime.now();
       _genTimer?.cancel();
       _genTimer = Timer.periodic(const Duration(milliseconds: 500), (t) {
@@ -1927,48 +2436,51 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
           t.cancel();
           return;
         }
-        // 看门狗：长时间无任何进展（流式 150s 无帧 / 非流式整图 200s）
-        // 主动断开连接走失败错误条，绝不无限「生成中」。
-        // 断开后是否扣费由错误条说明，先查余额再重试防双扣。
+        // 看门狗：只按「距最后真实进展（响应头/帧，onProgress 无条件
+        // 回调，与预览开关无关）」计时，阈值 210s 必须大于 api 各段
+        // 超时（响应头等待 180s 最长），否则排队中的正常生成被误杀。
+        // 触发按扣费不确定处理：冷却 + 刷新余额，区别于用户取消。
         final now = DateTime.now();
-        final idleLimit = _settings.streamPreview
-            ? const Duration(seconds: 150)
-            : const Duration(seconds: 200);
+        const idleLimit = Duration(seconds: 210);
         final idleFor = now.difference(_genProgressAt ?? imageStartedAt);
         if (idleFor > idleLimit) {
           t.cancel();
-          AppLog.instance.error('生成',
-              '看门狗触发：第$i/$batch张 ${idleFor.inSeconds}s 无进展，主动断开');
+          watchdogFired = true;
+          AppLog.instance
+              .error('生成', '看门狗触发：第$i/$batch张 ${idleFor.inSeconds}s 无进展，主动断开');
           AppLog.instance.breadcrumb('生成无进展超时断开 ${idleFor.inSeconds}s');
           _api.cancel();
           return;
         }
-        if (!_genRealFrame && _genStep < _steps - 1) {
+        if (!_genRealFrame && _genStep < snap.steps - 1) {
           _genStep++; // 模拟进度（首帧前），局部通知不重建整页
         }
-        BackgroundGen.update(
-            batch > 1 ? '批量生成中 $i/$batch' : '正在生成', '第 $_genStep/$_steps 步',
-            progress: _steps == 0 ? -1 : (_genStep * 100 ~/ _steps));
+        BackgroundGen.update(batch > 1 ? '批量生成中 $i/$batch' : '正在生成',
+            '第 $_genStep/${snap.steps} 步',
+            progress: snap.steps == 0 ? -1 : (_genStep * 100 ~/ snap.steps));
       });
       try {
         final bytes = await _api.generate(
           token: token,
-          model: _model.id,
-          prompt: _prompt.text,
-          negativePrompt: _uc.text,
-          characters: _charData,
-          charAutoPosition: _settings.charAutoPosition,
-          width: _width,
-          height: _height,
-          steps: _steps,
-          scale: _cfg,
-          sampler: _sampler,
+          model: snap.model.id,
+          prompt: snap.prompt,
+          negativePrompt: snap.uc,
+          characters: snap.characters,
+          charAutoPosition: snap.charAutoPosition,
+          width: snap.width,
+          height: snap.height,
+          steps: snap.steps,
+          scale: snap.cfg,
+          sampler: snap.sampler,
           seed: seed,
-          qualityTags: _quality,
-          ucPreset: _ucPreset,
-          img2img: _img2img,
-          preciseRefs: _preciseRefs,
-          streamPreview: _settings.streamPreview,
+          qualityTags: snap.quality,
+          ucPreset: snap.ucPreset,
+          img2img: snap.img2img,
+          preciseRefs: snap.preciseRefs,
+          streamPreview: snap.streamPreview,
+          onProgress: () {
+            if (!stale()) _genProgressAt = DateTime.now();
+          },
           onStreamFrame: (frame, stepIx) {
             if (stale()) return; // 取消后旧帧不回写界面
             _genRealFrame = true; // 步数以真实帧为准，计时器留作看门狗
@@ -1978,76 +2490,78 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
             // 流式中间帧每帧都是新 MemoryImage，不逐帧驱逐会在图片缓存里
             // 累积到 160MB 上限挤掉画廊/主页解码图，生图久了越用越卡
             if (prevFrame != null && !identical(prevFrame, frame)) {
-              PaintingBinding.instance.imageCache
-                  .evict(MemoryImage(prevFrame));
+              PaintingBinding.instance.imageCache.evict(MemoryImage(prevFrame));
             }
             if (stepIx != null) {
-              _genStep = (stepIx + 1).clamp(0, _steps);
-            } else if (_genStep < _steps - 1) {
+              _genStep = (stepIx + 1).clamp(0, snap.steps);
+            } else if (_genStep < snap.steps - 1) {
               _genStep++;
             }
-            BackgroundGen.update(
-                batch > 1 ? '批量生成中 $i/$batch' : '正在生成', '第 $_genStep/$_steps 步',
-                progress: _steps == 0 ? -1 : (_genStep * 100 ~/ _steps));
+            BackgroundGen.update(batch > 1 ? '批量生成中 $i/$batch' : '正在生成',
+                '第 $_genStep/${snap.steps} 步',
+                progress:
+                    snap.steps == 0 ? -1 : (_genStep * 100 ~/ snap.steps));
           },
         );
         if (!stale()) _genTimer?.cancel();
         if (_batchCancel || stale()) break; // 取消后返回的图不存、不写状态
-        final dir = Directory('${_docsDir!.path}/images');
-        await dir.create(recursive: true);
-        final file =
-            File('${dir.path}/${DateTime.now().millisecondsSinceEpoch}_$i.png');
-        if (bytes.length < 1024) {
+        if (bytes.length < 1024 || !hasImageMagic(bytes)) {
           throw Exception('生成返回图片数据异常（${bytes.length} 字节），未保存');
         }
-        await file.writeAsBytes(bytes, flush: true);
-        AppLog.instance.info('生成', '图片已保存 ${file.path} ${bytes.length} 字节');
-        final img = GenImage(
-          path: file.path,
-          prompt: _prompt.text,
-          uc: _uc.text,
-          charPrompt: _charPromptText,
-          characters: _charData,
+        // 已扣费拿到图：落盘失败与请求失败严格分开，保留 bytes
+        // 只重试保存，绝不引导同种子重发再扣（审计 P0-4）。
+        final pending = _PendingGenSave(
+          bytes: bytes,
+          filePath:
+              '${_docsDir!.path}/images/${DateTime.now().millisecondsSinceEpoch}_$i.png',
+          prompt: snap.prompt,
+          uc: snap.uc,
+          charPrompt: snap.charPromptText,
+          characters: snap.characters,
           seed: seed,
-          model: _model.id,
-          width: _width,
-          height: _height,
-          createdAt: DateTime.now().millisecondsSinceEpoch,
-          kind: _img2img != null ? '图生图' : '文生图',
-          refCount: _activeRefCount,
-          steps: _steps,
-          cfg: _cfg,
+          model: snap.model.id,
+          width: snap.width,
+          height: snap.height,
+          kind: snap.img2img != null ? '图生图' : '文生图',
+          refCount: snap.activeRefCount,
+          steps: snap.steps,
+          cfg: snap.cfg,
+          costAnlas: thisCost,
+          inQuota: thisInQuota,
+          accountId: snap.accountId,
         );
-        _records.add(GenRecord(
-          createdAt: img.createdAt,
-          model: _model.id,
-          costAnlas: _costAnlas,
-          inQuota: _inQuota,
-          feature: _img2img != null
-              ? '图生图'
-              : _activeRefCount > 0
-                  ? '精确参考'
-                  : '文生图',
-          accountId: AccountManager.instance.activeId,
-        ));
-        // 记录已测画师（删图后仍保留，避免重复测试浪费额度）
-        for (final a in _artistsInPrompt(_prompt.text)) {
-          TestedArtistStore.instance.record(a);
+        final GenImage img;
+        try {
+          img = await _persistGenerated(pending);
+        } catch (e) {
+          _pendingGenSave = pending;
+          _mascotFlash(done: false);
+          HapticFeedback.heavyImpact();
+          AppLog.instance.error('生成', '已收图但保存失败，保留 bytes 待重试保存：$e');
+          if (mounted) {
+            setState(() => _genError = (
+                  reason: '图片已生成，保存失败：${friendlyError(e)}',
+                  chargeNote: '已保留图片在内存，点「重试保存」只落盘、不会重新生成扣费；先检查存储空间',
+                  seed: seed,
+                  done: completed,
+                  total: batch,
+                  cooldownSecs: 0,
+                  saveFailed: true,
+                  snapshot: snap,
+                ));
+          }
+          genFailure = '保存失败：$e';
+          break;
         }
         completed++;
         _consecGenFailures = 0;
+        _api.noteGenSuccess();
+        // 本地跟踪余额供下一张护栏复查（整批结束再刷新真实值）。
+        if (thisInQuota && quotaLeft != null) {
+          quotaLeft = quotaLeft - snap.quotaPerImage;
+        }
+        if (anlasLeft != null) anlasLeft = anlasLeft - thisCost;
         lastImagePath = img.path;
-        setState(() {
-          _images.add(img);
-          _bumpGallery();
-          _current = _images.length - 1;
-          _genStep = _steps;
-          _streamFrameN.value = null;
-          _coalesceKey++;
-        });
-        _ambientPath = null;
-        _updateAmbient();
-        await _saveIndex();
         // 生图后自动超分（顺序执行，批量时逐张完成后超分再下一张）
         if (await _maybeAutoUpscale(img)) {
           autoUpDone++;
@@ -2065,22 +2579,43 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
           // 504 定性日志：端点已在 api 层记录，这里补能力条/路径，
           // 下次复发能直接判断是不是额度内排队问题。
           AppLog.instance.error('生成',
-              '失败定性 HTTP=${failCode ?? '-'} model=${_model.id} 路径=${_inQuota ? '额度内' : 'Anlas'} 能力条常规=${_sub?.usagePercent.toStringAsFixed(1) ?? '?'}% 额外=${_sub?.purchasedPercent.toStringAsFixed(1) ?? '?'}% Anlas=${_sub?.anlas ?? -1} 连续失败=$_consecGenFailures');
-          final cooldown =
-              const [502, 503, 504].contains(failCode) ? 20 : 0;
+              '失败定性 HTTP=${failCode ?? '-'} model=${snap.model.id} 路径=${thisInQuota ? '额度内' : 'Anlas'} 能力条常规=${_sub?.usagePercent.toStringAsFixed(1) ?? '?'}% 额外=${_sub?.purchasedPercent.toStringAsFixed(1) ?? '?'}% Anlas=${_sub?.anlas ?? -1} 连续失败=$_consecGenFailures');
+          // 冷却统一口径（审计 P1-1/P1-11）：429/500/超时/断连都纳入，
+          // 504 基础 30s 且连续递增；本地预检未发送（notSent）不冷却。
+          final uncertain = watchdogFired ||
+              e is SocketException ||
+              e is TimeoutException ||
+              e is HttpException;
+          final notSent = e is ApiException && e.notSent;
+          final consec504 = failCode == 504 ? _api.note504() : 0;
+          final cooldown = notSent
+              ? 0
+              : cooldownSecsFor(
+                  statusCode: failCode,
+                  uncertain: uncertain,
+                  consecutive504: consec504);
+          if (uncertain || cooldown > 0) _refreshSub(quiet: true);
           if (mounted) {
             // 常驻错误条：提示词/种子/参考图不动，重试只补这一张（单张顺序），
             // 不再像旧 Toast 那样把整批重跑一遍重复扣费。
             setState(() => _genError = (
-                  reason: friendlyError(e),
-                  chargeNote: chargeNoteForError(e) +
-                      (failCode == 504 && _inQuota
+                  reason:
+                      watchdogFired ? '生成长时间无进展，已主动断开（看门狗）' : friendlyError(e),
+                  chargeNote: (watchdogFired
+                          ? '是否扣费不确定：已自动刷新余额，先看余额变化，确认没扣再等冷却结束重试，避免重复扣费'
+                          : chargeNoteForError(e)) +
+                      (failCode == 504 && thisInQuota
                           ? '。额度内排队优先级低于 Anlas 生成，繁忙时更易 504（不自动扣费，仅提示）'
+                          : '') +
+                      (consec504 > 1
+                          ? '。已连续 $consec504 次 504，冷却递增到 $cooldown 秒'
                           : ''),
                   seed: seed,
                   done: completed,
                   total: batch,
                   cooldownSecs: cooldown,
+                  saveFailed: false,
+                  snapshot: snap,
                 ));
             _startRetryCooldown(cooldown);
           }
@@ -2098,9 +2633,15 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
         _generating = false;
         _genStep = 0;
         _batchIndex = 0;
-        _genDoneFlash = completed > 0 && !_batchCancel;
+        _genDoneFlash = completed > 0 &&
+            !_batchCancel &&
+            !stoppedForCost &&
+            _pendingGenSave == null;
       });
-      if (completed > 0 && !_batchCancel) {
+      if (completed > 0 &&
+          !_batchCancel &&
+          !stoppedForCost &&
+          _pendingGenSave == null) {
         AppLog.instance.breadcrumb('生成完成 $completed/$batch 张');
         _mascotFlash(done: true);
         _toast(
@@ -2109,9 +2650,9 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                 : autoUpDone > 0
                     ? '生成完成 · 已自动超分'
                     : '生成完成',
-            badge: _inQuota && _activeRefCount == 0
-                ? 'V5额度 −0.06%'
-                : '−$_costAnlas Anlas');
+            badge: startedInQuota && snap.activeRefCount == 0
+                ? 'V5额度 −${snap.quotaPerImage.toStringAsFixed(2)}%'
+                : '−${(startedInQuota ? 0 : snap.baseAnlasPerImage) + snap.refAnlasPerImage} Anlas');
         Timer(const Duration(milliseconds: 900), () {
           if (mounted) setState(() => _genDoneFlash = false);
         });
@@ -2123,7 +2664,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
       }
     }
     if (!stale()) _batchTotal = 1;
-    await BackgroundGen.stop(); // 与本轮 start 配平，过期轮次也要还引用
+    await BackgroundGen.stop(bgHandle); // 只还本轮句柄，过期轮次也要还
     // 后台完成通知：仅 App 不在前台时发，前台沿用应用内 Toast 不重复打扰
     if (_settings.notifyOnComplete &&
         !_appForeground &&
@@ -2178,6 +2719,17 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     await outDir.create(recursive: true);
     final outputPath =
         '${outDir.path}/${upscaleOutputName('sr_auto', DateTime.now().microsecondsSinceEpoch, img.seed ^ img.width)}';
+    // 统一超分锁（审计 P1-7）：手动超分在跑时自动超分明示跳过，
+    // 不撞原生 BUSY 误报失败，也不拖住整批。抢锁后到 try 之间
+    // 全是同步代码，不留锁泄漏窗口。
+    final token = UpscaleTaskLock.instance.acquire('自动超分');
+    if (token == null) {
+      final owner = UpscaleTaskLock.instance.owner ?? '其他超分';
+      AppLog.instance.warn('自动超分', '$owner 进行中，自动超分跳过（原图保留）');
+      _toast('自动超分跳过：$owner 进行中，原图保留，可稍后手动超分');
+      return false;
+    }
+    _autoUpToken = token;
     _autoUpscaling = true;
     _autoUpCancel = false;
     _autoUpN.value = (stage: '准备', percent: -1);
@@ -2208,7 +2760,14 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
         customMetaEnabled: st.customMetaEnabled,
         customMetaPositive: st.customMetaPositive,
         customMetaNegative: st.customMetaNegative,
-      );
+      ).timeout(kUpscaleTimeout, onTimeout: () {
+        // 整体超时只取消自己持有的任务（审计 P1-7）。
+        if (UpscaleTaskLock.instance.isOwner(token)) {
+          RealsrEngine.cancel();
+        }
+        throw TimeoutException(
+            '自动超分超过 ${kUpscaleTimeout.inMinutes} 分钟未完成，已终止（原图保留）');
+      });
       await sub.cancel();
       if (_autoUpCancel) {
         try {
@@ -2266,6 +2825,8 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
       }
       return false;
     } finally {
+      UpscaleTaskLock.instance.release(token);
+      if (_autoUpToken == token) _autoUpToken = null;
       _autoUpscaling = false;
       _autoUpN.value = null;
     }
@@ -2273,7 +2834,14 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
 
   /// 长按生成按钮：选批量张数，费用总额先确认。
   Future<void> _openBatchSheet({BuildContext? sheetContext}) async {
-    if (_generating) return;
+    if (_generating || _genStarting) {
+      _toast('生成中，已忽略本次点击（顺序单图，防并发扣费）');
+      return;
+    }
+    if (_retryCooldownN.value > 0) {
+      _toast('服务端繁忙冷却中，还剩 ${_retryCooldownN.value} 秒，冷却结束再生成');
+      return;
+    }
     var count = 2;
     final picked = await showModalBottomSheet<int>(
       context: context,
@@ -2334,12 +2902,29 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
               const SizedBox(height: 8),
               Align(
                 alignment: Alignment.centerLeft,
-                child: Text(
-                  _inQuota && _activeRefCount == 0
-                      ? '费用预览：额度内约 −${(0.06 * count).toStringAsFixed(2)}%（共 $count 张）'
-                      : '费用预览：约 −${_costAnlas * count} Anlas（每张约 −$_costAnlas，共 $count 张）',
-                  style: TextStyle(fontSize: 13.5, color: kInk),
-                ),
+                child: Builder(builder: (context) {
+                  // 明示额度跨界点（审计 P1-4）：前几张额度、后几张扣多少。
+                  final plan = planBatch(
+                    batch: count,
+                    quotaEligible: _quotaEligible,
+                    subActive: _sub?.active ?? false,
+                    quotaPercentLeft: _sub == null
+                        ? 0
+                        : _sub!.usagePercent + _sub!.purchasedPercent,
+                    perImagePercent: _quotaPerImage,
+                    baseAnlasPerImage: _img2img != null
+                        ? (18 * _img2img!.strength).ceil().clamp(1, 99)
+                        : 18,
+                    refAnlasPerImage: _activeRefCount * 5,
+                  );
+                  final text = plan.crossesQuota
+                      ? '费用预览：前 ${plan.quotaImages} 张额度内，后 ${plan.anlasImages} 张约扣 ${plan.anlasCost} Anlas（共 $count 张，额度用完会暂停询问）'
+                      : plan.quotaImages == count && _activeRefCount == 0
+                          ? '费用预览：额度内约 −${(_quotaPerImage * count).toStringAsFixed(2)}%（共 $count 张）'
+                          : '费用预览：约 −${plan.anlasCost} Anlas（共 $count 张${plan.quotaImages > 0 ? '，含额度内 ${plan.quotaImages} 张的参考费' : ''}）';
+                  return Text(text,
+                      style: TextStyle(fontSize: 13.5, color: kInk));
+                }),
               ),
               const SizedBox(height: 16),
               SizedBox(
@@ -2362,9 +2947,12 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
   }
 
   /// 提取当前图色调并平滑过渡氛围（切图/生成完成时调用）。
+  /// 150ms 防抖（审计 P1-5）：圆点 scrub 快速扫过几十张时只提取
+  /// 停稳的那张，不再并发几十次文件读；提取本身读缩略图。
   void _updateAmbient() {
     final img = _currentImage;
     if (!_settings.ambientTint || img == null) {
+      _ambientDebounce?.cancel();
       if (_ambient != AmbientTone.neutral && mounted) {
         _ambient = AmbientTone.neutral;
       }
@@ -2373,10 +2961,14 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     }
     if (_ambientPath == img.path) return;
     _ambientPath = img.path;
-    AmbientTone.extract(img.path).then((tone) {
-      if (mounted && _ambientPath == img.path) {
-        _ambient = tone; // 只刷新胶囊/操作台/氛围罩颜色层
-      }
+    _ambientDebounce?.cancel();
+    _ambientDebounce = Timer(const Duration(milliseconds: 150), () {
+      if (!mounted || _ambientPath != img.path) return;
+      AmbientTone.extract(img.path).then((tone) {
+        if (mounted && _ambientPath == img.path) {
+          _ambient = tone; // 只刷新胶囊/操作台/氛围罩颜色层
+        }
+      });
     });
   }
 
@@ -2436,6 +3028,11 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
   @override
   Widget build(BuildContext context) {
     final img = _currentImage;
+    // 缩略图降并发（审计 P1-1）：离开画廊或生成中降到 1，
+    // 不与生成/滚动抢 CPU；画廊可见且不在生成时恢复 2。幂等同步。
+    ThumbCache.instance.setThrottled(!_galleryVisible || _generating);
+    // 画廊/灵感图库覆盖时主页停动画（审计 P1-6）
+    final homeCovered = _galleryVisible || _exploreVisible;
     return PopScope(
       // 沉浸模式下系统返回键先退出沉浸，永远有退路
       canPop: !_immersive && !_galleryVisible && !_exploreVisible,
@@ -2466,116 +3063,125 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                     ),
             ),
             Positioned.fill(
-              child: ValueListenableBuilder<Color>(
-                valueListenable: _ambientN,
-                builder: (c, tone, _) => AnimatedContainer(
-                  duration: const Duration(milliseconds: 600),
-                  curve: AppMotion.ease,
-                  color: AmbientTone.wash(tone),
+              child: TickerMode(
+                enabled: !homeCovered,
+                child: ValueListenableBuilder<Color>(
+                  valueListenable: _ambientN,
+                  builder: (c, tone, _) => AnimatedContainer(
+                    duration: const Duration(milliseconds: 600),
+                    curve: AppMotion.ease,
+                    color: AmbientTone.wash(tone),
+                  ),
                 ),
               ),
             ),
-            SafeArea(
-              child: Column(
-                children: [
-                  if (!_immersive)
-                    RepaintBoundary(
-                      child: ValueListenableBuilder<Color>(
-                        valueListenable: _ambientN,
-                        builder: (c, tone, _) =>
-                            RepaintBoundary(child: _topBar(tone)),
-                      ),
-                    ),
-                  // 为悬浮的生成分辨率/种子胶囊预留条带，主图不再被顶部 UI 压住
-                  if (!_immersive) const SizedBox(height: 34),
-                  Expanded(
-                    child: LayoutBuilder(builder: (c, cons) {
-                      _zoomViewport = cons.biggest;
-                      return GestureDetector(
-                        // opaque：空白区域点按也能命中退出（旧 deferToChild 在图被
-                        // 平移走后空白处点按不命中，是退不出去的原因之一）
-                        behavior: HitTestBehavior.opaque,
-                        // 沉浸时不注册横拖/长按，避免与缩放平移抢手势竞技场；
-                        // 翻历史改由 InteractiveViewer 手势结束速度判定
-                        onHorizontalDragEnd: _immersive
-                            ? null
-                            : (d) {
-                                final v = d.primaryVelocity ?? 0;
-                                if (v < -200) _selectImage(_current + 1);
-                                if (v > 200) _selectImage(_current - 1);
-                              },
-                        onTap: () {
-                          if (img == null) return;
-                          if (_immersive) {
-                            _exitImmersive('点按');
-                          } else {
-                            _enterImmersive();
-                          }
-                        },
-                        // 双击放大/还原仅沉浸模式启用，非沉浸单击进沉浸不延迟
-                        onDoubleTapDown: _immersive
-                            ? (d) => _doubleTapPos = d.localPosition
-                            : null,
-                        onDoubleTap: _immersive
-                            ? () {
-                                if (_zoomedN.value) {
-                                  _resetZoom();
-                                } else {
-                                  const scale = 2.5;
-                                  final t = _doubleTapPos;
-                                  _zoomCtl.value = Matrix4.identity()
-                                    ..translate(-t.dx * (scale - 1),
-                                        -t.dy * (scale - 1))
-                                    ..scale(scale);
-                                  _clampZoom(); // 钳制平移，图不被推出屏外
-                                  AppLog.instance.info('沉浸', '双击放大 2.5 倍');
-                                }
-                              }
-                            : null,
-                        onLongPress: _immersive
-                            ? null
-                            : () {
-                                if (img != null) _imageMenu(img);
-                              },
-                        child: Center(
-                          child: img == null && _generating
-                              ? _emptyCoalesce()
-                              : img == null
-                                  ? Padding(
-                                      padding: const EdgeInsets.all(24),
-                                      child: _settings.showMascot
-                                          ? const MascotEmpty(
-                                              text: '还没有图片\n在设置里录入 Token 后点生成',
-                                              height: 300)
-                                          : Text(
-                                              '还没有图片\n在设置里录入 Token 后点生成',
-                                              textAlign: TextAlign.center,
-                                              style: TextStyle(
-                                                  color: kGray, fontSize: 15),
-                                            ),
-                                    )
-                                  : _zoomWrap(_mainImageBox(img, cons)),
+            // 主页子树 TickerMode：画廊/探索可见时停看板娘呼吸/进度等
+            // 一切动画，不在不透明保活层下持续 vsync/合成（审计 P1-6）
+            TickerMode(
+              enabled: !homeCovered,
+              child: SafeArea(
+                child: Column(
+                  children: [
+                    if (!_immersive)
+                      RepaintBoundary(
+                        child: ValueListenableBuilder<Color>(
+                          valueListenable: _ambientN,
+                          builder: (c, tone, _) =>
+                              RepaintBoundary(child: _topBar(tone)),
                         ),
-                      );
-                    }),
-                  ),
-                  if (!_immersive) _infoRow(),
-                  if (!_immersive && _settings.showDots)
-                    ValueListenableBuilder<double>(
-                      valueListenable: _scrubPosN,
-                      builder: (c, _, __) => _dots(),
-                    ),
-                  if (!_immersive && _genError != null) _genErrorBar(),
-                  if (!_immersive) _upscaleCapsule(),
-                  if (!_immersive)
-                    RepaintBoundary(
-                      child: ValueListenableBuilder<Color>(
-                        valueListenable: _ambientN,
-                        builder: (c, tone, _) =>
-                            RepaintBoundary(child: _bottomBar(tone)),
                       ),
+                    // 为悬浮的生成分辨率/种子胶囊预留条带，主图不再被顶部 UI 压住
+                    if (!_immersive) const SizedBox(height: 34),
+                    Expanded(
+                      child: LayoutBuilder(builder: (c, cons) {
+                        _zoomViewport = cons.biggest;
+                        return GestureDetector(
+                          // opaque：空白区域点按也能命中退出（旧 deferToChild 在图被
+                          // 平移走后空白处点按不命中，是退不出去的原因之一）
+                          behavior: HitTestBehavior.opaque,
+                          // 沉浸时不注册横拖/长按，避免与缩放平移抢手势竞技场；
+                          // 翻历史改由 InteractiveViewer 手势结束速度判定
+                          onHorizontalDragEnd: _immersive
+                              ? null
+                              : (d) {
+                                  final v = d.primaryVelocity ?? 0;
+                                  if (v < -200) _selectImage(_current + 1);
+                                  if (v > 200) _selectImage(_current - 1);
+                                },
+                          onTap: () {
+                            if (img == null) return;
+                            if (_immersive) {
+                              _exitImmersive('点按');
+                            } else {
+                              _enterImmersive();
+                            }
+                          },
+                          // 双击放大/还原仅沉浸模式启用，非沉浸单击进沉浸不延迟
+                          onDoubleTapDown: _immersive
+                              ? (d) => _doubleTapPos = d.localPosition
+                              : null,
+                          onDoubleTap: _immersive
+                              ? () {
+                                  if (_zoomedN.value) {
+                                    _resetZoom();
+                                  } else {
+                                    const scale = 2.5;
+                                    final t = _doubleTapPos;
+                                    _zoomCtl.value = Matrix4.identity()
+                                      ..translate(-t.dx * (scale - 1),
+                                          -t.dy * (scale - 1))
+                                      ..scale(scale);
+                                    _clampZoom(); // 钳制平移，图不被推出屏外
+                                    AppLog.instance.info('沉浸', '双击放大 2.5 倍');
+                                  }
+                                }
+                              : null,
+                          onLongPress: _immersive
+                              ? null
+                              : () {
+                                  if (img != null) _imageMenu(img);
+                                },
+                          child: Center(
+                            child: img == null && _generating
+                                ? _emptyCoalesce()
+                                : img == null
+                                    ? Padding(
+                                        padding: const EdgeInsets.all(24),
+                                        child: _settings.showMascot
+                                            ? const MascotEmpty(
+                                                text:
+                                                    '还没有图片\n在设置里录入 Token 后点生成',
+                                                height: 300)
+                                            : Text(
+                                                '还没有图片\n在设置里录入 Token 后点生成',
+                                                textAlign: TextAlign.center,
+                                                style: TextStyle(
+                                                    color: kGray, fontSize: 15),
+                                              ),
+                                      )
+                                    : _zoomWrap(_mainImageBox(img, cons)),
+                          ),
+                        );
+                      }),
                     ),
-                ],
+                    if (!_immersive) _infoRow(),
+                    if (!_immersive && _settings.showDots)
+                      ValueListenableBuilder<double>(
+                        valueListenable: _scrubPosN,
+                        builder: (c, _, __) => _dots(),
+                      ),
+                    if (!_immersive && _genError != null) _genErrorBar(),
+                    if (!_immersive) _upscaleCapsule(),
+                    if (!_immersive)
+                      RepaintBoundary(
+                        child: ValueListenableBuilder<Color>(
+                          valueListenable: _ambientN,
+                          builder: (c, tone, _) =>
+                              RepaintBoundary(child: _bottomBar(tone)),
+                        ),
+                      ),
+                  ],
+                ),
               ),
             ),
             // 生图分辨率小胶囊：悬浮在左上模型胶囊正下方，不占布局不挤主图
@@ -2681,12 +3287,34 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                   ),
                 ),
               ),
-            // 水苍玉 Q 版小人：常驻右下画廊键上方；返回图库入口出现时上移错位共存，不隐藏
+            // 水苍玉 Q 版小人：常驻右下画廊键上方。位置随操作台走
+            // （审计 UI P1）：底距 = 安全区 + 操作台高（约113）+ 间隙，
+            // 错误条/超分胶囊出现时上移错位，不再固定 132 与实际高度脱节；
+            // 画廊/探索覆盖时 Offstage 隐藏 + TickerMode 停呼吸动画，
+            // 状态保留不重挂（审计 P1-6）。
             if (!_immersive && _settings.showMascot && !_funcOpen)
-              Positioned(
-                right: 6,
-                bottom: 132,
-                child: MascotCompanion(mood: _mascotMood),
+              ValueListenableBuilder<
+                  ({
+                    String stage,
+                    double percent,
+                    String inputPath,
+                    int elapsed
+                  })?>(
+                valueListenable: UpscaleSheet.taskN,
+                builder: (c, task, _) => Positioned(
+                  right: 6,
+                  bottom: MediaQuery.of(context).padding.bottom +
+                      122 +
+                      (_genError != null ? 112 : 0) +
+                      (task != null ? 64 : 0),
+                  child: Offstage(
+                    offstage: homeCovered,
+                    child: TickerMode(
+                      enabled: !homeCovered,
+                      child: MascotCompanion(mood: _mascotMood),
+                    ),
+                  ),
+                ),
               ),
             // 保活层：首次打开才建，之后只切显隐，状态不丢不重载
             if (_galleryBuilt)
@@ -2947,6 +3575,11 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                 if (_inQuota) ...[
                   const SizedBox(width: 5),
                   _badge('额度内', color: warn),
+                ],
+                // 过期标记（审计 P1-9）：刷新失败时旧余额不再装当前值。
+                if (sub != null && _subError != null) ...[
+                  const SizedBox(width: 5),
+                  _badge('数据过期', color: AppColors.orange),
                 ],
               ]),
             ),
@@ -3239,7 +3872,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
   Widget _infoRow() {
     final img = _currentImage;
     return Padding(
-      padding: const EdgeInsets.fromLTRB(16, 4, 96, 0),
+      padding: const EdgeInsets.fromLTRB(16, 4, 80, 0),
       child: Row(
         children: [
           if (img != null)
@@ -3247,7 +3880,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
               behavior: HitTestBehavior.opaque,
               onTap: () {
                 setState(() => img.favorite = !img.favorite);
-                _saveIndex();
+                _saveIndexDebounced();
                 _toast(img.favorite ? '已收藏' : '已取消收藏');
               },
               child: Container(
@@ -3559,9 +4192,11 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Text(
-                    err.total > 1
-                        ? '第 ${err.done + 1} 张生成失败（已完成 ${err.done}/${err.total}，已自动停止）'
-                        : '生成失败',
+                    err.saveFailed
+                        ? '图片已生成，保存失败'
+                        : err.total > 1
+                            ? '第 ${err.done + 1} 张生成失败（已完成 ${err.done}/${err.total}，已自动停止）'
+                            : '生成失败',
                     style: TextStyle(
                         fontSize: 13.5,
                         fontWeight: FontWeight.w700,
@@ -3583,29 +4218,37 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                   ValueListenableBuilder<int>(
                     valueListenable: _retryCooldownN,
                     builder: (c, cool, _) => Pressable(
-                      semanticLabel: '同参数重试这张',
-                      onTap: (_generating || cool > 0)
+                      semanticLabel: err.saveFailed ? '重试保存' : '同参数重试这张',
+                      onTap: (_generating || (!err.saveFailed && cool > 0))
                           ? null
                           : () {
                               HapticFeedback.mediumImpact();
-                              _generate(batch: 1, retrySeed: err.seed);
+                              if (err.saveFailed) {
+                                _retrySavePending();
+                              } else {
+                                _generate(
+                                    batch: 1,
+                                    retrySeed: err.seed,
+                                    snapshot: err.snapshot);
+                              }
                             },
                       child: Container(
                         padding: const EdgeInsets.symmetric(
                             horizontal: 14, vertical: 7),
                         decoration: BoxDecoration(
-                          color: cool > 0
+                          color: (!err.saveFailed && cool > 0)
                               ? AppColors.blue.withOpacity(0.45)
                               : AppColors.blue,
-                          borderRadius:
-                              BorderRadius.circular(AppRadius.pill),
+                          borderRadius: BorderRadius.circular(AppRadius.pill),
                         ),
                         child: Text(
-                          cool > 0
-                              ? '等服务端缓一缓（${cool}s 后可重试）'
-                              : err.total > 1
-                                  ? '同参数重试这张（只补 1 张）'
-                                  : '同参数重试',
+                          err.saveFailed
+                              ? '重试保存（不重新生成）'
+                              : cool > 0
+                                  ? '等服务端缓一缓（${cool}s 后可重试）'
+                                  : err.total > 1
+                                      ? '同参数重试这张（只补 1 张）'
+                                      : '同参数重试',
                           style: const TextStyle(
                               fontSize: 13,
                               fontWeight: FontWeight.w600,
@@ -3620,12 +4263,32 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
             Pressable(
               semanticLabel: '关闭错误提示',
               tooltip: '关闭',
-              onTap: () {
+              onTap: () async {
                 HapticFeedback.selectionClick();
+                if (err.saveFailed && _pendingGenSave != null) {
+                  // 关闭即丢弃已扣费生成的图，必须确认。
+                  final discard = await showDialog<bool>(
+                    context: context,
+                    builder: (context) => AlertDialog(
+                      title: const Text('丢弃未保存的图片？'),
+                      content: const Text('这张图已生成（可能已扣费）但还没保存到画廊，关闭后将无法找回。'),
+                      actions: [
+                        TextButton(
+                            onPressed: () => Navigator.pop(context, false),
+                            child: const Text('保留')),
+                        FilledButton(
+                            onPressed: () => Navigator.pop(context, true),
+                            child: const Text('丢弃')),
+                      ],
+                    ),
+                  );
+                  if (discard != true || !mounted) return;
+                  _pendingGenSave = null;
+                }
                 AppLog.instance.breadcrumb('关闭生成错误条');
-                _retryCooldownTimer?.cancel();
-                _retryCooldownN.value = 0;
-                setState(() => _genError = null);
+                // 关错误条不清冷却（审计 P1-1）：冷却在生成入口统一
+                // 拦截，关条绕不过，防连撞网关/重复扣费。
+                if (mounted) setState(() => _genError = null);
               },
               child: Padding(
                 padding: const EdgeInsets.all(4),
@@ -4035,7 +4698,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
             onTap: () {
               Navigator.pop(context);
               setState(() => img.favorite = !img.favorite);
-              _saveIndex();
+              _saveIndexDebounced();
               _toast(img.favorite ? '已收藏' : '已取消收藏');
             },
           ),
@@ -4110,8 +4773,35 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     );
   }
 
+  /// 重绘费用口径（审计 P1-2）：按统一发送尺寸估算，额度内明示。
+  ({int width, int height, int cost, bool inQuota, String text}) _inpaintCost(
+      GenImage img) {
+    final (w, h) = inpaintTargetSize(img.width, img.height);
+    final inQuota = _sub != null &&
+        inQuotaFor(
+          isV5: _model.isV5,
+          subActive: _sub!.active,
+          usagePercent: _sub!.usagePercent,
+          purchasedPercent: _sub!.purchasedPercent,
+          width: w,
+          height: h,
+          steps: _steps,
+          hasImg2img: false,
+        );
+    final cost = inQuota ? 0 : inpaintCostAnlas(w, h, _steps);
+    final scaled = w != img.width || h != img.height;
+    return (
+      width: w,
+      height: h,
+      cost: cost,
+      inQuota: inQuota,
+      text:
+          '${inQuota ? '额度内 · 约 −${quotaPerImageFor(w, h, _steps).toStringAsFixed(2)}%' : '约 −$cost Anlas'} · 发送 $w×$h${scaled ? '（原图 ${img.width}×${img.height} 等比缩放）' : ''} · 顺序单图',
+    );
+  }
+
   void _openInpaint(GenImage? img) {
-    if (_generating || _inpainting) {
+    if (_generating || _genStarting || _inpainting) {
       _toast('生成进行中，完成后再局部重绘');
       return;
     }
@@ -4124,6 +4814,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
       _openSettings();
       return;
     }
+    final cost = _inpaintCost(img);
     showGeneralDialog(
       context: context,
       barrierDismissible: false,
@@ -4136,11 +4827,13 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
           child: InpaintPage(
             imagePath: img.path,
             initialPrompt: _prompt.text,
-            costText: '约 −18 Anlas · 顺序单图',
+            costText: cost.text,
             isV5: _model.isV5,
             hasPreciseRefs: _activeRefCount > 0,
-            onGenerate: (maskPng, prompt) =>
-                _generateInpaint(img, maskPng, prompt),
+            cooldownListenable: _retryCooldownN,
+            onCancel: _cancelInpaint,
+            onGenerate: (maskPng, prompt, width, height) =>
+                _generateInpaint(img, maskPng, prompt, width, height),
           ),
         ),
       ),
@@ -4158,97 +4851,209 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     );
   }
 
-  Future<void> _generateInpaint(
-      GenImage img, Uint8List maskPng, String prompt) async {
-    if (_generating || _inpainting) {
+  /// 重绘取消（审计 P1-2）：代次+断连接，与主页取消同一语义，
+  /// 不再把用户锁在页面里等 api 超时。
+  void _cancelInpaint() {
+    if (!_inpainting) return;
+    _inpaintCancel = true;
+    _api.cancel();
+    AppLog.instance.breadcrumb('取消局部重绘');
+  }
+
+  Future<void> _generateInpaint(GenImage img, Uint8List maskPng, String prompt,
+      int width, int height) async {
+    if (_generating || _genStarting || _inpainting || _pendingGenSave != null) {
       throw Exception('已有生成进行中，请等它完成（顺序单图，防并发扣费）');
     }
+    // 与主页共用冷却（审计 P1-1/P1-2）：504 后重绘也不能立刻重发。
+    if (_retryCooldownN.value > 0) {
+      throw Exception('服务端繁忙冷却中，还剩 ${_retryCooldownN.value} 秒，冷却结束再重绘（防重复扣费）');
+    }
     _inpainting = true;
+    _inpaintCancel = false;
     try {
-      await _generateInpaintGuarded(img, maskPng, prompt);
+      await _generateInpaintGuarded(img, maskPng, prompt, width, height);
     } finally {
       _inpainting = false;
     }
   }
 
-  Future<void> _generateInpaintGuarded(
-      GenImage img, Uint8List maskPng, String prompt) async {
+  Future<void> _generateInpaintGuarded(GenImage img, Uint8List maskPng,
+      String prompt, int width, int height) async {
     await _ensureNotifyPermission();
+    BackgroundGenHandle? bgHandle;
     if (_settings.backgroundGenerate) {
-      await BackgroundGen.start('局部重绘中', '生成进行中，可切到后台或锁屏等待');
+      bgHandle = await BackgroundGen.start('局部重绘中', '生成进行中，可切到后台或锁屏等待');
     }
     try {
-      await _generateInpaintInner(img, maskPng, prompt);
+      await _generateInpaintInner(img, maskPng, prompt, width, height);
     } catch (e) {
-      if (_settings.notifyOnComplete && !_appForeground) {
+      if (_settings.notifyOnComplete && !_appForeground && !_inpaintCancel) {
         await BackgroundGen.notifyResult('局部重绘失败', '$e');
       }
       rethrow;
     } finally {
-      await BackgroundGen.stop();
+      await BackgroundGen.stop(bgHandle);
     }
   }
 
-  Future<void> _generateInpaintInner(
-      GenImage img, Uint8List maskPng, String prompt) async {
+  Future<void> _generateInpaintInner(GenImage img, Uint8List maskPng,
+      String prompt, int width, int height) async {
+    // 入口冻结参数（审计 P1-3 同口径）：生成中改参数/切账号不漂移。
+    final token = _token!;
+    final accountId = AccountManager.instance.activeId;
+    final model = _model;
+    final uc = _uc.text;
+    final characters = _charData.map((c) => c.copy()).toList();
+    final steps = _steps;
+    final cfg = _cfg;
     final seed = _seedLocked ? _seed : _random.nextInt(4294967295);
-    // V5 局部重绘与精确参考不兼容：重绘时不发送精确参考
-    final bytes = await _api.generate(
-      token: _token!,
-      model: _model.id,
-      prompt: prompt,
-      negativePrompt: _uc.text,
-      characters: _charData,
-      charAutoPosition: _settings.charAutoPosition,
-      width: img.width,
-      height: img.height,
-      steps: _steps,
-      scale: _cfg,
-      sampler: _sampler,
-      seed: seed,
-      qualityTags: _quality,
-      ucPreset: _ucPreset,
-      inpaint: InpaintConfig(path: img.path, maskPng: maskPng, prompt: prompt),
+    // 费用按实际发送尺寸（页面按原图真实像素算的统一尺寸）记账。
+    final costInQuota = _sub != null &&
+        inQuotaFor(
+          isV5: model.isV5,
+          subActive: _sub!.active,
+          usagePercent: _sub!.usagePercent,
+          purchasedPercent: _sub!.purchasedPercent,
+          width: width,
+          height: height,
+          steps: steps,
+          hasImg2img: false,
+        );
+    final costInfo = (
+      cost: costInQuota ? 0 : inpaintCostAnlas(width, height, steps),
+      inQuota: costInQuota,
     );
-    final dir = Directory('${_docsDir!.path}/images');
-    await dir.create(recursive: true);
-    final file =
-        File('${dir.path}/${DateTime.now().millisecondsSinceEpoch}.png');
-    await file.writeAsBytes(bytes);
-    final out = GenImage(
-      path: file.path,
-      prompt: prompt,
-      uc: _uc.text,
-      charPrompt: _charPromptText,
-      characters: _charData,
-      seed: seed,
-      model: _model.id,
-      width: img.width,
-      height: img.height,
-      createdAt: DateTime.now().millisecondsSinceEpoch,
-      kind: '局部重绘',
-      sourcePath: img.path,
-      steps: _steps,
-      cfg: _cfg,
-    );
-    _records.add(GenRecord(
-      createdAt: out.createdAt,
-      model: _model.id,
-      costAnlas: 18,
-      inQuota: false,
-      feature: '局部重绘',
-      accountId: AccountManager.instance.activeId,
-    ));
-    if (mounted) {
-      setState(() {
-        _images.add(out);
-        _bumpGallery();
-        _current = _images.length - 1;
-        _seed = seed;
-      });
+    // 原图与蒙版统一尺寸（审计 P1-2）：大图先等比缩放副本再发送，
+    // 不再原图整包 + 蒙版 1536 两套口径。
+    Uint8List? scaledBytes;
+    if (width != img.width || height != img.height) {
+      final raw = await File(img.path).readAsBytes();
+      final codec = await ui.instantiateImageCodec(raw,
+          targetWidth: width, targetHeight: height);
+      final frame = await codec.getNextFrame();
+      final data = await frame.image.toByteData(format: ui.ImageByteFormat.png);
+      frame.image.dispose();
+      codec.dispose();
+      if (data == null) {
+        throw Exception('原图缩放失败，未发送请求（未扣费），换一张图再试');
+      }
+      scaledBytes = data.buffer.asUint8List();
     }
-    await _saveIndex();
-    _refreshSub();
+    if (_inpaintCancel) throw Exception('已取消局部重绘');
+    // 看门狗（审计 P1-2）：按真实进展计时，210s 无进展主动断开，
+    // 按扣费不确定处理（冷却+刷余额），区别于用户取消。
+    var progressAt = DateTime.now();
+    var watchdogFired = false;
+    final watchdog = Timer.periodic(const Duration(seconds: 1), (t) {
+      if (DateTime.now().difference(progressAt) >
+          const Duration(seconds: 210)) {
+        t.cancel();
+        watchdogFired = true;
+        AppLog.instance.error('局部重绘', '看门狗触发：210s 无进展，主动断开');
+        _api.cancel();
+      }
+    });
+    final Uint8List bytes;
+    try {
+      // V5 局部重绘与精确参考不兼容：重绘时不发送精确参考
+      bytes = await _api.generate(
+        token: token,
+        model: model.id,
+        prompt: prompt,
+        negativePrompt: uc,
+        characters: characters,
+        charAutoPosition: _settings.charAutoPosition,
+        width: width,
+        height: height,
+        steps: steps,
+        scale: cfg,
+        sampler: _sampler,
+        seed: seed,
+        qualityTags: _quality,
+        ucPreset: _ucPreset,
+        inpaint: InpaintConfig(
+            path: img.path,
+            maskPng: maskPng,
+            prompt: prompt,
+            imageBytes: scaledBytes),
+        onProgress: () => progressAt = DateTime.now(),
+      );
+    } catch (e) {
+      watchdog.cancel();
+      if (_inpaintCancel && !watchdogFired) {
+        _refreshSub(quiet: true);
+        throw Exception('已取消局部重绘');
+      }
+      // 失败与主页一致语义（审计 P1-2）：扣费说明+冷却+刷新余额，
+      // 不再只弹通用 Toast 立刻可重发。
+      final failCode = e is ApiException ? e.statusCode : null;
+      final uncertain = watchdogFired ||
+          e is SocketException ||
+          e is TimeoutException ||
+          e is HttpException;
+      final notSent = e is ApiException && e.notSent;
+      final consec504 = failCode == 504 ? _api.note504() : 0;
+      final cooldown = notSent
+          ? 0
+          : cooldownSecsFor(
+              statusCode: failCode,
+              uncertain: uncertain,
+              consecutive504: consec504);
+      _startRetryCooldown(cooldown);
+      _refreshSub(quiet: true);
+      final reason = watchdogFired ? '局部重绘长时间无进展，已主动断开（看门狗）' : friendlyError(e);
+      throw Exception('$reason。${chargeNoteForError(e)}'
+          '${cooldown > 0 ? '。冷却 $cooldown 秒后可重试' : ''}');
+    }
+    watchdog.cancel();
+    _api.noteGenSuccess();
+    if (bytes.length < 1024 || !hasImageMagic(bytes)) {
+      throw Exception('局部重绘返回图片数据异常（${bytes.length} 字节），未保存');
+    }
+    final pending = _PendingGenSave(
+      bytes: bytes,
+      filePath:
+          '${_docsDir!.path}/images/${DateTime.now().millisecondsSinceEpoch}.png',
+      prompt: prompt,
+      uc: uc,
+      charPrompt: joinedCharPrompt(characters),
+      characters: characters,
+      seed: seed,
+      model: model.id,
+      width: width,
+      height: height,
+      kind: '局部重绘',
+      refCount: 0,
+      steps: steps,
+      cfg: cfg,
+      costAnlas: costInfo.cost,
+      inQuota: costInfo.inQuota,
+      accountId: accountId,
+      sourcePath: img.path,
+    );
+    final GenImage out;
+    try {
+      out = await _persistGenerated(pending);
+      if (mounted) setState(() => _seed = seed);
+    } catch (e) {
+      // 已生成未保存：保留 bytes 回主页错误条重试保存，不引导重发。
+      _pendingGenSave = pending;
+      if (mounted) {
+        setState(() => _genError = (
+              reason: '局部重绘图片已生成，保存失败：${friendlyError(e)}',
+              chargeNote: '已保留图片在内存，回主页点「重试保存」只落盘、不会重新生成扣费',
+              seed: seed,
+              done: 0,
+              total: 1,
+              cooldownSecs: 0,
+              saveFailed: true,
+              snapshot: null,
+            ));
+      }
+      throw Exception('图片已生成但保存失败，已保留：回主页错误条点「重试保存」，不要重新生成');
+    }
+    _refreshSub(quiet: true);
     if (mounted) {
       Navigator.pop(context); // 关闭重绘页回主页看结果（含自动超分进程动画）
       final auto = await _maybeAutoUpscale(out);
@@ -4371,8 +5176,10 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                 const SizedBox(height: 14),
                 GestureDetector(
                   onTap: () async {
-                    final path = await _pickImagePath();
-                    if (path != null) {
+                    final picked = await _pickImagePath();
+                    if (picked != null) {
+                      // 入选即缩放副本（审计 P1-6），大原图不整包发送。
+                      final path = await _scaledRefCopy(picked);
                       setState(() => _img2img = Img2ImgConfig(path: path));
                       setSheet(() {});
                     }
@@ -4494,7 +5301,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
       builder: (sheetContext) => StatefulBuilder(
         builder: (context, setSheet) {
           final isV5 = _model.isV5;
-          final maxRefs = isV5 ? 8 : 4;
+          final maxRefs = preciseRefLimit(isV5);
           final active = _activeRefCount;
           final current = _currentImage;
           Widget addButton({
@@ -4604,8 +5411,14 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                         batchChip(
                             '全部启用',
                             () => setSheet(() {
+                                  // 只启用到模型上限（审计 P1-5），
+                                  // 服装参考在 V4.5 不启用。
+                                  var n = 0;
                                   for (final r in _preciseRefs) {
-                                    r.enabled = true;
+                                    final ok = n < maxRefs &&
+                                        (isV5 || r.type != 'costume');
+                                    r.enabled = ok;
+                                    if (ok) n++;
                                   }
                                 })),
                         const SizedBox(width: 8),
@@ -4669,8 +5482,10 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                                   icon: Icons.add,
                                   label: '添加参考图',
                                   onTap: () async {
-                                    final path = await _pickImagePath();
-                                    if (path != null && sheetAlive) {
+                                    final picked = await _pickImagePath();
+                                    if (picked != null && sheetAlive) {
+                                      final path = await _scaledRefCopy(picked);
+                                      if (!sheetAlive) return;
                                       setState(() => _preciseRefs
                                           .add(PreciseRef(path: path)));
                                       setSheet(() {});
@@ -4684,7 +5499,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                                   icon: Icons.image_outlined,
                                   label: '当前图设为参考',
                                   muted: current == null,
-                                  onTap: () {
+                                  onTap: () async {
                                     if (current == null) {
                                       _toast('画廊还没有当前图，先生成一张');
                                       return;
@@ -4694,8 +5509,11 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                                       _toast('当前图已在参考图中');
                                       return;
                                     }
+                                    final path =
+                                        await _scaledRefCopy(current.path);
+                                    if (!sheetAlive) return;
                                     setState(() => _preciseRefs
-                                        .add(PreciseRef(path: current.path)));
+                                        .add(PreciseRef(path: path)));
                                     setSheet(() {});
                                     _toast('已把当前图设为参考图 ${_preciseRefs.length}');
                                   },
@@ -5121,7 +5939,18 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
           IosSwitch(
             compact: true,
             value: r.enabled,
-            onChanged: (v) => setSheet(() => r.enabled = v),
+            onChanged: (v) {
+              if (v && !isV5 && r.type == 'costume') {
+                _toast('服装参考是 V5 专属，V4.5 不能启用');
+                return;
+              }
+              if (v && _activeRefCount >= preciseRefLimit(isV5)) {
+                _toast(
+                    '已达${isV5 ? ' V5' : ' V4.5'}上限 ${preciseRefLimit(isV5)} 张，先停用一张');
+                return;
+              }
+              setSheet(() => r.enabled = v);
+            },
           ),
         ]),
         const SizedBox(height: 12),
@@ -5248,7 +6077,8 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
           sliderRow(
             label: '强度（0–1）',
             value: r.strength.clamp(0, 1).toDouble(),
-            displayValue: r.strength,
+            // 显示与发送一致（审计 P1-5）：V5 的 5.0 在 V4.5 显示钳制值 1.00
+            displayValue: r.strength.clamp(0, 1).toDouble(),
             onChanged: (v) => r.strength = v,
             onValueTap: () => _editPreciseValue(
               title: '参考图 ${i + 1} 强度',
@@ -5359,7 +6189,94 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     final file =
         File('${dir.path}/${DateTime.now().millisecondsSinceEpoch}_$name');
     await file.writeAsBytes(bytes);
-    return file.path;
+    return _scaledRefCopy(file.path);
+  }
+
+  /// 参考图入选时生成缩放副本（审计 P1-6）：长边 >1536 的相册原图
+  /// 不再整包 base64 发送；副本存 refs 目录，同文件版本复用。
+  /// 本来就小的图原样返回原路径。失败回落原图不阻断入选。
+  Future<String> _scaledRefCopy(String path) async {
+    try {
+      final file = File(path);
+      final stat = await file.stat();
+      if (stat.type == FileSystemEntityType.notFound) return path;
+      final raf = await file.open();
+      final head = await raf.read(65536);
+      await raf.close();
+      final size = parseImageSizeHeader(head);
+      int w, h;
+      Uint8List? raw;
+      if (size != null) {
+        w = size.$1;
+        h = size.$2;
+      } else {
+        raw = await file.readAsBytes();
+        final codec = await ui.instantiateImageCodec(raw);
+        final frame = await codec.getNextFrame();
+        w = frame.image.width;
+        h = frame.image.height;
+        frame.image.dispose();
+        codec.dispose();
+      }
+      final longSide = w > h ? w : h;
+      if (longSide <= 1536) return path;
+      final scale = 1536 / longSide;
+      final tw = (w * scale).round().clamp(1, 1536);
+      final th = (h * scale).round().clamp(1, 1536);
+      final dir = Directory('${_docsDir!.path}/refs');
+      await dir.create(recursive: true);
+      final key =
+          '${path.hashCode}_${stat.size}_${stat.modified.millisecondsSinceEpoch}';
+      final out = File('${dir.path}/scaled_$key.png');
+      if (await out.exists() && await out.length() > 0) return out.path;
+      raw ??= await file.readAsBytes();
+      final codec = await ui.instantiateImageCodec(raw,
+          targetWidth: tw, targetHeight: th);
+      final frame = await codec.getNextFrame();
+      final data = await frame.image.toByteData(format: ui.ImageByteFormat.png);
+      frame.image.dispose();
+      codec.dispose();
+      if (data == null) return path;
+      await out.writeAsBytes(data.buffer.asUint8List(), flush: true);
+      AppLog.instance.info('参考图', '缩放副本 $w×$h -> $tw×$th ${out.path}');
+      return out.path;
+    } catch (e) {
+      AppLog.instance.warn('参考图', '缩放副本失败，用原图：$e');
+      return path;
+    }
+  }
+
+  /// 切模型时精确参考限额处理（审计 P1-5）：超上限/服装参考
+  /// 明确停用并回告，不再静默全发或改类型。返回提示文案或 null。
+  String? _applyModelRefLimits(ModelOption model) {
+    if (model.isV5) return null;
+    final limit = preciseRefLimit(false);
+    var enabled = 0;
+    var disabledOver = 0;
+    var disabledCostume = 0;
+    var clamped = 0;
+    for (final r in _preciseRefs) {
+      if (!r.enabled) continue;
+      if (r.type == 'costume') {
+        r.enabled = false;
+        disabledCostume++;
+      } else if (enabled >= limit) {
+        r.enabled = false;
+        disabledOver++;
+      } else {
+        enabled++;
+        if (r.strength > 1) clamped++;
+      }
+    }
+    if (disabledOver == 0 && disabledCostume == 0 && clamped == 0) {
+      return null;
+    }
+    final parts = <String>[
+      if (disabledOver > 0) '超 V4.5 上限 $limit 张，已停用 $disabledOver 张',
+      if (disabledCostume > 0) '服装参考是 V5 专属，已停用 $disabledCostume 张',
+      if (clamped > 0) '$clamped 张强度超过 1，发送时按 1 钳制',
+    ];
+    return '精确参考：${parts.join('；')}';
   }
 
   Future<void> _pickModel() async {
@@ -5412,6 +6329,11 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     if (picked != null && picked.id != _model.id) {
       setState(() => _model = picked);
       _persistParams();
+      final note = _applyModelRefLimits(picked);
+      if (note != null) {
+        if (mounted) setState(() {});
+        _toast(note);
+      }
     }
   }
 
@@ -5731,6 +6653,8 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
   void _openAccount() {
     HapticFeedback.selectionClick();
     AppLog.instance.breadcrumb('打开账户面板');
+    // 打开面板触发一次刷新（审计 P1-9），静默失败只留过期标记。
+    _refreshSub(quiet: true);
     // 面板局部状态：滚动阴影开关、估算说明展开（审计 P1-7/11）
     var scrolled = false;
     var showEstimate = false;
@@ -6206,7 +7130,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                                             Align(
                                               alignment: Alignment.centerLeft,
                                               child: Text(
-                                                '上次查询 ${_subUpdatedAt!.hour.toString().padLeft(2, '0')}:${_subUpdatedAt!.minute.toString().padLeft(2, '0')}:${_subUpdatedAt!.second.toString().padLeft(2, '0')}${refreshing ? ' · 刷新中…' : ''}',
+                                                '上次查询 ${_subUpdatedAt!.hour.toString().padLeft(2, '0')}:${_subUpdatedAt!.minute.toString().padLeft(2, '0')}:${_subUpdatedAt!.second.toString().padLeft(2, '0')}${refreshing ? ' · 刷新中…' : _subError != null ? ' · 刷新失败，显示的是旧数据' : ''}',
                                                 style: TextStyle(
                                                     color: kGray, fontSize: 12),
                                               ),
@@ -6505,8 +7429,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
         currentWidth: _width,
         currentHeight: _height,
         baseBlockReason: _aiBaseBlockReason,
-        quotaAvailable: _sub != null &&
-            (_sub!.usagePercent > 0 || _sub!.purchasedPercent > 0),
+        quotaAvailable: _inQuota,
         anlasBalance: _sub?.anlas ?? -1,
         homeCostlyReason: _img2img != null
             ? '图生图'
@@ -6534,8 +7457,35 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     return '';
   }
 
-  bool get _aiQuotaAvailable =>
-      _sub != null && (_sub!.usagePercent > 0 || _sub!.purchasedPercent > 0);
+  /// AI 整批额度校验（审计 P1-4/P1-10）：按每卡实际落点尺寸
+  /// （无尺寸保留当前尺寸，大尺寸不误判免费）算总消耗，
+  /// 订阅有效且额度够整批才算免费可用。
+  bool _aiQuotaAvailableFor(List<AiPromptCard> cards) {
+    final sub = _sub;
+    if (sub == null || !sub.active || !_model.isV5 || _steps > 28) {
+      return false;
+    }
+    var need = 0.0;
+    for (final c in cards) {
+      final res = resolveAiResolution(
+        requestedWidth: c.width,
+        requestedHeight: c.height,
+        currentWidth: _width,
+        currentHeight: _height,
+      );
+      if (!quotaParamsEligible(
+          isV5: true,
+          width: res.width,
+          height: res.height,
+          steps: _steps,
+          hasImg2img: false)) {
+        return false;
+      }
+      need += quotaPerImageFor(res.width, res.height, _steps) *
+          c.count.clamp(1, 50);
+    }
+    return sub.usagePercent + sub.purchasedPercent >= need * (1 - 1e-9);
+  }
 
   /// 一批 AI 卡片另扣的 Anlas 合计（参考图计划优先，
   /// 没计划的卡沿用主页已开的图生图/精确参考）。
@@ -6579,16 +7529,21 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
             '（每张约扣 ${plan.costPerImage} Anlas）';
       } else {
         _img2img = null;
+        // AI 入口共用上限校验（审计 P1-5）：超限截断并明示。
+        final limit = preciseRefLimit(_model.isV5);
+        final kept = existing.take(limit).toList();
+        final dropped = existing.length - kept.length;
         _preciseRefs
           ..clear()
           ..addAll([
-            for (final r in existing)
+            for (final r in kept)
               r.toPreciseRef(
                   typeOverride: card.referenceType,
                   strengthOverride: card.referenceStrength)
           ]);
-        refNote = '已启用 ${existing.length} 张精确参考固定外貌'
-            '（每张另扣 ${existing.length * 5} Anlas）';
+        refNote = '已启用 ${kept.length} 张精确参考固定外貌'
+            '（每张另扣 ${kept.length * 5} Anlas）'
+            '${dropped > 0 ? '，超上限 $limit 张已截断 $dropped 张' : ''}';
       }
     }
     setState(() {
@@ -6641,7 +7596,11 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
   /// 走 _generate 的顺序批量，卡与卡之间等上一卡全部完成），绝不并发。
   /// 生成中途取消/失败则停整批，不再继续后面的卡。
   Future<void> _applyAiBatch(List<AiPromptCard> cards) async {
-    if (_generating || cards.isEmpty) return;
+    if (cards.isEmpty) return;
+    if (_generating || _genStarting) {
+      _toast('生成中，已忽略本次 AI 批量（顺序单图，防并发扣费）');
+      return;
+    }
     // 审核页已校验过，这里再兜底：基础门槛、免费额度（图生图
     // 计划除外）、参考图 Anlas 余额，任一不过都不出图。
     final reason = _aiBaseBlockReason;
@@ -6650,8 +7609,8 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
       return;
     }
     final usesImg2Img = cards.any((c) => c.referencePlan?.isImg2Img ?? false);
-    if (!usesImg2Img && !_aiQuotaAvailable) {
-      _toast('不能免费生成：V5 免费额度已用完或还没读到额度');
+    if (!usesImg2Img && !_aiQuotaAvailableFor(cards)) {
+      _toast('不能免费生成：V5 额度不足整批、尺寸超额度上限或还没读到额度');
       return;
     }
     final cost = _aiPlanCost(cards);
@@ -6681,6 +7640,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
           currentPrompt: _prompt.text,
           currentUc: _uc.text,
           currentChar: _charPromptText,
+          currentCharacters: _charData,
           currentParams: {
             'model': _model.id,
             'width': _width,
@@ -6689,13 +7649,26 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
             'cfg': _cfg,
             'sampler': _sampler,
             'quality': _quality,
+            'ucPreset': _ucPreset,
+            'charAutoPosition': _settings.charAutoPosition,
           },
           codexEntries: CodexManager.instance.entries,
-          onApply: (preset) {
+          onApply: (rawPreset) {
+            // 参数 clamp/白名单（P1-10）：导入预设的离谱参数不原样发送。
+            final (preset, fixNotes) = sanitizePresetParams(rawPreset,
+                modelIds: kModels.map((m) => m.id).toList());
             setState(() {
               _applyExternalPrompt(preset.prompt);
               _uc.text = preset.uc;
-              _setCharacters(migrateLegacyChar(preset.charPrompt));
+              // 多角色数组全量恢复；旧预设只有 charPrompt 才单栏迁移。
+              _setCharacters(preset.characters.isNotEmpty
+                  ? preset.characters.map((c) => c.copy()).toList()
+                  : migrateLegacyChar(preset.charPrompt));
+              if (preset.ucPreset != null) _ucPreset = preset.ucPreset!;
+              if (preset.charAutoPosition != null) {
+                _settings.charAutoPosition = preset.charAutoPosition!;
+                SettingsStore.instance.save();
+              }
               if (preset.width != null) _width = preset.width!;
               if (preset.height != null) _height = preset.height!;
               if (preset.steps != null) _steps = preset.steps!;
@@ -6709,7 +7682,11 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
             });
             _persistParams();
             _saveIndex();
-            _toast('已应用预设「${preset.name}」');
+            final refNote = _applyModelRefLimits(_model);
+            if (refNote != null && mounted) setState(() {});
+            _toast('已应用预设「${preset.name}」'
+                '${fixNotes.isEmpty ? '' : '；参数已修正：${fixNotes.join('、')}'}'
+                '${refNote != null ? '；$refNote' : ''}');
           },
         ),
       ),
@@ -6728,36 +7705,43 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
         _fixedSegs.map((e) => (start: e.start, end: e.end)).toList();
   }
 
-  /// 固定段按内容重新定位（唯一匹配）；找不到的保留文本待填入时恢复。
+  /// 固定段按内容重新定位；同文本多处时锚到离原位置最近的一处，
+  /// 不盲取首个匹配（P1-3）。找不到的保留文本待填入时恢复。
   void _relocateFixed() {
     _fixedSegs = _fixedSegs.map((e) {
       if (e.start >= 0 &&
           e.end <= _prompt.text.length &&
           _prompt.text.substring(e.start, e.end) == e.text) return e;
-      final idx = _prompt.text.indexOf(e.text);
-      if (idx >= 0) return (start: idx, end: idx + e.text.length, text: e.text);
+      var best = -1;
+      var from = 0;
+      while (true) {
+        final idx = _prompt.text.indexOf(e.text, from);
+        if (idx < 0) break;
+        if (best < 0 ||
+            (e.start >= 0 && (idx - e.start).abs() < (best - e.start).abs())) {
+          best = idx;
+        }
+        from = idx + 1;
+      }
+      if (best >= 0) {
+        return (start: best, end: best + e.text.length, text: e.text);
+      }
       return (start: -1, end: -1, text: e.text);
     }).toList();
   }
 
   /// 外部填入（图库一键/预设）：固定段保留在最前，只替换非固定部分。
+  /// 去重按顶层分段整段相等（P1-3），不做子串删除误删正文。
   String _mergeFixed(String incoming) {
     // 关闭框选模式后固定段仍生效，只有取消固定才解除
     if (_fixedSegs.isEmpty) return incoming;
-    var rest = incoming;
-    for (final e in _fixedSegs) {
-      rest = rest.replaceAll(e.text, '');
-    }
-    rest = rest
-        .replaceAll(RegExp(r'^[,\s]+'), '')
-        .replaceAll(RegExp(r',\s*,'), ',');
-    final fixed = _fixedSegs.map((e) => e.text).join(', ');
-    final merged = rest.trim().isEmpty ? fixed : '$fixed, ${rest.trim()}';
-    // 更新固定段区间
+    final (merged, kept) =
+        mergeFixedSegments(_fixedSegs.map((e) => e.text).toList(), incoming);
+    // 更新固定段区间（与实际保留的固定段对齐）
     var pos = 0;
-    _fixedSegs = _fixedSegs.map((e) {
-      final r = (start: pos, end: pos + e.text.length, text: e.text);
-      pos += e.text.length + 2;
+    _fixedSegs = kept.map((text) {
+      final r = (start: pos, end: pos + text.length, text: text);
+      pos += text.length + 2;
       return r;
     }).toList();
     return merged;
@@ -6852,8 +7836,17 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
   void _addFixed(int start, int end) {
     final text = _prompt.text.substring(start, end).trim();
     if (text.isEmpty) return;
+    _relocateFixed();
+    // 防重叠（P1-3）：与现有固定段区间相交，或内容互为子串/子标签，
+    // 都拒绝，避免合并时同一内容在最前拼两遍。
+    final rangeOverlap =
+        _fixedSegs.any((e) => e.start >= 0 && start < e.end && end > e.start);
+    if (rangeOverlap ||
+        fixedSegmentsOverlap(_fixedSegs.map((e) => e.text).toList(), text)) {
+      _toast('与已有固定段重叠，未重复固定');
+      return;
+    }
     final idx = _prompt.text.indexOf(text, start);
-    _fixedSegs.removeWhere((e) => e.text == text);
     _fixedSegs.add((start: idx, end: idx + text.length, text: text));
     _fixedSegs.sort((a, b) => a.start.compareTo(b.start));
     _syncFixedHighlight();
@@ -6990,24 +7983,41 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
       ),
     );
     if (result == null) return;
+    var note = '';
     setSheet(() {
       if (result == '__unfix__') {
         _fixedSegs.removeAt(i);
       } else if (result.isNotEmpty && result != seg.text) {
         _relocateFixed();
         final cur = _fixedSegs[i];
-        if (cur.start >= 0) {
+        if (cur.start < 0) {
+          // 段已不在正文：只取消固定，不预埋新文本等下次填入
+          // 「复活」拼回最前（P1-3）。
+          _fixedSegs.removeAt(i);
+          note = '该固定段已不在正文中，已取消固定';
+        } else if (fixedSegmentsOverlap(
+            [
+              for (var k = 0; k < _fixedSegs.length; k++)
+                if (k != i) _fixedSegs[k].text
+            ],
+            result)) {
+          note = '与已有固定段重叠，未保存';
+        } else {
           _prompt.text = _prompt.text.substring(0, cur.start) +
               result +
               _prompt.text.substring(cur.end);
+          _fixedSegs[i] = (
+            start: cur.start,
+            end: cur.start + result.length,
+            text: result
+          );
         }
-        _fixedSegs[i] =
-            (start: cur.start, end: cur.start + result.length, text: result);
       }
       _syncFixedHighlight();
       _relocateSlot();
       _syncSlotHighlight();
     });
+    if (note.isNotEmpty) _toast(note);
     _saveIndex();
   }
 
@@ -7351,6 +8361,13 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
         _openImg2ImgPanel();
       },
       onSendPrecise: (bytes, name) async {
+        // 探索入口共用上限校验（审计 P1-5），不再绕过面板上限。
+        if (_preciseRefs.length >= preciseRefLimit(_model.isV5)) {
+          setState(() => _exploreVisible = false);
+          _toast('精确参考已达上限 ${preciseRefLimit(_model.isV5)} 张，先删一张再加入');
+          _openPrecisePanel();
+          return;
+        }
         final path = await _saveRefBytes(bytes, name);
         setState(() {
           _exploreVisible = false;
@@ -7524,6 +8541,10 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
       onInpaint: (img) => _openInpaint(img),
       onChanged: () {
         _saveIndex();
+        if (mounted) setState(() {});
+      },
+      onFavoriteChanged: () {
+        _saveIndexDebounced();
         if (mounted) setState(() {});
       },
       onReuse: (img) {
@@ -7875,29 +8896,22 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
               factor: factor,
             );
 
-            // 补全：当前段（最后一个逗号之后）
+            // 补全：当前段走壳感知分段（P1-1/P1-2），权重组内子段
+            // 只查内层名字，插入保留 1::artist: 外壳并吞光标后词尾；
+            // 强制分类只出该类候选
             final text = controller.text;
             final sel = controller.selection;
             final cursor = sel.isValid ? sel.baseOffset : text.length;
-            final before = text.substring(0, cursor.clamp(0, text.length));
-            final segStart = before.lastIndexOf(',') + 1;
-            final rawSegment = before.substring(segStart).trim();
-            // 权重外壳 + 分类前缀（artist: 等）都剥掉，只查内层名字，
-            // 替换时保留 1::artist: 外壳；强制分类只出该类候选
-            final shell = parseCompletionSegment(rawSegment);
-            final segment = shell.$1;
-            final forcedCategory = shell.$4;
-            // 已写标签与上下文（联想/历史/意图用）
+            final compCtx = completionContextAt(text, cursor);
+            final segment = compCtx.query;
+            final forcedCategory = compCtx.forcedCategory;
+            // 已写标签与上下文（联想/历史/意图用）：顶层分段+剥壳，
+            // 权重组内子标签逐个展开，不漏 blush:: 半截。
             // 已写标签解析记忆化：全文/当前段没变不重复 split+解析
             final wKey = '$segment\u0000$text';
             if (wKey != writtenKey) {
               writtenKey = wKey;
-              cachedWritten = text
-                  .split(',')
-                  .map((e) =>
-                      parseCompletionSegment(e.trim()).$1.trim().toLowerCase())
-                  .where((e) => e.isNotEmpty && e != segment.toLowerCase())
-                  .toList();
+              cachedWritten = writtenCompletionTags(text, exclude: segment);
             }
             final writtenTags = cachedWritten;
             final writtenSet = writtenTags.toSet();
@@ -8110,23 +9124,15 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
               final base = t.category == 1
                   ? 'artist:${t.en}'
                   : t.en; // 不自动加空格，粘连只检测提示、手动修复
-              // 保留权重+前缀外壳：1::artist:旧 换词后仍是 1::artist:新::
-              final built = buildCompletionInsert(shell.$2, base, shell.$3,
-                  text.substring(cursor.clamp(0, text.length)));
-              final insert = built.$1;
-              final after = built.$2;
-              final head = before.substring(0, segStart);
-              // beta.1: 只处理插入点附近空格，不全文压缩（防折行重排）
-              final headTrim = head.endsWith(' ') ? head : '$head ';
-              final afterTrim =
-                  after.startsWith(' ') ? after.substring(1) : after;
-              final newText = '$headTrim$insert, $afterTrim';
+              // 保留权重+前缀外壳并吞光标后词尾（P1-1/P1-2）：
+              // 1::artist:旧 换词后仍是 1::artist:新::，中段插入
+              // blu|sh 选 blush 不再残留 sh 碎片。
+              final built = applyCompletionInsert(text, cursor, base);
               stackFor(controller).record(controller.text,
                   nowMs: DateTime.now().millisecondsSinceEpoch, force: true);
               controller.value = TextEditingValue(
-                text: newText,
-                selection: TextSelection.collapsed(
-                    offset: headTrim.length + insert.length + 2),
+                text: built.$1,
+                selection: TextSelection.collapsed(offset: built.$2),
               );
               CompletionHistory.instance.record(t.en, writtenTags);
               setSheet(() => category = null);
@@ -8138,8 +9144,10 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
               final picked =
                   suggestions.where((t) => multiSelect.contains(t.en)).toList();
               // 多选：首个词承接已有外壳（1::artist:），其余各自带分类前缀
-              final tagPrefix =
-                  RegExp(r'([A-Za-z]+:)$').firstMatch(shell.$2)?.group(1) ?? '';
+              final tagPrefix = RegExp(r'([A-Za-z]+:)$')
+                      .firstMatch(compCtx.prefix)
+                      ?.group(1) ??
+                  '';
               final parts = picked
                   .map((t) => t.category == 1
                       ? 'artist:${t.en}'
@@ -8147,22 +9155,12 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                           ? '$tagPrefix${t.en}'
                           : t.en))
                   .join(', ');
-              final built = buildCompletionInsert(shell.$2, parts, shell.$3,
-                  text.substring(cursor.clamp(0, text.length)));
-              final insert = built.$1;
-              final after = built.$2;
-              final head = before.substring(0, segStart);
-              // beta.1: 只处理插入点附近空格，不全文压缩（防折行重排）
-              final headTrim = head.endsWith(' ') ? head : '$head ';
-              final afterTrim =
-                  after.startsWith(' ') ? after.substring(1) : after;
-              final newText = '$headTrim$insert, $afterTrim';
+              final built = applyCompletionInsert(text, cursor, parts);
               stackFor(controller).record(controller.text,
                   nowMs: DateTime.now().millisecondsSinceEpoch, force: true);
               controller.value = TextEditingValue(
-                text: newText,
-                selection: TextSelection.collapsed(
-                    offset: headTrim.length + insert.length + 2),
+                text: built.$1,
+                selection: TextSelection.collapsed(offset: built.$2),
               );
               for (final t in picked) {
                 CompletionHistory.instance.record(t.en, writtenTags);
