@@ -110,27 +110,53 @@ class AccountStatusStore {
   }
 }
 
+/// 安全存储最小接口（审计 P1-7）：生产走 flutter_secure_storage，
+/// 单测注入内存实现，覆盖迁移/删光清 legacy 等高风险路径。
+abstract class SecureKv {
+  Future<String?> read(String key);
+  Future<void> write(String key, String value);
+  Future<void> delete(String key);
+}
+
+class FlutterSecureKv implements SecureKv {
+  // 与 main.dart 相同的默认构造，保证能读到旧版写的 novelai_token。
+  final FlutterSecureStorage _secure = const FlutterSecureStorage();
+  @override
+  Future<String?> read(String key) => _secure.read(key: key);
+  @override
+  Future<void> write(String key, String value) =>
+      _secure.write(key: key, value: value);
+  @override
+  Future<void> delete(String key) => _secure.delete(key: key);
+}
+
 /// 多账号管理单例，持久化在 flutter_secure_storage：
 /// - `novelai_accounts`：账号 JSON list；
 /// - `novelai_active_account`：当前账号 id（无账号时删除该 key）。
 ///
 /// 首次 [init] 若新 key 不存在而旧版单账号 key `novelai_token` 有值，
-/// 迁移为「主账号」并设为当前；旧 key 保留不删（回退旧版仍可用）。
+/// 迁移为「主账号」并设为当前；旧 key 暂时保留（回退旧版仍可用），
+/// 但用户删光账号时一并删除（审计 P1-3），不留凭据残留。
 /// 只有新 key 从未写过时才迁移：用户删光账号后写下的是 `[]`，
 /// 再次启动不会把旧 token 复活回来。
 class AccountManager {
-  AccountManager._();
+  AccountManager._([SecureKv? kv]) : _secure = kv ?? FlutterSecureKv();
 
   static final AccountManager instance = AccountManager._();
 
   factory AccountManager() => instance;
 
-  static const String _accountsKey = 'novelai_accounts';
-  static const String _activeKey = 'novelai_active_account';
-  static const String _legacyTokenKey = 'novelai_token';
+  /// 单测注入内存 SecureKv 用（不碰单例状态）。
+  factory AccountManager.forTest(SecureKv kv) => AccountManager._(kv);
 
-  // 与 main.dart 相同的默认构造，保证能读到旧版写的 novelai_token。
-  final FlutterSecureStorage _secure = const FlutterSecureStorage();
+  static const String accountsKey = 'novelai_accounts';
+  static const String activeKey = 'novelai_active_account';
+  static const String legacyTokenKey = 'novelai_token';
+  static const String _accountsKey = accountsKey;
+  static const String _activeKey = activeKey;
+  static const String _legacyTokenKey = legacyTokenKey;
+
+  final SecureKv _secure;
 
   List<NovelAiAccount> _accounts = <NovelAiAccount>[];
   String? _activeId;
@@ -162,10 +188,10 @@ class AccountManager {
   /// 重复调用直接返回，不会覆盖内存中已变更的状态。
   Future<void> init() async {
     if (_initialized) return;
-    final raw = await _secure.read(key: _accountsKey);
+    final raw = await _secure.read(_accountsKey);
     if (raw == null) {
       // 新 key 从未写过：尝试迁移旧版单账号 token。
-      final legacy = await _secure.read(key: _legacyTokenKey);
+      final legacy = await _secure.read(_legacyTokenKey);
       if (legacy != null && legacy.trim().isNotEmpty) {
         final account = NovelAiAccount(
           id: _newId(),
@@ -175,14 +201,14 @@ class AccountManager {
         _accounts = <NovelAiAccount>[account];
         _activeId = account.id;
         await _persist();
-        // 旧 key novelai_token 故意保留，不删除。
+        // 旧 key 暂保留供回退；删光账号时在 remove() 一并删除（P1-3）。
       } else {
         _accounts = <NovelAiAccount>[];
         _activeId = null;
       }
     } else {
-      _accounts = _decodeAccounts(raw);
-      final savedActive = await _secure.read(key: _activeKey);
+      _accounts = decodeAccounts(raw);
+      final savedActive = await _secure.read(_activeKey);
       if (savedActive != null &&
           _accounts.any((account) => account.id == savedActive)) {
         _activeId = savedActive;
@@ -231,6 +257,14 @@ class AccountManager {
     }
     AccountStatusStore.instance.remove(id);
     await _persist();
+    if (_accounts.isEmpty) {
+      // 审计 P1-3：删光账号一并删旧版 legacy token，不留凭据残留。
+      try {
+        await _secure.delete(_legacyTokenKey);
+      } catch (e) {
+        AppLog.instance.warn('账户', '删除旧版 Token 残留失败：${e.runtimeType}');
+      }
+    }
     AppLog.instance.info('账户', '删除账号，剩余 ${_accounts.length} 个');
   }
 
@@ -273,10 +307,15 @@ class AccountManager {
     return id;
   }
 
-  List<NovelAiAccount> _decodeAccounts(String raw) {
+  /// 解码账号列表（单测入口）；损坏时 warn 留面包屑（审计 P1-9），
+  /// 按无账号处理不让启动崩掉，下次变更覆盖写回。
+  static List<NovelAiAccount> decodeAccounts(String raw) {
     try {
       final decoded = jsonDecode(raw);
-      if (decoded is! List) return <NovelAiAccount>[];
+      if (decoded is! List) {
+        AppLog.instance.warn('账户', '账号数据格式异常（非列表），按无账号处理');
+        return <NovelAiAccount>[];
+      }
       final result = <NovelAiAccount>[];
       for (final item in decoded) {
         if (item is Map) {
@@ -289,24 +328,23 @@ class AccountManager {
         }
       }
       return result;
-    } catch (_) {
-      // 数据损坏时按无账号处理，不让启动崩掉；下次变更会覆盖写回。
+    } catch (e) {
+      AppLog.instance
+          .warn('账户', '账号数据损坏（${e.runtimeType}），按无账号处理');
       return <NovelAiAccount>[];
     }
   }
 
   Future<void> _persist() async {
     await _secure.write(
-      key: _accountsKey,
-      value: jsonEncode(
-        _accounts.map((account) => account.toJson()).toList(),
-      ),
+      _accountsKey,
+      jsonEncode(_accounts.map((account) => account.toJson()).toList()),
     );
     final id = _activeId;
     if (id == null) {
-      await _secure.delete(key: _activeKey);
+      await _secure.delete(_activeKey);
     } else {
-      await _secure.write(key: _activeKey, value: id);
+      await _secure.write(_activeKey, id);
     }
   }
 }

@@ -14,7 +14,7 @@ MetadataStripper 设计。
 | `android-overlay/android/app/src/main/kotlin/com/xie/novelai_client/RealsrEngine.kt` | 超分引擎 + 擦除管线 + 验证 |
 | `native-blobs/blob-01..04.b64` + `manifest.json` | 二进制 xz+base64 分块（17 个文件，逐个 sha256 校验） |
 | `tools/decode_native_blobs.py` | CI 还原脚本：`python3 tools/decode_native_blobs.py build_app` |
-| `docs/build-workflow.yml` | workflow 副本（实际 `.github/workflows` 由主代理提交） |
+| `.github/workflows/build-novelai.yml` | 唯一构建 workflow（docs/build-workflow.yml 只是指针） |
 
 二进制不直接进仓库，CI 还原到 build_app 的对应位置（本地 overlay 里也放了一份
 同样的文件便于对照，推送时排除）：

@@ -247,10 +247,11 @@ class MainActivity : FlutterActivity() {
                             result.success(notificationsGranted())
                         }
                     }
-                    "requestStartupPermissions" -> {
+                    // 审计 P1-10：相册权限用到再申请（设置页点按），
+                    // 启动不再索取通知/相册；通知在首次生成/开启后台时申请。
+                    "requestMediaPermission" -> {
                         val wanted = mutableListOf<String>()
                         if (Build.VERSION.SDK_INT >= 33) {
-                            wanted += Manifest.permission.POST_NOTIFICATIONS
                             wanted += Manifest.permission.READ_MEDIA_IMAGES
                         } else {
                             wanted += Manifest.permission.READ_EXTERNAL_STORAGE

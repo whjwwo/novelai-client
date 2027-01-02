@@ -14,16 +14,20 @@
     <uses-permission android:name="android.permission.ACCESS_WIFI_STATE"/>
     <uses-permission android:name="android.permission.CHANGE_WIFI_STATE"/>
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
-    <!-- 相册图片：图生图/精确参考选图与保存到相册；首次启动一次请求齐全，
-         拒绝不反复弹，设置里可补开。旧系统用 READ_EXTERNAL_STORAGE。 -->
+    <!-- 相册图片：保存到相册/导入补开用；审计 P1-10 启动不索权，
+         用到再申请（设置页点按）。选图走系统选择器免权限。
+         旧系统用 READ_EXTERNAL_STORAGE。 -->
     <uses-permission android:name="android.permission.READ_MEDIA_IMAGES"/>
     <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" android:maxSdkVersion="32"/>
     <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS"/>
     <!-- 版本更新（v0.8.51）：下载新版 APK 后调起系统安装器；
          Android 8+ 还需用户在系统设置允许本应用安装未知应用。 -->
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES"/>
+    <!-- 审计 P1-3：禁止备份/换机迁移带走 secure storage、设置、对话、日志 -->
     <application
         android:label="水苍玉"
+        android:allowBackup="false"
+        android:dataExtractionRules="@xml/data_extraction_rules"
         android:icon="@mipmap/ic_launcher"
         android:roundIcon="@mipmap/ic_launcher">
         <activity

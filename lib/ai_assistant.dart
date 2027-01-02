@@ -12,8 +12,10 @@ import 'ai_rules_builtin.dart';
 import 'amenorira.dart';
 import 'ai_tavern_preset.dart';
 import 'app_log.dart';
+import 'base_url_guard.dart';
 import 'app_settings.dart';
 import 'characters.dart';
+import 'json_file_store.dart';
 import 'refs.dart';
 import 'tags.dart';
 import 'theme.dart';
@@ -1403,6 +1405,31 @@ Future<Map<String, List<TagItem>>> lookupAiTags(List<String> queries) async {
   return out;
 }
 
+/// http 局域网 Base 二次确认（审计 P1-1）：明示 API Key 明文风险。
+Future<bool> confirmInsecureAiBase(
+    BuildContext context, BaseUrlCheck check) async {
+  if (!check.needsInsecureConfirm) return true;
+  final ok = await showDialog<bool>(
+    context: context,
+    builder: (ctx) => AlertDialog(
+      title: const Text('使用 http 明文地址？'),
+      content: Text('「${check.host}」是局域网/本机地址。http 不加密，'
+          '你的 API Key 与对话会在局域网内明文传输，同一网络下的人可能截获。'
+          '只在你自己的可信网络里用。'),
+      actions: [
+        TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('取消')),
+        FilledButton(
+            style: FilledButton.styleFrom(backgroundColor: AppColors.blue),
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('我已知晓，保存')),
+      ],
+    ),
+  );
+  return ok == true;
+}
+
 class AiAssistantClient {
   HttpClient? _client;
   int _generation = 0;
@@ -1415,7 +1442,9 @@ class AiAssistantClient {
     _client = null;
   }
 
-  static String normalizeBase(String raw) {
+  /// 校验 Base（审计 P1-1）：剥接口后缀后走 base_url_guard——
+  /// 只 https，http 仅 localhost/局域网（需二次确认），剥 userinfo/query。
+  static BaseUrlCheck checkBase(String raw) {
     var b = raw.trim().replaceAll(RegExp(r'/+$'), '');
     // 用户常把完整接口地址粘进来，剥掉后缀只留 Base。
     for (final suffix in ['/chat/completions', '/completions', '/models']) {
@@ -1424,9 +1453,21 @@ class AiAssistantClient {
         break;
       }
     }
-    b = b.replaceAll(RegExp(r'/+$'), '');
-    if (b.isNotEmpty && !b.contains('://')) b = 'https://$b';
-    return b;
+    return checkBaseUrl(b.replaceAll(RegExp(r'/+$'), ''));
+  }
+
+  /// 清洗后的 Base；无效/公网 http 返回空串，请求侧据此明确报错，
+  /// 绝不把 API Key 明文发往公网 http。
+  static String normalizeBase(String raw) => checkBase(raw).sanitized ?? '';
+
+  static String requireBase(String raw) {
+    final check = checkBase(raw);
+    if (!check.ok) {
+      throw Exception(check.error == 'empty'
+          ? '先填 Base URL。'
+          : 'Base URL 不合规：${check.error}');
+    }
+    return check.sanitized!;
   }
 
   static String _errorDetail(String body) {
@@ -1449,7 +1490,7 @@ class AiAssistantClient {
       ..connectionTimeout = const Duration(seconds: 20);
     try {
       final req =
-          await client.getUrl(Uri.parse('${normalizeBase(base)}/models'));
+          await client.getUrl(Uri.parse('${requireBase(base)}/models'));
       if (key.isNotEmpty) {
         req.headers.set(HttpHeaders.authorizationHeader, 'Bearer $key');
       }
@@ -1569,7 +1610,7 @@ class AiAssistantClient {
     _client = client;
     try {
       final req = await client
-          .postUrl(Uri.parse('${normalizeBase(base)}/chat/completions'));
+          .postUrl(Uri.parse('${requireBase(base)}/chat/completions'));
       req.headers.contentType = ContentType.json;
       if (stream)
         req.headers.set(HttpHeaders.acceptHeader, 'text/event-stream');
@@ -1666,6 +1707,11 @@ class AiRule {
   bool enabled;
   bool builtin;
   int updatedAt;
+
+  /// 内置原文哈希（P1-5）：种子/恢复/更新到新版时记下当时内置
+  /// 原文的哈希。App 升级带来新版原文时，靠它区分「原文已更新」
+  /// 与「用户自己改过」；旧存档无此字段为空串。
+  String builtinHash;
   AiRule({
     required this.id,
     required this.name,
@@ -1673,6 +1719,7 @@ class AiRule {
     this.enabled = true,
     this.builtin = false,
     int? updatedAt,
+    this.builtinHash = '',
   }) : updatedAt = updatedAt ?? DateTime.now().millisecondsSinceEpoch;
   Map<String, dynamic> toJson() => {
         'id': id,
@@ -1681,6 +1728,7 @@ class AiRule {
         'enabled': enabled,
         'builtin': builtin,
         'updatedAt': updatedAt,
+        if (builtinHash.isNotEmpty) 'builtinHash': builtinHash,
       };
   factory AiRule.fromJson(Map<dynamic, dynamic> j) => AiRule(
         id: _s(j['id']),
@@ -1689,6 +1737,7 @@ class AiRule {
         enabled: j['enabled'] != false,
         builtin: j['builtin'] == true,
         updatedAt: j['updatedAt'] is num ? (j['updatedAt'] as num).toInt() : 0,
+        builtinHash: _s(j['builtinHash']),
       );
   AiRule copy() => AiRule(
         id: id,
@@ -1697,7 +1746,48 @@ class AiRule {
         enabled: enabled,
         builtin: builtin,
         updatedAt: updatedAt,
+        builtinHash: builtinHash,
       );
+}
+
+/// 规则内容稳定哈希（FNV-1a，String.hashCode 跨运行不保证一致）。
+String ruleContentHash(String content) {
+  var h = 0x811c9dc5;
+  for (final c in content.codeUnits) {
+    h ^= c;
+    h = (h * 0x01000193) & 0xffffffff;
+  }
+  return h.toRadixString(16).padLeft(8, '0');
+}
+
+/// 内置规则原文更新状态（P1-5）。
+enum BuiltinRuleUpdate {
+  /// 与当前内置原文一致，或用户改过但原文没变。
+  none,
+
+  /// 原文已更新，用户没改过，可直接更新。
+  updated,
+
+  /// 原文已更新且用户也改过，更新会覆盖自己的编辑。
+  conflict,
+
+  /// 旧存档无哈希且内容与内置不同：分不清是用户改过还是原文已更新。
+  legacyDiff,
+}
+
+BuiltinRuleUpdate builtinRuleUpdateState(AiRule rule, AiRule? builtin) {
+  if (!rule.builtin || builtin == null) return BuiltinRuleUpdate.none;
+  if (rule.content == builtin.content && rule.name == builtin.name) {
+    return BuiltinRuleUpdate.none;
+  }
+  if (rule.builtinHash.isEmpty) return BuiltinRuleUpdate.legacyDiff;
+  if (rule.builtinHash == ruleContentHash(builtin.content)) {
+    return BuiltinRuleUpdate.none; // 原文没变，只是用户改过
+  }
+  final userEdited = ruleContentHash(rule.content) != rule.builtinHash;
+  return userEdited
+      ? BuiltinRuleUpdate.conflict
+      : BuiltinRuleUpdate.updated;
 }
 
 /// 第三套内置规则：教 AI 使用水苍玉客户端本身的功能分工。
@@ -1729,18 +1819,21 @@ List<AiRule> builtinAiRules() => [
         name: kBuiltinRuleSpecName,
         content: kBuiltinRuleSpec,
         builtin: true,
+        builtinHash: ruleContentHash(kBuiltinRuleSpec),
       ),
       AiRule(
         id: 'builtin-nai-chain',
         name: kBuiltinRuleChainName,
         content: kBuiltinRuleChain,
         builtin: true,
+        builtinHash: ruleContentHash(kBuiltinRuleChain),
       ),
       AiRule(
         id: 'builtin-client-guide',
         name: kBuiltinClientGuideName,
         content: kBuiltinClientGuide,
         builtin: true,
+        builtinHash: ruleContentHash(kBuiltinClientGuide),
       ),
     ];
 
@@ -1786,7 +1879,7 @@ class AiPreset {
   factory AiPreset.fromJson(Map<dynamic, dynamic> j) => AiPreset(
         id: _s(j['id']),
         name: _s(j['name']).isEmpty ? '预设' : _s(j['name']),
-        baseUrl: _s(j['baseUrl']),
+        baseUrl: sanitizeBaseUrlOrEmpty(_s(j['baseUrl'])),
         model: _s(j['model']),
         thinking: const ['off', 'low', 'medium', 'high'].contains(j['thinking'])
             ? _s(j['thinking'])
@@ -1810,23 +1903,22 @@ class AiChatStore {
   /// 旧数据升级时只补一次新内置，之后删掉也不重种。
   int rulesSeedVersion = 2;
   String activeId = '';
-  Future<void> _saveChain = Future.value();
+  // P1-6：共用 JsonFileStore（串行+原子写+损坏留档回退 bak），
+  // 不再损坏回默认三条规则+空对话后被下次 save 覆盖。
+  late final JsonFileStore _store = JsonFileStore.provider(() async {
+    final dir = await getApplicationDocumentsDirectory();
+    return File('${dir.path}/ai_assistant.json');
+  });
 
   AiConversation get active => conversations.firstWhere(
         (c) => c.id == activeId,
         orElse: () => conversations.first,
       );
 
-  Future<File> _file() async {
-    final dir = await getApplicationDocumentsDirectory();
-    return File('${dir.path}/ai_assistant.json');
-  }
-
   Future<void> load() async {
     try {
-      final f = await _file();
-      if (await f.exists()) {
-        final data = jsonDecode(await f.readAsString());
+      final data = (await _store.read()).data;
+      if (data != null) {
         if (data is Map) {
           conversations = [
             for (final c in (data['conversations'] is List
@@ -1858,6 +1950,18 @@ class AiChatStore {
               }
               rulesSeedVersion = 2;
             }
+            // 旧存档无 builtinHash（P1-5）：内容与当前内置原文一致
+            // 的直接补哈希；不一致的留空，规则页标「与内置原文不同」。
+            final builtinsById = {for (final b in builtinAiRules()) b.id: b};
+            for (final r in rules) {
+              final b = builtinsById[r.id];
+              if (r.builtin &&
+                  r.builtinHash.isEmpty &&
+                  b != null &&
+                  r.content == b.content) {
+                r.builtinHash = b.builtinHash;
+              }
+            }
           }
         }
       }
@@ -1884,45 +1988,34 @@ class AiChatStore {
     return c;
   }
 
-  /// 串行化保存：连发消息时多次 save 不会互相覆盖 tmp 文件。
-  Future<void> save() {
-    _saveChain = _saveChain.then((_) async {
-      try {
-        // 封顶防无限膨胀：对话数与单对话消息数都截尾（保留最新）。
-        if (conversations.length > maxConversations) {
-          final keepActive =
-              conversations.where((c) => c.id == activeId).toList();
-          conversations = conversations.take(maxConversations).toList();
-          if (!conversations.any((c) => c.id == activeId) &&
-              keepActive.isNotEmpty) {
-            conversations[conversations.length - 1] = keepActive.first;
-          }
-        }
-        for (final c in conversations) {
-          if (c.messages.length > maxMessagesPerConversation) {
-            final drop = c.messages.length - maxMessagesPerConversation;
-            c.messages = c.messages.sublist(drop);
-            c.contextStart =
-                (c.contextStart - drop).clamp(0, c.messages.length);
-          }
-        }
-        final f = await _file();
-        final tmp = File('${f.path}.tmp');
-        await tmp.writeAsString(
-            jsonEncode({
-              'activeId': activeId,
-              'presets': [for (final p in presets) p.toJson()],
-              'rules': [for (final r in rules) r.toJson()],
-              'rulesSeedVersion': rulesSeedVersion,
-              'conversations': [for (final c in conversations) c.toJson()],
-            }),
-            flush: true);
-        await tmp.rename(f.path);
-      } catch (e) {
-        AppLog.instance.error('AI助手', '对话记录保存失败：$e');
+  /// 串行化保存（JsonFileStore 串行链）：连发消息多次 save 不互踩。
+  Future<void> save() async {
+    // 封顶防无限膨胀：对话数与单对话消息数都截尾（保留最新）。
+    if (conversations.length > maxConversations) {
+      final keepActive =
+          conversations.where((c) => c.id == activeId).toList();
+      conversations = conversations.take(maxConversations).toList();
+      if (!conversations.any((c) => c.id == activeId) &&
+          keepActive.isNotEmpty) {
+        conversations[conversations.length - 1] = keepActive.first;
       }
+    }
+    for (final c in conversations) {
+      if (c.messages.length > maxMessagesPerConversation) {
+        final drop = c.messages.length - maxMessagesPerConversation;
+        c.messages = c.messages.sublist(drop);
+        c.contextStart =
+            (c.contextStart - drop).clamp(0, c.messages.length);
+      }
+    }
+    final ok = await _store.write({
+      'activeId': activeId,
+      'presets': [for (final p in presets) p.toJson()],
+      'rules': [for (final r in rules) r.toJson()],
+      'rulesSeedVersion': rulesSeedVersion,
+      'conversations': [for (final c in conversations) c.toJson()],
     });
-    return _saveChain;
+    if (!ok) AppLog.instance.error('AI助手', '对话记录保存失败（写被拦或 IO 错误）');
   }
 
   Future<String> readPresetKey(String presetId) async =>
@@ -2117,9 +2210,43 @@ class _AiRulesPageState extends State<AiRulesPage> {
   }
 
   /// 恢复内置：缺失的补回、被改过的还原原文（保留启用状态）。
-  void _restoreBuiltins() {
+  /// 加确认（P1-4）：明示将覆盖哪些改动，误触不丢编辑。
+  Future<void> _restoreBuiltins() async {
     final builtins = builtinAiRules();
     final byId = {for (final r in _store.rules) r.id: r};
+    final changed = [
+      for (final b in builtins)
+        if (byId.containsKey(b.id) &&
+            (byId[b.id]!.content != b.content || byId[b.id]!.name != b.name))
+          byId[b.id]!.name,
+    ];
+    final missing = [
+      for (final b in builtins)
+        if (!byId.containsKey(b.id)) b.name,
+    ];
+    if (changed.isNotEmpty || missing.isNotEmpty) {
+      final ok = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: const Text('恢复内置规则原文？'),
+          content: Text([
+            if (changed.isNotEmpty)
+              '将覆盖你对以下内置规则的编辑（不能恢复）：${changed.join('、')}',
+            if (missing.isNotEmpty) '将补回缺失的：${missing.join('、')}',
+            '启用状态保留，你自己新增的规则不受影响。',
+          ].join('\n')),
+          actions: [
+            TextButton(
+                onPressed: () => Navigator.pop(ctx, false),
+                child: const Text('取消')),
+            FilledButton(
+                onPressed: () => Navigator.pop(ctx, true),
+                child: const Text('覆盖并恢复')),
+          ],
+        ),
+      );
+      if (ok != true || !mounted) return;
+    }
     _store.rules = [
       for (final b in builtins)
         if (byId.containsKey(b.id))
@@ -2127,6 +2254,7 @@ class _AiRulesPageState extends State<AiRulesPage> {
             ..name = b.name
             ..content = b.content
             ..builtin = true
+            ..builtinHash = b.builtinHash
             ..updatedAt = DateTime.now().millisecondsSinceEpoch)
         else
           b,
@@ -2134,8 +2262,46 @@ class _AiRulesPageState extends State<AiRulesPage> {
         if (!builtins.any((b) => b.id == r.id)) r,
     ];
     _persist();
-    ScaffoldMessenger.of(context)
-        .showSnackBar(const SnackBar(content: Text('内置规则已恢复原文')));
+    if (mounted) {
+      ScaffoldMessenger.of(context)
+          .showSnackBar(const SnackBar(content: Text('内置规则已恢复原文')));
+    }
+  }
+
+  /// 逐条更新到新版内置原文（P1-5），保留启用状态；
+  /// 自己也改过时先确认覆盖。
+  Future<void> _updateRuleToBuiltin(AiRule rule, AiRule builtin) async {
+    final state = builtinRuleUpdateState(rule, builtin);
+    if (state == BuiltinRuleUpdate.conflict ||
+        state == BuiltinRuleUpdate.legacyDiff) {
+      final ok = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: const Text('更新到新版原文？'),
+          content: Text('「${rule.name}」与内置原文不同，更新将覆盖你现在的'
+              '内容（不能恢复），启用状态保留。'),
+          actions: [
+            TextButton(
+                onPressed: () => Navigator.pop(ctx, false),
+                child: const Text('取消')),
+            FilledButton(
+                onPressed: () => Navigator.pop(ctx, true),
+                child: const Text('覆盖并更新')),
+          ],
+        ),
+      );
+      if (ok != true || !mounted) return;
+    }
+    rule
+      ..name = builtin.name
+      ..content = builtin.content
+      ..builtinHash = builtin.builtinHash
+      ..updatedAt = DateTime.now().millisecondsSinceEpoch;
+    _persist();
+    if (mounted) {
+      ScaffoldMessenger.of(context)
+          .showSnackBar(const SnackBar(content: Text('已更新到新版原文')));
+    }
   }
 
   @override
@@ -2148,6 +2314,7 @@ class _AiRulesPageState extends State<AiRulesPage> {
     final enabledTokens = _store.rules
         .where((r) => r.enabled)
         .fold(0, (sum, r) => sum + estimateTokens(r.content));
+    final builtinsById = {for (final b in builtinAiRules()) b.id: b};
     return Scaffold(
       backgroundColor: AppColors.bg,
       appBar: AppBar(
@@ -2210,6 +2377,8 @@ class _AiRulesPageState extends State<AiRulesPage> {
                   itemCount: list.length,
                   itemBuilder: (ctx, i) {
                     final r = list[i];
+                    final updateState =
+                        builtinRuleUpdateState(r, builtinsById[r.id]);
                     final preview =
                         r.content.trim().replaceAll(RegExp(r'\s+'), ' ');
                     return Container(
@@ -2243,6 +2412,29 @@ class _AiRulesPageState extends State<AiRulesPage> {
                                   style: TextStyle(
                                       fontSize: 12, color: AppColors.blue)),
                             ),
+                          if (updateState != BuiltinRuleUpdate.none)
+                            Container(
+                              margin: const EdgeInsets.only(left: 6),
+                              padding: const EdgeInsets.symmetric(
+                                  horizontal: 6, vertical: 1),
+                              decoration: BoxDecoration(
+                                color: AppColors.orange.withOpacity(0.14),
+                                borderRadius:
+                                    BorderRadius.circular(AppRadius.pill),
+                              ),
+                              child: Text(
+                                  switch (updateState) {
+                                    BuiltinRuleUpdate.updated => '原文已更新',
+                                    BuiltinRuleUpdate.conflict =>
+                                      '原文已更新·你也改过',
+                                    BuiltinRuleUpdate.legacyDiff =>
+                                      '与内置原文不同',
+                                    BuiltinRuleUpdate.none => '',
+                                  },
+                                  style: TextStyle(
+                                      fontSize: 12,
+                                      color: AppColors.orange)),
+                            ),
                         ]),
                         subtitle: Text(
                           '${r.content.length} 字 · 约 '
@@ -2265,7 +2457,10 @@ class _AiRulesPageState extends State<AiRulesPage> {
                           PopupMenuButton<String>(
                             icon: const Icon(Icons.more_horiz),
                             onSelected: (v) async {
-                              if (v == 'edit') {
+                              if (v == 'updateBuiltin') {
+                                final b = builtinsById[r.id];
+                                if (b != null) _updateRuleToBuiltin(r, b);
+                              } else if (v == 'edit') {
                                 _editRule(r);
                               } else if (v == 'copy') {
                                 await Clipboard.setData(
@@ -2289,13 +2484,19 @@ class _AiRulesPageState extends State<AiRulesPage> {
                                 _confirmDelete(r);
                               }
                             },
-                            itemBuilder: (_) => const [
-                              PopupMenuItem(
+                            itemBuilder: (_) => [
+                              if (updateState != BuiltinRuleUpdate.none)
+                                const PopupMenuItem(
+                                    value: 'updateBuiltin',
+                                    child: Text('更新到新版原文')),
+                              const PopupMenuItem(
                                   value: 'edit', child: Text('查看 / 编辑')),
-                              PopupMenuItem(value: 'copy', child: Text('复制全文')),
-                              PopupMenuItem(
+                              const PopupMenuItem(
+                                  value: 'copy', child: Text('复制全文')),
+                              const PopupMenuItem(
                                   value: 'duplicate', child: Text('复制为新规则')),
-                              PopupMenuItem(value: 'delete', child: Text('删除')),
+                              const PopupMenuItem(
+                                  value: 'delete', child: Text('删除')),
                             ],
                           ),
                         ]),
@@ -3903,11 +4104,23 @@ class _AiAssistantPageState extends State<AiAssistantPage> {
                             ),
                           );
                           if (name == null || name.isEmpty) return;
+                          final check =
+                              AiAssistantClient.checkBase(baseC.text);
+                          if (!check.ok) {
+                            setSheet(() {
+                              status = 'Base URL 不合规：${check.error}';
+                              statusBad = true;
+                            });
+                            return;
+                          }
+                          if (!ctx.mounted ||
+                              !await confirmInsecureAiBase(ctx, check)) {
+                            return;
+                          }
                           final preset = AiPreset(
                             id: '${DateTime.now().microsecondsSinceEpoch}',
                             name: name,
-                            baseUrl:
-                                AiAssistantClient.normalizeBase(baseC.text),
+                            baseUrl: check.sanitized!,
                             model: modelC.text.trim(),
                             thinking: thinking,
                           );
@@ -4005,8 +4218,20 @@ class _AiAssistantPageState extends State<AiAssistantPage> {
                         style: FilledButton.styleFrom(
                             backgroundColor: AppColors.blue),
                         onPressed: () async {
-                          _settings.aiBaseUrl =
-                              AiAssistantClient.normalizeBase(baseC.text);
+                          final check =
+                              AiAssistantClient.checkBase(baseC.text);
+                          if (baseC.text.trim().isNotEmpty && !check.ok) {
+                            setSheet(() {
+                              status = 'Base URL 不合规：${check.error}';
+                              statusBad = true;
+                            });
+                            return;
+                          }
+                          if (!await confirmInsecureAiBase(ctx, check)) {
+                            return;
+                          }
+                          if (!ctx.mounted) return;
+                          _settings.aiBaseUrl = check.sanitized ?? '';
                           _settings.aiModel = modelC.text.trim();
                           _settings.aiThinking = thinking;
                           _settings.aiUseNl = useNl;
