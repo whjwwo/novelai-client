@@ -77,6 +77,9 @@ String chargeNoteForError(Object e) {
     if (code >= 400 && code < 500) {
       return '服务端已拒绝本次请求，通常未扣费（以账户余额为准）';
     }
+    if (code == 504) {
+      return '服务端排队超时（504），是否扣费不确定：先看账户余额变化，确认没扣再等冷却结束重试';
+    }
     if (code >= 500) {
       return '服务端异常，是否扣费不确定：先看账户余额变化，再决定是否重试';
     }
@@ -392,10 +395,15 @@ class NovelAiApi {
     final sw = Stopwatch()..start();
     final epoch = _genEpoch;
     bool cancelled() => epoch != _genEpoch;
-    if (streamPreview && _streamPreHeaderDrops >= 2) {
+    // V5 只能走流式端点：社区实测 /ai/generate-image ZIP 对 V4/V4.5/V5
+    // 返回 500，beta.6 的零帧降级非流式对 V5 是降到必失败的端点。
+    // 故 V5 强制流式（预览关时只不用中间帧），失败绝不降级 ZIP，
+    // 改走错误条延迟重试；非 V5 保留原降级/熔断逻辑。
+    final useStream = isV5 || (streamPreview && _streamPreHeaderDrops < 2);
+    if (!isV5 && streamPreview && _streamPreHeaderDrops >= 2) {
       AppLog.instance.warn('生成', '流式已连续 $_streamPreHeaderDrops 次响应头前断连，本次直接非流式生成（重启应用或流式恢复后自动重试流式）');
     }
-    if (streamPreview && _streamPreHeaderDrops < 2) {
+    if (useStream) {
       // 流式生成：POST /ai/generate-image-stream，parameters.stream='msgpack'。
       // 社区 SDK 实证帧格式：4 字节大端长度 + msgpack map
       // {event_type: intermediate/final, samp_ix, step_ix, image: bytes}；
@@ -408,7 +416,7 @@ class NovelAiApi {
       try {
         final img = await _postStream(token, body, kind, sw, (frame, stepIx) {
           frames++;
-          onStreamFrame?.call(frame, stepIx);
+          if (streamPreview) onStreamFrame?.call(frame, stepIx);
         }, onHeaders: () => headersReceived = true);
         _streamPreHeaderDrops = 0;
         return img;
@@ -420,7 +428,13 @@ class NovelAiApi {
         // 可能已生成并扣费，绝不重试防双扣。
         final connDropped =
             e is HttpException || e is SocketException || e is TimeoutException;
-        if (frames == 0 && const [400, 404, 405, 415, 422].contains(code)) {
+        if (isV5) {
+          // V5 无可用非流式端点：不降级、不自动重试（防双扣），
+          // 原样抛给错误条，靠冷却倒计时延迟手动重试。
+          AppLog.instance.warn('生成',
+              'V5 流式失败（HTTP ${code ?? '-'}，零帧=$frames 响应头=${headersReceived ? '已收' : '未收'}），不降级非流式，等冷却后手动重试');
+          rethrow;
+        } else if (frames == 0 && const [400, 404, 405, 415, 422].contains(code)) {
           AppLog.instance.warn('生成', '流式接口拒绝 HTTP $code，自动降级非流式生成');
           parameters.remove('stream');
         } else if (frames == 0 && connDropped && !headersReceived) {
@@ -450,7 +464,10 @@ class NovelAiApi {
   }
 
   static String _httpGenMessage(int code, String detail) {
-    if (code == 502 || code == 503 || code == 504) {
+    if (code == 504) {
+      return '服务端排队超时（HTTP 504）：NovelAI 算力繁忙，额度内生成排队更久。等 30–60 秒再重试；重试前先看 Anlas 有没有扣，避免重复扣费';
+    }
+    if (code == 502 || code == 503) {
       return 'NovelAI 服务暂时不可用（HTTP $code），稍后重试；重试前先看 Anlas 有没有扣，避免重复扣费';
     }
     final t = detail.trimLeft();
@@ -495,7 +512,7 @@ class NovelAiApi {
       if (resp.statusCode != 200) {
         final detail = utf8.decode(bytes, allowMalformed: true);
         AppLog.instance.error('生成',
-            '$kind 失败 HTTP ${resp.statusCode} 耗时 ${sw.elapsedMilliseconds}ms ${_detailForLog(detail)}');
+            '$kind 失败 endpoint=/ai/generate-image HTTP ${resp.statusCode} 耗时 ${sw.elapsedMilliseconds}ms ${_detailForLog(detail)}');
         throw ApiException(_httpGenMessage(resp.statusCode, detail),
             statusCode: resp.statusCode);
       }
@@ -552,7 +569,7 @@ class NovelAiApi {
             .then((b) => b.takeBytes());
         final detail = utf8.decode(bytes, allowMalformed: true);
         AppLog.instance.error('生成',
-            '$kind 流式失败 HTTP ${resp.statusCode} 耗时 ${sw.elapsedMilliseconds}ms ${_detailForLog(detail)}');
+            '$kind 流式失败 endpoint=/ai/generate-image-stream HTTP ${resp.statusCode} 耗时 ${sw.elapsedMilliseconds}ms ${_detailForLog(detail)}');
         throw ApiException(_httpGenMessage(resp.statusCode, detail),
             statusCode: resp.statusCode);
       }

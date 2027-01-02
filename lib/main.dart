@@ -1080,8 +1080,14 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     String chargeNote,
     int seed,
     int done,
-    int total
+    int total,
+    int cooldownSecs
   })? _genError;
+  // 504/502/503 重试冷却倒计时（秒）：服务端排队超时后防连撞网关，
+  // 倒计时归零前重试按钮禁用。连续生成失败计数供批量间隔递增。
+  final ValueNotifier<int> _retryCooldownN = ValueNotifier(0);
+  Timer? _retryCooldownTimer;
+  int _consecGenFailures = 0;
   // 流畅度根治：高频状态走 ValueNotifier 局部刷新，不再 setState 整页
   final ValueNotifier<int> _genStepN = ValueNotifier(0);
   int get _genStep => _genStepN.value;
@@ -1895,8 +1901,12 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     for (var i = 1; i <= batch; i++) {
       if (_batchCancel || stale()) break;
       if (i > 1) {
-        // 顺序间隔：上一张完成后再等至少 2 秒才发下一张
-        await Future<void>.delayed(const Duration(seconds: 2));
+        // 顺序间隔：随机 3–6 秒节拍（同类客户端 RequestPacer 做法），
+        // 连续失败再递增，避免繁忙时段连撞网关触发 504。
+        final gapSecs =
+            3 + _random.nextInt(4) + (_consecGenFailures * 2).clamp(0, 10);
+        AppLog.instance.info('生成', '批量间隔 ${gapSecs}s 后发第 $i 张');
+        await Future<void>.delayed(Duration(seconds: gapSecs));
         if (_batchCancel || stale()) break;
       }
       final seed =
@@ -1917,12 +1927,12 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
           t.cancel();
           return;
         }
-        // 看门狗：长时间无任何进展（流式 100s 无帧 / 非流式整图 200s）
+        // 看门狗：长时间无任何进展（流式 150s 无帧 / 非流式整图 200s）
         // 主动断开连接走失败错误条，绝不无限「生成中」。
         // 断开后是否扣费由错误条说明，先查余额再重试防双扣。
         final now = DateTime.now();
         final idleLimit = _settings.streamPreview
-            ? const Duration(seconds: 100)
+            ? const Duration(seconds: 150)
             : const Duration(seconds: 200);
         final idleFor = now.difference(_genProgressAt ?? imageStartedAt);
         if (idleFor > idleLimit) {
@@ -2025,6 +2035,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
           TestedArtistStore.instance.record(a);
         }
         completed++;
+        _consecGenFailures = 0;
         lastImagePath = img.path;
         setState(() {
           _images.add(img);
@@ -2049,16 +2060,29 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
           _mascotFlash(done: false);
           HapticFeedback.heavyImpact();
           AppLog.instance.breadcrumb('生成失败 第$i/$batch张 ${friendlyError(e)}');
+          _consecGenFailures++;
+          final failCode = e is ApiException ? e.statusCode : null;
+          // 504 定性日志：端点已在 api 层记录，这里补能力条/路径，
+          // 下次复发能直接判断是不是额度内排队问题。
+          AppLog.instance.error('生成',
+              '失败定性 HTTP=${failCode ?? '-'} model=${_model.id} 路径=${_inQuota ? '额度内' : 'Anlas'} 能力条常规=${_sub?.usagePercent.toStringAsFixed(1) ?? '?'}% 额外=${_sub?.purchasedPercent.toStringAsFixed(1) ?? '?'}% Anlas=${_sub?.anlas ?? -1} 连续失败=$_consecGenFailures');
+          final cooldown =
+              const [502, 503, 504].contains(failCode) ? 20 : 0;
           if (mounted) {
             // 常驻错误条：提示词/种子/参考图不动，重试只补这一张（单张顺序），
             // 不再像旧 Toast 那样把整批重跑一遍重复扣费。
             setState(() => _genError = (
                   reason: friendlyError(e),
-                  chargeNote: chargeNoteForError(e),
+                  chargeNote: chargeNoteForError(e) +
+                      (failCode == 504 && _inQuota
+                          ? '。额度内排队优先级低于 Anlas 生成，繁忙时更易 504（不自动扣费，仅提示）'
+                          : ''),
                   seed: seed,
                   done: completed,
                   total: batch,
+                  cooldownSecs: cooldown,
                 ));
+            _startRetryCooldown(cooldown);
           }
           // 从提示词面板发起时错误条在面板后面，先 Toast 一声别让用户干等
           if (sheetContext != null && sheetContext.mounted) {
@@ -3498,6 +3522,20 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     );
   }
 
+  void _startRetryCooldown(int secs) {
+    _retryCooldownTimer?.cancel();
+    _retryCooldownN.value = secs;
+    if (secs <= 0) return;
+    _retryCooldownTimer = Timer.periodic(const Duration(seconds: 1), (t) {
+      if (_retryCooldownN.value <= 1) {
+        _retryCooldownN.value = 0;
+        t.cancel();
+      } else {
+        _retryCooldownN.value--;
+      }
+    });
+  }
+
   Widget _genErrorBar() {
     final err = _genError!;
     return Padding(
@@ -3542,27 +3580,37 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                           height: 1.45,
                           color: AppColors.warnText)),
                   const SizedBox(height: 8),
-                  Pressable(
-                    semanticLabel: '同参数重试这张',
-                    onTap: _generating
-                        ? null
-                        : () {
-                            HapticFeedback.mediumImpact();
-                            _generate(batch: 1, retrySeed: err.seed);
-                          },
-                    child: Container(
-                      padding: const EdgeInsets.symmetric(
-                          horizontal: 14, vertical: 7),
-                      decoration: BoxDecoration(
-                        color: AppColors.blue,
-                        borderRadius: BorderRadius.circular(AppRadius.pill),
-                      ),
-                      child: Text(
-                        err.total > 1 ? '同参数重试这张（只补 1 张）' : '同参数重试',
-                        style: const TextStyle(
-                            fontSize: 13,
-                            fontWeight: FontWeight.w600,
-                            color: Colors.white),
+                  ValueListenableBuilder<int>(
+                    valueListenable: _retryCooldownN,
+                    builder: (c, cool, _) => Pressable(
+                      semanticLabel: '同参数重试这张',
+                      onTap: (_generating || cool > 0)
+                          ? null
+                          : () {
+                              HapticFeedback.mediumImpact();
+                              _generate(batch: 1, retrySeed: err.seed);
+                            },
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 14, vertical: 7),
+                        decoration: BoxDecoration(
+                          color: cool > 0
+                              ? AppColors.blue.withOpacity(0.45)
+                              : AppColors.blue,
+                          borderRadius:
+                              BorderRadius.circular(AppRadius.pill),
+                        ),
+                        child: Text(
+                          cool > 0
+                              ? '等服务端缓一缓（${cool}s 后可重试）'
+                              : err.total > 1
+                                  ? '同参数重试这张（只补 1 张）'
+                                  : '同参数重试',
+                          style: const TextStyle(
+                              fontSize: 13,
+                              fontWeight: FontWeight.w600,
+                              color: Colors.white),
+                        ),
                       ),
                     ),
                   ),
@@ -3575,6 +3623,8 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
               onTap: () {
                 HapticFeedback.selectionClick();
                 AppLog.instance.breadcrumb('关闭生成错误条');
+                _retryCooldownTimer?.cancel();
+                _retryCooldownN.value = 0;
                 setState(() => _genError = null);
               },
               child: Padding(
