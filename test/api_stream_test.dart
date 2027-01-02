@@ -126,7 +126,7 @@ void main() {
 
     test('看门狗无进展主动断开', () {
       expect(main, contains('看门狗触发'));
-      expect(main, contains('const Duration(seconds: 100)'));
+      expect(main, contains('const Duration(seconds: 150)'));
       expect(main, contains('const Duration(seconds: 200)'));
     });
   });
